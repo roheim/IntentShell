@@ -15,7 +15,7 @@
 %bcond_without check
 
 Name:           intentshell
-Version:        0.1.0
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        Intent-aware, snapshot-safe, AI-native shell
 
@@ -90,5 +90,8 @@ fi
 %{_bindir}/ish
 
 %changelog
+* Mon Dec 21 2026 roheim <297956+roheim@users.noreply.github.com> - 0.2.0-1
+- Update to 0.2.0: scripting basics, .ish feature tests, RPM packaging, build.sh
+
 * Mon Dec 21 2026 roheim <297956+roheim@users.noreply.github.com> - 0.1.0-1
 - Initial RPM packaging for Fedora, RHEL-family and SUSE
