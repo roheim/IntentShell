@@ -357,7 +357,7 @@ fn redirects_and_pipes_route_through_logical_streams() {
     assert_eq!(ish_c(&home, &work, "echo hi | cat | tr a-z A-Z"), "HI");
     // 2>&1 on an external command reaches the next pipeline stage.
     assert_eq!(
-        ish_c(&home, &work, "sh -c 'echo o; echo e 1>&2' 2>&1 | wc -l"),
+        ish_c(&home, &work, "sh -c 'echo o; echo e 1>&2' 2>&1 | wc -l").trim(),
         "2"
     );
     // $(...) captures external stdout and merged stderr.
@@ -375,7 +375,7 @@ fn redirects_and_pipes_route_through_logical_streams() {
         "first/first"
     );
     // Large builtin-to-external hand-off does not deadlock.
-    assert_eq!(ish_c(&home, &work, "seq 1 200000 | wc -l"), "200000");
+    assert_eq!(ish_c(&home, &work, "seq 1 200000 | wc -l").trim(), "200000");
 
     let _ = fs::remove_dir_all(&home);
     let _ = fs::remove_dir_all(&work);
