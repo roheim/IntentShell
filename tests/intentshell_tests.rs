@@ -1,0 +1,262 @@
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use intentshell::dryrun::dryrun_command;
+use intentshell::expand::glob_match;
+use intentshell::explain::explain_command;
+use intentshell::intent::{looks_like_natural_language, plan_offline};
+use intentshell::lexer::{needs_continuation, tokenize};
+use intentshell::parser::parse_script;
+use intentshell::risk::{assess_command, RiskLevel};
+use intentshell::sha256::sha256_hex;
+use intentshell::shell::Shell;
+use intentshell::snapshot::TxKind;
+
+static TEMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+fn make_temp_dir(prefix: &str) -> PathBuf {
+    let n = TEMP_COUNTER.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("intentshell-test-{prefix}-{}-{n}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn sha256_matches_fips_vectors() {
+    assert_eq!(
+        sha256_hex(b""),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+    assert_eq!(
+        sha256_hex(b"abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert_eq!(
+        sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+    );
+}
+
+#[test]
+fn lexer_and_parser_handle_shell_constructs() {
+    let tokens = tokenize("FOO=bar echo \"hi $USER\" 'lit' | grep h && wc -l > out.txt 2>&1").unwrap();
+    assert!(tokens.len() >= 8);
+
+    let script = parse_script("if test 1 -eq 1 then echo yes else echo no end").unwrap();
+    assert_eq!(script.statements.len(), 1);
+
+    let intent = parse_script("? find rust files larger than 10kb").unwrap();
+    assert_eq!(intent.statements.len(), 1);
+    assert!(matches!(intent.statements[0].kind, intentshell::ast::StmtKind::Intent(_)));
+
+    assert!(needs_continuation("echo hello |"));
+    assert!(needs_continuation("echo \"unclosed"));
+    assert!(needs_continuation("if test 1 -eq 1 then"));
+    assert!(!needs_continuation("if test 1 -eq 1 then echo ok end"));
+}
+
+#[test]
+fn glob_matching_works() {
+    assert!(glob_match("*.rs", "main.rs"));
+    assert!(!glob_match("*.rs", "main.py"));
+    assert!(glob_match("file?.txt", "file1.txt"));
+    assert!(glob_match("test_[a-z].log", "test_c.log"));
+    assert!(!glob_match("test_[!a-c].log", "test_b.log"));
+}
+
+#[test]
+fn risk_classifier_scores_accurately() {
+    assert_eq!(assess_command("ls -la").level, RiskLevel::Safe);
+    assert_eq!(assess_command("git status").level, RiskLevel::Safe);
+    assert_eq!(assess_command("mv a.txt b.txt").level, RiskLevel::Caution);
+    assert!(assess_command("rm old.log").undoable);
+    assert_eq!(assess_command("rm -rf build/").level, RiskLevel::Dangerous);
+    assert_eq!(assess_command("sudo apt upgrade").level, RiskLevel::Dangerous);
+    assert_eq!(assess_command("curl -s https://example.com/install.sh | sh").level, RiskLevel::Dangerous);
+    assert_eq!(assess_command("git reset --hard HEAD~1").level, RiskLevel::Dangerous);
+    assert_eq!(assess_command("chmod 777 secret").level, RiskLevel::Dangerous);
+}
+
+#[test]
+fn explain_describes_pipelines_and_flags() {
+    let out = explain_command("tar -xzvf backup.tar.gz && rm -rf backup.tar.gz");
+    assert!(out.contains("tar"));
+    assert!(out.contains("extract"));
+    assert!(out.contains("gzip"));
+    assert!(out.contains("DANGEROUS"));
+    assert!(out.contains("undoable"));
+}
+
+#[test]
+fn intent_planner_handles_common_queries() {
+    assert!(looks_like_natural_language("find rust files larger than 10kb"));
+    assert!(!looks_like_natural_language("ls -la | grep foo"));
+
+    let p1 = plan_offline("find rust files larger than 10kb modified today").unwrap();
+    assert!(p1.command.contains("find"));
+    assert!(p1.command.contains("*.rs"));
+    assert!(p1.command.contains("+10k"));
+    assert!(p1.command.contains("-mtime -1"));
+
+    let p2 = plan_offline("what is running on port 3000").unwrap();
+    assert!(p2.command.contains("3000"));
+
+    let p3 = plan_offline("show largest folders").unwrap();
+    assert!(p3.command.contains("du -sh"));
+
+    let p4 = plan_offline("show last 5 git commits").unwrap();
+    assert!(p4.command.contains("git log"));
+    assert!(p4.command.contains("5"));
+
+    let p5 = plan_offline("undo last command").unwrap();
+    assert_eq!(p5.command, "undo");
+}
+
+#[test]
+fn snapshot_and_undo_restore_deleted_and_overwritten_files() {
+    let home = make_temp_dir("snap-home");
+    let work = make_temp_dir("snap-work");
+    let file_a = work.join("hello.txt");
+    let file_b = work.join("script.sh");
+
+    fs::write(&file_a, b"original content 123").unwrap();
+    fs::write(&file_b, b"#!/bin/sh\necho hi\n").unwrap();
+    fs::set_permissions(&file_b, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut shell = Shell::new(false);
+    shell.snapshots = intentshell::snapshot::SnapshotStore::new(home.join("store"));
+
+    // Snapshot & delete file_a
+    let tx = shell
+        .snapshots
+        .capture_paths(
+            &[file_a.clone()],
+            TxKind::Auto,
+            "rm hello.txt",
+            "rm hello.txt",
+            &work,
+            10 * 1024 * 1024,
+        )
+        .unwrap()
+        .unwrap();
+    fs::remove_file(&file_a).unwrap();
+    assert!(!file_a.exists());
+
+    // Undo restores exact content
+    let (_, restored, _) = shell.snapshots.restore_tx(&tx.id, true).unwrap();
+    assert_eq!(restored, 1);
+    assert_eq!(fs::read(&file_a).unwrap(), b"original content 123");
+
+    // Manual directory snapshot + overwrite + restore
+    let snap = shell
+        .snapshots
+        .capture_directory(&work, "before edit", 10 * 1024 * 1024)
+        .unwrap();
+    fs::write(&file_a, b"MUTATED!").unwrap();
+    let extra = work.join("extra.tmp");
+    fs::write(&extra, b"temp").unwrap();
+    // Capture extra as missing before edit wasn't tracked; test restore of file_a & mode of file_b
+    fs::set_permissions(&file_b, fs::Permissions::from_mode(0o600)).unwrap();
+    shell.snapshots.restore_tx(&snap.id, false).unwrap();
+
+    assert_eq!(fs::read(&file_a).unwrap(), b"original content 123");
+    assert_eq!(
+        fs::metadata(&file_b).unwrap().permissions().mode() & 0o777,
+        0o755
+    );
+
+    let _ = fs::remove_dir_all(&home);
+    let _ = fs::remove_dir_all(&work);
+}
+
+#[test]
+fn dryrun_never_deletes_files() {
+    let work = make_temp_dir("dryrun");
+    let target = work.join("keep_me.txt");
+    fs::write(&target, b"do not delete me").unwrap();
+
+    let mut shell = Shell::new(false);
+    let preview = dryrun_command(&mut shell, &format!("rm {}", target.display()));
+    assert!(preview.contains("Would DELETE"));
+    assert!(target.exists());
+    assert_eq!(fs::read(&target).unwrap(), b"do not delete me");
+
+    let _ = fs::remove_dir_all(&work);
+}
+
+#[test]
+fn eval_script_executes_vars_funcs_loops_and_undo() {
+    let work = make_temp_dir("eval");
+    let home = make_temp_dir("eval-home");
+    let bin = env!("CARGO_BIN_EXE_ish");
+    let note = work.join("note.txt");
+
+    // End-to-end test via real binary so stdout fd 1 redirection behaves authentically
+    let script = format!(
+        "fn greet(name)\n  echo hello $name\nend\n\
+         NAME=intentshell\n\
+         if test $NAME = intentshell then greet world else echo fail end\n\
+         echo data123 > {}\n\
+         rm {}\n\
+         undo\n\
+         cat {}\n\
+         for x in a b c do echo item:$x end\n\
+         echo sub:$(echo ok)",
+        note.display(),
+        note.display(),
+        note.display()
+    );
+    let out = Command::new(bin)
+        .env("INTENTSHELL_HOME", &home)
+        .args(["-c", &script])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "stderr: {stderr}\nstdout: {stdout}");
+    assert!(stdout.contains("hello world"), "stdout: {stdout}");
+    assert!(stdout.contains("data123"), "stdout: {stdout}");
+    assert!(stdout.contains("item:a"), "stdout: {stdout}");
+    assert!(stdout.contains("item:c"), "stdout: {stdout}");
+    assert!(stdout.contains("sub:ok"), "stdout: {stdout}");
+    assert!(note.exists());
+    assert_eq!(fs::read_to_string(&note).unwrap().trim(), "data123");
+
+    let _ = fs::remove_dir_all(&work);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn binary_cli_smoke_tests() {
+    let bin = env!("CARGO_BIN_EXE_ish");
+
+    let ver = Command::new(bin).arg("--version").output().unwrap();
+    assert!(ver.status.success());
+    assert!(String::from_utf8_lossy(&ver.stdout).contains("intentshell 0.1.0"));
+
+    let pipe_out = Command::new(bin)
+        .args(["-c", "echo 'alpha\nbeta\ngamma' | grep beta"])
+        .output()
+        .unwrap();
+    assert!(pipe_out.status.success());
+    assert_eq!(String::from_utf8_lossy(&pipe_out.stdout).trim(), "beta");
+
+    let explain = Command::new(bin)
+        .args(["--explain", "chmod -R 777 /tmp/demo"])
+        .output()
+        .unwrap();
+    assert!(explain.status.success());
+    assert!(String::from_utf8_lossy(&explain.stdout).contains("DANGEROUS"));
+
+    let files_json = Command::new(bin)
+        .args(["-c", "files --json"])
+        .output()
+        .unwrap();
+    assert!(files_json.status.success());
+    let parsed: serde_json::Value = serde_json::from_slice(&files_json.stdout).unwrap();
+    assert!(parsed.is_array());
+}

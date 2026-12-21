@@ -1,0 +1,265 @@
+use std::collections::HashMap;
+use std::env;
+use std::path::PathBuf;
+
+use crate::ast::Statement;
+use crate::history::History;
+use crate::snapshot::SnapshotStore;
+
+#[derive(Debug, Clone)]
+pub struct FunctionDef {
+    pub params: Vec<String>,
+    pub body: Vec<Statement>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Job {
+    pub id: usize,
+    pub pid: u32,
+    pub command: String,
+    pub running: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub auto_snapshot: bool,
+    pub auto_snapshot_max_bytes: u64,
+    pub confirm_dangerous: bool,
+    pub llm_provider: String, // "auto", "openai", "anthropic", "ollama", "offline"
+    pub llm_model: Option<String>,
+    pub llm_url: Option<String>,
+    pub show_git_branch: bool,
+    pub interactive: bool,
+    pub auto_intent: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        let auto_snapshot = env::var("INTENTSHELL_AUTO_SNAP")
+            .map(|v| v != "0" && v.to_lowercase() != "false" && v.to_lowercase() != "off")
+            .unwrap_or(true);
+        let max_mb: u64 = env::var("INTENTSHELL_SNAP_MAX_MB")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(50);
+        let llm_provider = env::var("INTENTSHELL_LLM_PROVIDER").unwrap_or_else(|_| "auto".to_string());
+        let llm_model = env::var("INTENTSHELL_LLM_MODEL").ok().filter(|s| !s.is_empty());
+        let llm_url = env::var("INTENTSHELL_LLM_URL").ok().filter(|s| !s.is_empty());
+        let auto_intent = env::var("INTENTSHELL_AUTO_INTENT")
+            .map(|v| v != "0" && v.to_lowercase() != "false")
+            .unwrap_or(true);
+        Self {
+            auto_snapshot,
+            auto_snapshot_max_bytes: max_mb * 1024 * 1024,
+            confirm_dangerous: true,
+            llm_provider,
+            llm_model,
+            llm_url,
+            show_git_branch: true,
+            interactive: false,
+            auto_intent,
+        }
+    }
+}
+
+pub struct Shell {
+    pub vars: HashMap<String, String>,
+    pub aliases: HashMap<String, String>,
+    pub functions: HashMap<String, FunctionDef>,
+    pub positional_args: Vec<String>,
+    pub last_status: i32,
+    pub should_exit: Option<i32>,
+    pub return_signal: Option<i32>,
+    pub jobs: Vec<Job>,
+    pub next_job_id: usize,
+    pub history: History,
+    pub snapshots: SnapshotStore,
+    pub config: Config,
+    pub intentshell_home: PathBuf,
+    pub last_command: String,
+    pub prev_dir: Option<PathBuf>,
+    pub script_name: String,
+}
+
+impl Shell {
+    pub fn new(interactive: bool) -> Self {
+        let intentshell_home = env::var_os("INTENTSHELL_HOME")
+            .map(PathBuf::from)
+            .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".intentshell")))
+            .unwrap_or_else(|| PathBuf::from(".intentshell"));
+        let _ = std::fs::create_dir_all(&intentshell_home);
+
+        let history = History::load(intentshell_home.join("history"));
+        let snapshots = SnapshotStore::new(intentshell_home.join("store"));
+        let mut config = Config::default();
+        config.interactive = interactive;
+
+        let mut shell = Self {
+            vars: HashMap::new(),
+            aliases: HashMap::new(),
+            functions: HashMap::new(),
+            positional_args: Vec::new(),
+            last_status: 0,
+            should_exit: None,
+            return_signal: None,
+            jobs: Vec::new(),
+            next_job_id: 1,
+            history,
+            snapshots,
+            config,
+            intentshell_home,
+            last_command: String::new(),
+            prev_dir: None,
+            script_name: "intentshell".to_string(),
+        };
+
+        // Friendly default aliases
+        shell.aliases.insert("ll".to_string(), "files".to_string());
+        shell.aliases.insert("..".to_string(), "cd ..".to_string());
+        shell.aliases.insert("...".to_string(), "cd ../..".to_string());
+
+        shell
+    }
+
+    pub fn load_rc(&mut self) {
+        let candidates = [
+            env::var_os("HOME").map(|h| PathBuf::from(h).join(".intentshellrc")),
+            Some(self.intentshell_home.join("config.intentshell")),
+        ];
+        for path in candidates.into_iter().flatten() {
+            if path.is_file() {
+                if let Ok(content) = std::fs::read_to_string(&path) {
+                    let _ = crate::exec::eval_script(self, &content);
+                }
+            }
+        }
+    }
+
+    pub fn cwd(&self) -> PathBuf {
+        env::current_dir().unwrap_or_else(|_| PathBuf::from("/"))
+    }
+
+    pub fn cwd_display(&self) -> String {
+        let cwd = self.cwd();
+        if let Some(home) = env::var_os("HOME") {
+            let home_path = PathBuf::from(home);
+            if let Ok(rel) = cwd.strip_prefix(&home_path) {
+                if rel.as_os_str().is_empty() {
+                    return "~".to_string();
+                }
+                return format!("~/{}", rel.display());
+            }
+        }
+        cwd.display().to_string()
+    }
+
+    pub fn get_var(&self, name: &str) -> Option<String> {
+        match name {
+            "?" => Some(self.last_status.to_string()),
+            "$" => Some(std::process::id().to_string()),
+            "#" => Some(self.positional_args.len().to_string()),
+            "@" | "*" => Some(self.positional_args.join(" ")),
+            "0" => Some(self.script_name.clone()),
+            "PWD" => Some(self.cwd().to_string_lossy().to_string()),
+            _ => {
+                if let Ok(idx) = name.parse::<usize>() {
+                    if idx >= 1 {
+                        return self.positional_args.get(idx - 1).cloned();
+                    }
+                }
+                if let Some(v) = self.vars.get(name) {
+                    return Some(v.clone());
+                }
+                env::var(name).ok()
+            }
+        }
+    }
+
+    pub fn set_var(&mut self, name: &str, value: &str) {
+        self.vars.insert(name.to_string(), value.to_string());
+        if env::var_os(name).is_some() {
+            env::set_var(name, value);
+        }
+    }
+
+    pub fn export_var(&mut self, name: &str, value: Option<&str>) {
+        let val = match value {
+            Some(v) => v.to_string(),
+            None => self.vars.get(name).cloned().unwrap_or_default(),
+        };
+        self.vars.insert(name.to_string(), val.clone());
+        env::set_var(name, val);
+    }
+
+    pub fn unset_var(&mut self, name: &str) {
+        self.vars.remove(name);
+        env::remove_var(name);
+    }
+
+    pub fn git_branch(&self) -> Option<String> {
+        if !self.config.show_git_branch {
+            return None;
+        }
+        let mut dir = self.cwd();
+        loop {
+            let head = dir.join(".git").join("HEAD");
+            if head.is_file() {
+                let content = std::fs::read_to_string(head).ok()?;
+                let trimmed = content.trim();
+                if let Some(branch) = trimmed.strip_prefix("ref: refs/heads/") {
+                    return Some(branch.to_string());
+                }
+                return Some(trimmed.chars().take(7).collect());
+            }
+            if !dir.pop() {
+                break;
+            }
+        }
+        None
+    }
+
+    pub fn reap_jobs(&mut self) -> Vec<Job> {
+        let mut finished = Vec::new();
+        for job in &mut self.jobs {
+            if !job.running {
+                continue;
+            }
+            unsafe {
+                let mut status: libc::c_int = 0;
+                let res = libc::waitpid(job.pid as libc::pid_t, &mut status, libc::WNOHANG);
+                if res > 0 {
+                    job.running = false;
+                    finished.push(job.clone());
+                }
+            }
+        }
+        self.jobs.retain(|j| j.running);
+        finished
+    }
+
+    pub fn find_executable(cmd: &str) -> Option<PathBuf> {
+        if cmd.contains('/') {
+            let p = PathBuf::from(cmd);
+            if is_executable(&p) {
+                return Some(p);
+            }
+            return None;
+        }
+        let path_var = env::var_os("PATH")?;
+        for dir in env::split_paths(&path_var) {
+            let candidate = dir.join(cmd);
+            if is_executable(&candidate) {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+}
+
+pub fn is_executable(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    match std::fs::metadata(path) {
+        Ok(meta) => meta.is_file() && (meta.permissions().mode() & 0o111 != 0),
+        Err(_) => false,
+    }
+}

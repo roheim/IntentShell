@@ -1,0 +1,412 @@
+use crate::ansi::{paint, BOLD, BRIGHT_CYAN, CYAN, DIM, GRAY, GREEN, MAGENTA, YELLOW};
+use crate::risk::assess_command;
+
+pub fn explain_command(input: &str) -> String {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return paint("Nothing to explain.\n", DIM);
+    }
+
+    if let Some(intent) = trimmed.strip_prefix('?').map(str::trim) {
+        let mut out = String::new();
+        out.push_str(&format!(
+            "{}  {}\n",
+            paint("✦ Intent Query", &format!("{BOLD}{MAGENTA}")),
+            intent
+        ));
+        out.push_str(&paint(
+            "  IntentShell translates this natural-language goal into a concrete shell command,\n  classifies its risk, and asks before running.\n",
+            DIM,
+        ));
+        return out;
+    }
+
+    let risk = assess_command(trimmed);
+    let mut out = String::new();
+    out.push_str(&format!(
+        "{}  {}  {}\n",
+        paint("Explain", &format!("{BOLD}{BRIGHT_CYAN}")),
+        risk.level.badge(),
+        if risk.undoable {
+            paint("↺ undoable via auto-snap", GREEN)
+        } else {
+            String::new()
+        }
+    ));
+    out.push_str(&format!("  {}\n", paint(trimmed, BOLD)));
+    out.push_str(&paint(&format!("  {}\n", "─".repeat(56)), GRAY));
+
+    let stages = split_pipeline_stages(trimmed);
+    for (idx, (conn, stage)) in stages.iter().enumerate() {
+        if idx > 0 {
+            let conn_desc = match conn.as_str() {
+                "|" => "pipes stdout into →",
+                "&&" => "if previous succeeds, runs →",
+                "||" => "if previous fails, runs →",
+                ";" => "then runs →",
+                _ => "→",
+            };
+            out.push_str(&format!("  {}\n", paint(conn_desc, YELLOW)));
+        }
+        explain_stage(stage, &mut out);
+    }
+
+    if !risk.reasons.is_empty() {
+        out.push_str(&format!("\n  {}\n", paint("Safety Notes:", &format!("{BOLD}{YELLOW}"))));
+        for r in &risk.reasons {
+            out.push_str(&format!("    • {r}\n"));
+        }
+    }
+
+    out
+}
+
+fn explain_stage(stage: &str, out: &mut String) {
+    let tokens: Vec<String> = split_words_simple(stage);
+    if tokens.is_empty() {
+        return;
+    }
+    let mut idx = 0;
+    let mut env_vars = Vec::new();
+    while idx < tokens.len() && tokens[idx].contains('=') && !tokens[idx].starts_with('-') {
+        env_vars.push(tokens[idx].clone());
+        idx += 1;
+    }
+    if !env_vars.is_empty() {
+        out.push_str(&format!(
+            "  {} sets environment: {}\n",
+            paint("•", CYAN),
+            paint(&env_vars.join(", "), GREEN)
+        ));
+    }
+    if idx >= tokens.len() {
+        return;
+    }
+    let mut sudo = false;
+    if tokens[idx] == "sudo" {
+        sudo = true;
+        out.push_str(&format!(
+            "  {} {} — execute the command as root (superuser)\n",
+            paint("•", CYAN),
+            paint("sudo", &format!("{BOLD}{YELLOW}"))
+        ));
+        idx += 1;
+        if idx >= tokens.len() {
+            return;
+        }
+    }
+    let _ = sudo;
+    let bin = tokens[idx].rsplit('/').next().unwrap_or(&tokens[idx]);
+    let args = &tokens[idx + 1..];
+
+    let summary = describe_binary(bin, args);
+    out.push_str(&format!(
+        "  {} {} — {}\n",
+        paint("•", CYAN),
+        paint(bin, &format!("{BOLD}{GREEN}")),
+        summary
+    ));
+
+    // Describe notable flags and redirections
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if matches!(a.as_str(), ">" | ">>" | "<" | "2>" | "2>>" | "&>" | "&>>") {
+            let target = args.get(i + 1).map(|s| s.as_str()).unwrap_or("<missing>");
+            let desc = match a.as_str() {
+                ">" => "overwrite file with stdout",
+                ">>" => "append stdout to file",
+                "<" => "read stdin from file",
+                "2>" => "redirect stderr (overwrite)",
+                "2>>" => "redirect stderr (append)",
+                "&>" => "redirect stdout & stderr (overwrite)",
+                "&>>" => "redirect stdout & stderr (append)",
+                _ => "redirect",
+            };
+            out.push_str(&format!("      {} {} → {desc}\n", paint(&format!("{a} {target}"), YELLOW), ""));
+            i += 2;
+            continue;
+        }
+        if a == "2>&1" {
+            out.push_str(&format!("      {} → merge stderr into stdout\n", paint(a, YELLOW)));
+            i += 1;
+            continue;
+        }
+        if a.starts_with("--") {
+            if let Some(desc) = describe_flag(bin, a) {
+                out.push_str(&format!("      {} → {desc}\n", paint(a, CYAN)));
+            }
+        } else if a.starts_with('-') && a.len() > 1 {
+            if let Some(desc) = describe_flag(bin, a) {
+                out.push_str(&format!("      {} → {desc}\n", paint(a, CYAN)));
+            } else if a.len() > 2 && a.chars().skip(1).all(|c| c.is_ascii_alphabetic()) {
+                for ch in a.chars().skip(1) {
+                    let single = format!("-{ch}");
+                    if let Some(desc) = describe_flag(bin, &single) {
+                        out.push_str(&format!("      {} → {desc}\n", paint(&single, CYAN)));
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+}
+
+fn describe_binary(bin: &str, args: &[String]) -> &'static str {
+    match bin {
+        "ls" => "list directory contents",
+        "files" | "ll" => "IntentShell structured directory listing with sizes & metadata",
+        "procs" => "IntentShell structured process table",
+        "disk" => "IntentShell disk usage overview",
+        "cd" => "change current working directory",
+        "pwd" => "print current working directory",
+        "cat" => "concatenate and print file contents",
+        "head" => "print the first lines of input",
+        "tail" => "print the last lines of input",
+        "less" | "more" => "page through text output interactively",
+        "grep" | "rg" | "egrep" => "search text for lines matching a pattern",
+        "find" => "recursively search directories for files matching predicates",
+        "fd" => "fast modern alternative to find",
+        "sort" => "sort lines of text",
+        "uniq" => "report or omit repeated adjacent lines",
+        "wc" => "count lines, words, and bytes",
+        "cut" => "extract columns or fields from each line",
+        "awk" => "pattern scanning and text processing language",
+        "sed" => "stream editor for filtering and transforming text",
+        "xargs" => "build and run commands from standard input",
+        "tee" => "read stdin and write to both stdout and files",
+        "cp" => "copy files or directories",
+        "mv" => "move or rename files or directories",
+        "rm" => "remove (delete) files or directories",
+        "mkdir" => "create directories",
+        "rmdir" => "remove empty directories",
+        "touch" => "create empty files or update modification timestamps",
+        "ln" => "create hard or symbolic links",
+        "chmod" => "change file permission bits (mode)",
+        "chown" => "change file owner and group",
+        "truncate" => "shrink or extend file size (often empties a file)",
+        "tar" => "create, list, or extract tar archives",
+        "zip" => "compress files into a ZIP archive",
+        "unzip" => "extract files from a ZIP archive",
+        "gzip" | "gunzip" => "compress or decompress .gz files",
+        "curl" => "transfer data from or to a URL",
+        "wget" => "download files from the web",
+        "ssh" => "connect to a remote machine over SSH",
+        "scp" => "copy files securely over SSH",
+        "rsync" => "efficiently synchronize files locally or over SSH",
+        "ps" => "report a snapshot of running processes",
+        "top" | "htop" => "display live system resource and process activity",
+        "kill" => "send a signal (default SIGTERM) to process IDs",
+        "pkill" | "killall" => "send a signal to processes matching a name",
+        "lsof" => "list open files and network sockets",
+        "netstat" | "ss" => "display network connections and listening ports",
+        "du" => "estimate file and directory disk usage",
+        "df" => "report filesystem disk space usage",
+        "uname" => "print operating system and kernel details",
+        "which" | "type" => "locate or identify a command",
+        "echo" => "print arguments to standard output",
+        "printf" => "format and print data to standard output",
+        "jq" => "slice, filter, and transform JSON data",
+        "dd" => "convert and copy raw files/blocks",
+        "docker" => "manage containers, images, and Docker services",
+        "cargo" => "Rust build system and package manager",
+        "rustc" => "Rust compiler",
+        "npm" | "pnpm" | "yarn" => "JavaScript package manager and script runner",
+        "python" | "python3" => "run Python interpreter or script",
+        "git" => match args.first().map(|s| s.as_str()) {
+            Some("status") => "show working tree status",
+            Some("diff") => "show changes between commits or working tree",
+            Some("log") => "show commit history",
+            Some("add") => "stage file changes for the next commit",
+            Some("commit") => "record staged changes as a new commit",
+            Some("push") => "upload local commits to a remote repository",
+            Some("pull") => "fetch and integrate changes from a remote repository",
+            Some("fetch") => "download objects and refs from a remote",
+            Some("branch") => "list, create, or delete branches",
+            Some("checkout") | Some("switch") => "switch branches or restore files",
+            Some("restore") => "restore working tree files",
+            Some("reset") => "reset current HEAD to a specified state",
+            Some("clean") => "remove untracked files from working tree",
+            Some("rebase") => "reapply commits on top of another base",
+            Some("merge") => "join two or more development histories",
+            Some("stash") => "temporarily save uncommitted changes",
+            Some("clone") => "clone a repository into a new directory",
+            _ => "Git version control system",
+        },
+        "snap" => "IntentShell content-addressed directory snapshots",
+        "undo" => "IntentShell rollback of the last auto-snapshotted filesystem transaction",
+        "tx" => "IntentShell filesystem transaction log",
+        "dryrun" | "plan" => "IntentShell pre-execution impact preview",
+        "explain" => "IntentShell offline command explainer",
+        "ai" => "IntentShell AI intent engine settings and status",
+        _ => "run command or executable",
+    }
+}
+
+fn describe_flag(bin: &str, flag: &str) -> Option<&'static str> {
+    match (bin, flag) {
+        ("rm", "-r") | ("rm", "-R") | ("rm", "--recursive") => Some("remove directories and their contents recursively"),
+        ("rm", "-f") | ("rm", "--force") => Some("ignore missing files and never prompt"),
+        ("rm", "-i") => Some("prompt before every removal"),
+        ("rm", "-v") => Some("verbose: print each removed file"),
+        ("ls", "-l") => Some("long listing format with permissions, owner, size, date"),
+        ("ls", "-a") => Some("include hidden dotfiles"),
+        ("ls", "-h") => Some("human-readable file sizes (KB, MB, GB)"),
+        ("ls", "-t") => Some("sort by modification time, newest first"),
+        ("ls", "-r") => Some("reverse sort order"),
+        ("ls", "-S") => Some("sort by file size, largest first"),
+        ("cp" | "mv", "-r") | ("cp", "-R") => Some("copy directories recursively"),
+        ("cp" | "mv", "-i") => Some("prompt before overwriting existing files"),
+        ("cp" | "mv", "-f") => Some("force overwrite without prompting"),
+        ("cp" | "mv", "-v") => Some("verbose output of copied/moved paths"),
+        ("cp" | "mv", "-n") => Some("no-clobber: do not overwrite existing files"),
+        ("chmod" | "chown", "-R") | ("chmod" | "chown", "--recursive") => Some("apply recursively to all files in directory"),
+        ("grep" | "rg", "-i") => Some("case-insensitive search"),
+        ("grep" | "rg", "-r") | ("grep", "-R") => Some("search directories recursively"),
+        ("grep" | "rg", "-n") => Some("show line numbers"),
+        ("grep" | "rg", "-v") => Some("invert match (show non-matching lines)"),
+        ("grep" | "rg", "-l") => Some("only print filenames containing a match"),
+        ("grep" | "rg", "-c") => Some("only print count of matching lines"),
+        ("grep" | "rg", "-E") => Some("use extended regular expressions"),
+        ("tar", "-x") => Some("extract files from archive"),
+        ("tar", "-c") => Some("create a new archive"),
+        ("tar", "-t") => Some("list contents of archive"),
+        ("tar", "-z") => Some("filter archive through gzip (.tar.gz / .tgz)"),
+        ("tar", "-j") => Some("filter archive through bzip2 (.tar.bz2)"),
+        ("tar", "-J") => Some("filter archive through xz (.tar.xz)"),
+        ("tar", "-v") => Some("verbose: list files processed"),
+        ("tar", "-f") => Some("specify archive filename"),
+        ("curl", "-s") => Some("silent mode (no progress meter)"),
+        ("curl", "-S") => Some("show error even when silent"),
+        ("curl", "-L") => Some("follow HTTP redirects"),
+        ("curl", "-I") => Some("fetch HTTP response headers only"),
+        ("curl", "-X") => Some("specify HTTP request method"),
+        ("curl", "-H") => Some("add custom HTTP header"),
+        ("curl", "-d") | ("curl", "--data") => Some("send HTTP POST request body"),
+        ("curl", "-o") => Some("write output to specified file"),
+        ("curl", "-O") => Some("save output using the remote filename"),
+        ("du", "-s") => Some("summarize total per argument"),
+        ("du", "-h") => Some("human-readable sizes"),
+        ("du", "-d") => Some("max directory depth"),
+        ("df", "-h") => Some("human-readable disk sizes"),
+        ("sort", "-r") => Some("sort in reverse order"),
+        ("sort", "-n") => Some("numeric sort"),
+        ("sort", "-h") => Some("human-numeric sort (2K, 1G)"),
+        ("sort", "-u") => Some("output only unique lines"),
+        ("sort", "-k") => Some("sort by key/column field"),
+        ("wc", "-l") => Some("count lines"),
+        ("wc", "-w") => Some("count words"),
+        ("wc", "-c") => Some("count bytes"),
+        ("tail", "-f") => Some("follow file as new lines are appended"),
+        ("tail" | "head", "-n") => Some("number of lines to display"),
+        ("kill", "-9") | ("kill", "-KILL") => Some("SIGKILL: force immediate termination"),
+        ("kill", "-15") | ("kill", "-TERM") => Some("SIGTERM: request graceful shutdown"),
+        ("git", "--hard") => Some("reset index AND working tree (discards local edits)"),
+        ("git", "--force") | ("git", "-f") => Some("force operation, bypassing safety checks"),
+        ("git", "--oneline") => Some("compact one-line-per-commit format"),
+        ("git", "--stat") => Some("show diffstat summary of changed files"),
+        ("git", "-m") => Some("inline commit message"),
+        ("git", "-p") => Some("interactively pick hunks"),
+        ("git", "-d") => Some("delete branch or include untracked directories"),
+        ("git", "-n") => Some("dry run: show what would happen without doing it"),
+        ("find", "-name") => Some("match filename pattern (case-sensitive)"),
+        ("find", "-iname") => Some("match filename pattern (case-insensitive)"),
+        ("find", "-type") => Some("filter by type: f (file), d (dir), l (symlink)"),
+        ("find", "-size") => Some("filter by file size (e.g. +10M, -1k)"),
+        ("find", "-mtime") => Some("filter by modification time in days"),
+        ("find", "-delete") => Some("DELETE matching files (irreversible without backup!)"),
+        ("find", "-exec") => Some("execute a command on each matching path"),
+        ("mkdir", "-p") => Some("create parent directories as needed; no error if existing"),
+        ("ln", "-s") => Some("create a symbolic (soft) link"),
+        ("ln", "-f") => Some("replace existing destination link"),
+        ("rsync", "-a") => Some("archive mode (recursive, preserves perms/times/links)"),
+        ("rsync", "-v") => Some("verbose output"),
+        ("rsync", "-z") => Some("compress data during transfer"),
+        ("rsync", "-n") | ("rsync", "--dry-run") => Some("trial run without making changes"),
+        ("rsync", "--delete") => Some("delete extraneous files from destination"),
+        ("lsof", "-i") => Some("show network connections / listening ports"),
+        _ => None,
+    }
+}
+
+fn split_pipeline_stages(cmd: &str) -> Vec<(String, String)> {
+    let mut stages = Vec::new();
+    let mut conn = String::new();
+    let mut start = 0;
+    let bytes = cmd.as_bytes();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' if !in_double => in_single = !in_single,
+            b'"' if !in_single => in_double = !in_double,
+            b'|' if !in_single && !in_double => {
+                let seg = cmd[start..i].trim().to_string();
+                if !seg.is_empty() {
+                    stages.push((conn.clone(), seg));
+                }
+                if i + 1 < bytes.len() && bytes[i + 1] == b'|' {
+                    conn = "||".to_string();
+                    i += 1;
+                } else {
+                    conn = "|".to_string();
+                }
+                start = i + 1;
+            }
+            b'&' if !in_single && !in_double && i + 1 < bytes.len() && bytes[i + 1] == b'&' => {
+                let seg = cmd[start..i].trim().to_string();
+                if !seg.is_empty() {
+                    stages.push((conn.clone(), seg));
+                }
+                conn = "&&".to_string();
+                i += 1;
+                start = i + 1;
+            }
+            b';' if !in_single && !in_double => {
+                let seg = cmd[start..i].trim().to_string();
+                if !seg.is_empty() {
+                    stages.push((conn.clone(), seg));
+                }
+                conn = ";".to_string();
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let tail = cmd[start..].trim().to_string();
+    if !tail.is_empty() {
+        stages.push((conn, tail));
+    }
+    stages
+}
+
+fn split_words_simple(s: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut cur = String::new();
+    let mut in_s = false;
+    let mut in_d = false;
+    for ch in s.chars() {
+        match ch {
+            '\'' if !in_d => {
+                in_s = !in_s;
+                cur.push(ch);
+            }
+            '"' if !in_s => {
+                in_d = !in_d;
+                cur.push(ch);
+            }
+            ' ' | '\t' if !in_s && !in_d => {
+                if !cur.is_empty() {
+                    words.push(std::mem::take(&mut cur));
+                }
+            }
+            _ => cur.push(ch),
+        }
+    }
+    if !cur.is_empty() {
+        words.push(cur);
+    }
+    words
+}

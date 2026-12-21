@@ -1,0 +1,103 @@
+# IntentShell ✦
+
+**An intent-aware, snapshot-safe, AI-native shell for macOS and Linux — written in Rust.**
+
+IntentShell combines seamless POSIX/Unix command passthrough with a built-in safety and intent layer: natural-language planning, offline command explanation, dry-run impact previews, automatic content-addressed undo snapshots, structured tables with JSON output, and a responsive interactive REPL.
+
+---
+
+## Key Features
+
+- **Dual-Mode Intent Bar (`? <goal>` + auto-detect)**
+  - Run normal commands directly (`ls -la`, `git status`, `cat app.log | grep ERR | wc -l`).
+  - Prefix with `?` (or type plain English like `find rust files larger than 10kb`) to plan a command, see its risk level and explanation, dry-run it, edit it, or execute it.
+  - Works **100% offline** out of the box with a deterministic cross-platform planner for file search, disk usage, ports, git, archives, processes, line counts, and more.
+  - Optional live LLM support via `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_HOST`, or custom OpenAI-compatible `INTENTSHELL_LLM_URL`.
+
+- **Built-in Explain Engine (`explain <cmd>` / `Ctrl+X` / `Alt+E`)**
+  - Breaks pipelines, redirections, flags, and commands into plain-English stages with risk badges (`SAFE`, `CAUTION`, `DANGEROUS`).
+  - Works inline in the REPL (`Ctrl+X` or `Alt+E` explains the current line without running it) and from the CLI (`ish --explain "..."`).
+
+- **Dry-Run Mode (`dryrun <cmd>` / `plan <cmd>`)**
+  - Previews exact files, counts, byte totals, overwrites, and permission changes for `rm`, `mv`, `cp`, `chmod`, `touch`, `mkdir`, `truncate`, and `>`/`>>` redirections without touching disk.
+
+- **Transactional Undo & Content-Addressed Snapshots (`snap`, `undo`, `tx`)**
+  - Automatically snapshots targeted files before mutating commands (`rm`, `mv`, `cp`, `chmod`, `truncate`, `>`/`>>`) in `~/.intentshell/store/` using SHA-256 deduplicated blobs.
+  - Run `undo` to roll back the latest transaction (or `undo <tx-id>` for a specific one).
+  - Create manual directory checkpoints with `snap save "before refactor"`, inspect with `snap list`, and restore with `snap restore <id>`.
+
+- **Structured Table Builtins (with `--json`)**
+  - `files [-a] [--json]` (aliased as `ll`)
+  - `procs [filter] [--json]`
+  - `disk [--json]`
+  - `env [filter] [--json]` (automatically masks `KEY`, `TOKEN`, `SECRET`, `PASS`)
+  - `tx [show <id>] [--json]`
+  - `snap list [--json]`
+  - `history [query] [--json]`
+
+- **Modern Interactive REPL (pure `libc` termios on macOS & Linux)**
+  - Live syntax highlighting with risk coloring and intent detection
+  - Inline ghost autosuggestions from history (`Right` / `Ctrl+F` to accept)
+  - Fuzzy reverse history search (`Ctrl+R`)
+  - Context-aware `Tab` completion (builtins, `$PATH`, files, `git`, `cargo`, `docker`, `snap`, `ai`, `tx`)
+  - Prefix-aware history navigation (`Up`/`Down`), multi-line continuation, and persistent history (`~/.intentshell/history`)
+
+- **Real Scripting Core**
+  - Quotes, escapes, `$VAR`, `${VAR:-default}`, `$(...)`, `~`, globs (`*`, `?`, `[...]`, `**`)
+  - Pipelines (`|`), chains (`&&`, `||`, `;`), redirections (`>`, `>>`, `<`, `2>`, `2>>`, `2>&1`, `&>`, `&>>`), background jobs (`&`, `jobs`, `fg`)
+  - Control flow: `if ... then ... elif ... else ... end`, `for x in ... do ... end`, `while ... do ... end`, `fn name(a, b) ... end`, `return`
+
+---
+
+## Build & Run
+
+```bash
+cargo build --release
+./target/release/ish
+```
+
+### CLI Usage
+
+```bash
+ish                           # Start interactive shell
+ish -c "files --json"         # Execute a command string
+ish script.ish                # Execute an IntentShell script
+ish --explain "rm -rf dist"   # Explain a command without running it
+ish --dry-run "rm *.log"      # Preview impact without touching disk
+ish --version                 # Show version
+```
+
+### Environment Variables
+
+| Variable | Description | Default |
+|---|---|---|
+| `INTENTSHELL_HOME` | Directory for history, snapshots, and `config.intentshell` | `~/.intentshell` |
+| `INTENTSHELL_AUTO_SNAP` | Enable automatic pre-mutation snapshots (`0`/`off` to disable) | `1` (ON) |
+| `INTENTSHELL_SNAP_MAX_MB` | Size cap per auto-snapshot transaction (in MB) | `50` |
+| `INTENTSHELL_AUTO_INTENT` | Auto-plan natural language when first word isn't a command | `1` (ON) |
+| `INTENTSHELL_LLM_PROVIDER` | `auto`, `openai`, `anthropic`, `ollama`, or `offline` | `auto` |
+| `INTENTSHELL_LLM_MODEL` | Override model name for the active LLM provider | provider default |
+| `INTENTSHELL_LLM_URL` | Custom OpenAI-compatible chat completions endpoint | unset |
+| `NO_COLOR` | Disable ANSI colors | unset |
+
+### REPL Keybindings
+
+| Shortcut | Action |
+|---|---|
+| `Tab` | Context-aware completion |
+| `Right` / `Ctrl+F` | Move right / accept ghost autosuggestion |
+| `Ctrl+R` | Interactive fuzzy history search |
+| `Ctrl+X` / `Alt+E` | Explain current command line without executing |
+| `Up` / `Down` | Prefix-aware history navigation |
+| `Ctrl+A` / `Ctrl+E` | Jump to start / end of line |
+| `Ctrl+W` / `K` / `U` | Delete previous word / to end / to start |
+| `Ctrl+L` | Clear screen |
+| `Ctrl+C` / `Ctrl+D` | Cancel line / exit on empty line |
+
+---
+
+## Testing
+
+```bash
+cargo test
+```
