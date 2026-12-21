@@ -1,7 +1,7 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
+use crate::sys;
 use crate::ansi::{paint, BOLD, BRIGHT_CYAN, CYAN, DIM, GRAY, GREEN, RED, YELLOW};
 use crate::ast::{RedirectKind, StmtKind};
 use crate::expand::{expand_word_single, expand_words};
@@ -252,7 +252,7 @@ fn preview_chmod(args: &[String], out: &mut String) {
     for p_s in &positionals[1..] {
         let p = Path::new(p_s);
         if let Ok(m) = fs::metadata(p) {
-            let cur = m.permissions().mode() & 0o777;
+            let cur = sys::file_mode(&m).unwrap_or(0) & 0o777;
             out.push_str(&format!(
                 "  {} {}: {:o} → {new_mode}\n",
                 paint("∆", YELLOW),

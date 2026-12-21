@@ -1,7 +1,5 @@
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
-use std::os::unix::io::{FromRawFd, IntoRawFd};
-use std::os::unix::process::ExitStatusExt;
 use std::process::{Command, Stdio};
 
 use crate::ansi::{paint, DIM, MAGENTA, RED, YELLOW};
@@ -10,6 +8,7 @@ use crate::builtins::{is_builtin, run_builtin};
 use crate::expand::{expand_word_single, expand_words};
 use crate::intent::{handle_intent_interactive, looks_like_natural_language};
 use crate::parser::parse_script;
+use crate::sys;
 use crate::shell::{Job, LoopSignal, Shell};
 use crate::snapshot::{extract_mutated_paths, TxKind};
 
@@ -44,20 +43,20 @@ pub fn eval_script(shell: &mut Shell, input: &str) -> i32 {
 pub fn capture_command_output(shell: &mut Shell, input: &str) -> String {
     // Capture stdout via an OS pipe for pure in-process IntentShell execution or fallback to sub-process
     unsafe {
-        let mut fds = [0 as libc::c_int; 2];
-        if libc::pipe(fds.as_mut_ptr()) != 0 {
+        let mut fds = [0 as sys::c_int; 2];
+        if sys::pipe(fds.as_mut_ptr()) != 0 {
             return String::new();
         }
         let read_fd = fds[0];
         let write_fd = fds[1];
-        let saved_stdout = libc::dup(libc::STDOUT_FILENO);
+        let saved_stdout = sys::dup(sys::STDOUT_FILENO);
         if saved_stdout < 0 {
-            libc::close(read_fd);
-            libc::close(write_fd);
+            sys::close(read_fd);
+            sys::close(write_fd);
             return String::new();
         }
-        libc::dup2(write_fd, libc::STDOUT_FILENO);
-        libc::close(write_fd);
+        sys::dup2(write_fd, sys::STDOUT_FILENO);
+        sys::close(write_fd);
 
         let prev_interactive = shell.config.interactive;
         shell.config.interactive = false;
@@ -65,10 +64,10 @@ pub fn capture_command_output(shell: &mut Shell, input: &str) -> String {
         shell.config.interactive = prev_interactive;
 
         let _ = std::io::stdout().flush();
-        libc::dup2(saved_stdout, libc::STDOUT_FILENO);
-        libc::close(saved_stdout);
+        sys::dup2(saved_stdout, sys::STDOUT_FILENO);
+        sys::close(saved_stdout);
 
-        let mut reader = File::from_raw_fd(read_fd);
+        let mut reader = sys::file_from_raw_fd(read_fd);
         let mut out = String::new();
         let _ = reader.read_to_string(&mut out);
         out
@@ -354,10 +353,10 @@ fn exec_external(
         return 1;
     }
 
-    restore_sigint_in_child(&mut command);
+    sys::restore_sigint_in_child(&mut command);
 
     match command.status() {
-        Ok(status) => exit_status_code(status),
+        Ok(status) => sys::exit_status_code(status),
         Err(e) => {
             eprintln!("{} {}: {e}", paint("intentshell:", RED), args[0]);
             126
@@ -425,25 +424,25 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[SimpleCommand]) -> i32 {
 
         // Check if this stage is a builtin -> run into a pipe
         if is_builtin(&args[0]) {
-            let mut pipe_fds = [0 as libc::c_int; 2];
+            let mut pipe_fds = [0 as sys::c_int; 2];
             let created_pipe = if !is_last {
-                unsafe { libc::pipe(pipe_fds.as_mut_ptr()) == 0 }
+                unsafe { sys::pipe(pipe_fds.as_mut_ptr()) == 0 }
             } else {
                 false
             };
 
             let status = unsafe {
                 let saved_in = prev_stdout.take().map(|out| {
-                    let s = libc::dup(libc::STDIN_FILENO);
-                    let fd = out.into_raw_fd();
-                    libc::dup2(fd, libc::STDIN_FILENO);
-                    libc::close(fd);
+                    let s = sys::dup(sys::STDIN_FILENO);
+                    let fd = sys::child_stdout_into_raw_fd(out);
+                    sys::dup2(fd, sys::STDIN_FILENO);
+                    sys::close(fd);
                     s
                 });
                 let saved_out = if created_pipe {
-                    let s = libc::dup(libc::STDOUT_FILENO);
-                    libc::dup2(pipe_fds[1], libc::STDOUT_FILENO);
-                    libc::close(pipe_fds[1]);
+                    let s = sys::dup(sys::STDOUT_FILENO);
+                    sys::dup2(pipe_fds[1], sys::STDOUT_FILENO);
+                    sys::close(pipe_fds[1]);
                     Some(s)
                 } else {
                     None
@@ -453,21 +452,21 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[SimpleCommand]) -> i32 {
                 let _ = std::io::stdout().flush();
 
                 if let Some(s) = saved_out {
-                    libc::dup2(s, libc::STDOUT_FILENO);
-                    libc::close(s);
+                    sys::dup2(s, sys::STDOUT_FILENO);
+                    sys::close(s);
                 }
                 if let Some(s) = saved_in {
-                    libc::dup2(s, libc::STDIN_FILENO);
-                    libc::close(s);
+                    sys::dup2(s, sys::STDIN_FILENO);
+                    sys::close(s);
                 }
                 code
             };
 
             if created_pipe {
                 unsafe {
-                    let file = File::from_raw_fd(pipe_fds[0]);
+                    let file = sys::file_from_raw_fd(pipe_fds[0]);
                     let child_stdout: std::process::ChildStdout =
-                        std::process::ChildStdout::from(std::os::unix::io::OwnedFd::from(file));
+                        sys::file_into_child_stdout(file);
                     prev_stdout = Some(child_stdout);
                 }
             }
@@ -494,7 +493,7 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[SimpleCommand]) -> i32 {
             return 1;
         }
 
-        restore_sigint_in_child(&mut command);
+        sys::restore_sigint_in_child(&mut command);
 
         match command.spawn() {
             Ok(mut child) => {
@@ -516,7 +515,7 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[SimpleCommand]) -> i32 {
     let mut status = 0;
     for mut child in children {
         if let Ok(st) = child.wait() {
-            status = exit_status_code(st);
+            status = sys::exit_status_code(st);
         }
     }
     last_builtin_status.unwrap_or(status)
@@ -532,7 +531,7 @@ fn run_builtin_with_redirects(
         return run_builtin(shell, bin, args);
     }
 
-    let mut saved: Vec<(libc::c_int, libc::c_int)> = Vec::new();
+    let mut saved: Vec<(sys::c_int, sys::c_int)> = Vec::new();
     for r in redirects {
         let target = expand_word_single(shell, &r.target);
         unsafe {
@@ -546,10 +545,10 @@ fn run_builtin_with_redirects(
                         .open(&target);
                     match f {
                         Ok(file) => {
-                            saved.push((libc::STDOUT_FILENO, libc::dup(libc::STDOUT_FILENO)));
-                            let fd = file.into_raw_fd();
-                            libc::dup2(fd, libc::STDOUT_FILENO);
-                            libc::close(fd);
+                            saved.push((sys::STDOUT_FILENO, sys::dup(sys::STDOUT_FILENO)));
+                            let fd = sys::file_into_raw_fd(file);
+                            sys::dup2(fd, sys::STDOUT_FILENO);
+                            sys::close(fd);
                         }
                         Err(e) => {
                             eprintln!("intentshell: {target}: {e}");
@@ -567,10 +566,10 @@ fn run_builtin_with_redirects(
                         .open(&target);
                     match f {
                         Ok(file) => {
-                            saved.push((libc::STDERR_FILENO, libc::dup(libc::STDERR_FILENO)));
-                            let fd = file.into_raw_fd();
-                            libc::dup2(fd, libc::STDERR_FILENO);
-                            libc::close(fd);
+                            saved.push((sys::STDERR_FILENO, sys::dup(sys::STDERR_FILENO)));
+                            let fd = sys::file_into_raw_fd(file);
+                            sys::dup2(fd, sys::STDERR_FILENO);
+                            sys::close(fd);
                         }
                         Err(e) => {
                             eprintln!("intentshell: {target}: {e}");
@@ -588,12 +587,12 @@ fn run_builtin_with_redirects(
                         .open(&target);
                     match f {
                         Ok(file) => {
-                            saved.push((libc::STDOUT_FILENO, libc::dup(libc::STDOUT_FILENO)));
-                            saved.push((libc::STDERR_FILENO, libc::dup(libc::STDERR_FILENO)));
-                            let fd = file.into_raw_fd();
-                            libc::dup2(fd, libc::STDOUT_FILENO);
-                            libc::dup2(fd, libc::STDERR_FILENO);
-                            libc::close(fd);
+                            saved.push((sys::STDOUT_FILENO, sys::dup(sys::STDOUT_FILENO)));
+                            saved.push((sys::STDERR_FILENO, sys::dup(sys::STDERR_FILENO)));
+                            let fd = sys::file_into_raw_fd(file);
+                            sys::dup2(fd, sys::STDOUT_FILENO);
+                            sys::dup2(fd, sys::STDERR_FILENO);
+                            sys::close(fd);
                         }
                         Err(e) => {
                             eprintln!("intentshell: {target}: {e}");
@@ -603,15 +602,15 @@ fn run_builtin_with_redirects(
                     }
                 }
                 RedirectKind::StderrToOut => {
-                    saved.push((libc::STDERR_FILENO, libc::dup(libc::STDERR_FILENO)));
-                    libc::dup2(libc::STDOUT_FILENO, libc::STDERR_FILENO);
+                    saved.push((sys::STDERR_FILENO, sys::dup(sys::STDERR_FILENO)));
+                    sys::dup2(sys::STDOUT_FILENO, sys::STDERR_FILENO);
                 }
                 RedirectKind::Stdin => match File::open(&target) {
                     Ok(file) => {
-                        saved.push((libc::STDIN_FILENO, libc::dup(libc::STDIN_FILENO)));
-                        let fd = file.into_raw_fd();
-                        libc::dup2(fd, libc::STDIN_FILENO);
-                        libc::close(fd);
+                        saved.push((sys::STDIN_FILENO, sys::dup(sys::STDIN_FILENO)));
+                        let fd = sys::file_into_raw_fd(file);
+                        sys::dup2(fd, sys::STDIN_FILENO);
+                        sys::close(fd);
                     }
                     Err(e) => {
                         eprintln!("intentshell: {target}: {e}");
@@ -632,10 +631,10 @@ fn run_builtin_with_redirects(
     code
 }
 
-unsafe fn restore_fds(saved: Vec<(libc::c_int, libc::c_int)>) {
+unsafe fn restore_fds(saved: Vec<(sys::c_int, sys::c_int)>) {
     for (orig, dup_fd) in saved.into_iter().rev() {
-        libc::dup2(dup_fd, orig);
-        libc::close(dup_fd);
+        sys::dup2(dup_fd, orig);
+        sys::close(dup_fd);
     }
 }
 
@@ -690,9 +689,9 @@ fn apply_redirects_to_command(
             RedirectKind::StderrToOut => {
                 // Handled via dup2 if stdout was already redirected to a file, else inherit
                 unsafe {
-                    let dup_out = libc::dup(libc::STDOUT_FILENO);
+                    let dup_out = sys::dup(sys::STDOUT_FILENO);
                     if dup_out >= 0 {
-                        command.stderr(Stdio::from_raw_fd(dup_out));
+                        command.stderr(sys::stdio_from_raw_fd(dup_out));
                     }
                 }
             }
@@ -743,26 +742,6 @@ fn maybe_auto_snapshot(
         Err(msg) => {
             eprintln!("{} auto-snap skipped: {msg}", paint("!", YELLOW));
         }
-    }
-}
-
-fn restore_sigint_in_child(command: &mut Command) {
-    use std::os::unix::process::CommandExt;
-    unsafe {
-        command.pre_exec(|| {
-            libc::signal(libc::SIGINT, libc::SIG_DFL);
-            Ok(())
-        });
-    }
-}
-
-fn exit_status_code(status: std::process::ExitStatus) -> i32 {
-    if let Some(code) = status.code() {
-        code
-    } else if let Some(sig) = status.signal() {
-        128 + sig
-    } else {
-        1
     }
 }
 

@@ -233,13 +233,9 @@ impl Shell {
             if !job.running {
                 continue;
             }
-            unsafe {
-                let mut status: libc::c_int = 0;
-                let res = libc::waitpid(job.pid as libc::pid_t, &mut status, libc::WNOHANG);
-                if res > 0 {
-                    job.running = false;
-                    finished.push(job.clone());
-                }
+            if crate::sys::try_reap_pid(job.pid) {
+                job.running = false;
+                finished.push(job.clone());
             }
         }
         self.jobs.retain(|j| j.running);
@@ -266,9 +262,8 @@ impl Shell {
 }
 
 pub fn is_executable(path: &std::path::Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
     match std::fs::metadata(path) {
-        Ok(meta) => meta.is_file() && (meta.permissions().mode() & 0o111 != 0),
+        Ok(meta) => meta.is_file() && crate::sys::is_executable_meta(&meta),
         Err(_) => false,
     }
 }

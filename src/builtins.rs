@@ -1,7 +1,6 @@
 use std::env;
 use std::fs;
 use std::io::{self, BufRead, Write};
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -11,6 +10,7 @@ use crate::explain::explain_command;
 use crate::intent::{handle_intent_interactive, provider_status};
 use crate::shell::Shell;
 use crate::snapshot::TxKind;
+use crate::sys;
 use crate::table::{format_bytes, format_relative_time, Table};
 
 const BUILTINS: &[&str] = &[
@@ -362,7 +362,7 @@ fn eval_test(args: &[String]) -> bool {
             "-s" => fs::metadata(&args[1]).map(|m| m.len() > 0).unwrap_or(false),
             "-L" => fs::symlink_metadata(&args[1]).map(|m| m.file_type().is_symlink()).unwrap_or(false),
             "-x" => fs::metadata(&args[1])
-                .map(|m| m.permissions().mode() & 0o111 != 0)
+                .map(|m| sys::is_executable_meta(&m))
                 .unwrap_or(false),
             _ => false,
         },
@@ -420,15 +420,7 @@ fn cmd_fg(shell: &mut Shell, args: &[String]) -> i32 {
     };
     let job = shell.jobs.remove(pos);
     println!("{}", job.command);
-    unsafe {
-        let mut status: libc::c_int = 0;
-        libc::waitpid(job.pid as libc::pid_t, &mut status, 0);
-        if libc::WIFEXITED(status) {
-            libc::WEXITSTATUS(status)
-        } else {
-            1
-        }
-    }
+    sys::wait_pid_blocking(job.pid)
 }
 
 fn cmd_read(shell: &mut Shell, args: &[String]) -> i32 {
@@ -808,12 +800,12 @@ fn cmd_files(args: &[String]) -> i32 {
             paint(&format!("{name}/"), &format!("{BOLD}{BRIGHT_CYAN}"))
         } else if ft.is_symlink() {
             paint(&name, MAGENTA)
-        } else if meta.permissions().mode() & 0o111 != 0 {
+        } else if sys::is_executable_meta(&meta) {
             paint(&name, BRIGHT_GREEN)
         } else {
             name.clone()
         };
-        let mode = format!("{:03o}", meta.permissions().mode() & 0o777);
+        let mode = format!("{:03o}", sys::file_mode(&meta).unwrap_or(0) & 0o777);
         let size = if ft.is_dir() { "-".to_string() } else { format_bytes(meta.len()) };
         let mtime = meta
             .modified()

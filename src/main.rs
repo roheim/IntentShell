@@ -83,7 +83,7 @@ fn main() {
     // Interactive REPL
     let mut shell = Shell::new(true);
     shell.load_rc();
-    ignore_sigint_in_shell();
+    intentshell::sys::ignore_sigint_in_shell();
     print_banner(&shell);
 
     let mut buffer = String::new();
@@ -133,12 +133,6 @@ fn main() {
                 break;
             }
         }
-    }
-}
-
-fn ignore_sigint_in_shell() {
-    unsafe {
-        libc::signal(libc::SIGINT, libc::SIG_IGN);
     }
 }
 

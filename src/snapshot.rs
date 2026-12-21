@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+use crate::sys;
 use serde::{Deserialize, Serialize};
 
 use crate::history::now_unix;
@@ -235,7 +235,7 @@ impl SnapshotStore {
                 kind: EntryKind::File,
                 existed: true,
                 sha256: Some(hash),
-                mode: Some(meta.permissions().mode()),
+                mode: sys::file_mode(&meta),
                 size,
                 symlink_target: None,
                 created_path: false,
@@ -249,7 +249,7 @@ impl SnapshotStore {
                 kind: EntryKind::Dir,
                 existed: true,
                 sha256: None,
-                mode: Some(meta.permissions().mode()),
+                mode: sys::file_mode(&meta),
                 size: 0,
                 symlink_target: None,
                 created_path: false,
@@ -322,7 +322,7 @@ impl SnapshotStore {
                     restored += 1;
                 }
                 if let Some(mode) = entry.mode {
-                    let _ = fs::set_permissions(p, fs::Permissions::from_mode(mode));
+                    let _ = sys::set_file_mode(p, mode);
                 }
             }
         }
@@ -339,7 +339,7 @@ impl SnapshotStore {
                         let data = self.load_blob(hash).map_err(|e| format!("missing blob {hash}: {e}"))?;
                         fs::write(p, data).map_err(|e| format!("restore {}: {e}", p.display()))?;
                         if let Some(mode) = entry.mode {
-                            let _ = fs::set_permissions(p, fs::Permissions::from_mode(mode));
+                            let _ = sys::set_file_mode(p, mode);
                         }
                         restored += 1;
                     }
@@ -350,7 +350,7 @@ impl SnapshotStore {
                         if let Some(parent) = p.parent() {
                             let _ = fs::create_dir_all(parent);
                         }
-                        std::os::unix::fs::symlink(target, p)
+                        sys::symlink(target, p)
                             .map_err(|e| format!("symlink {}: {e}", p.display()))?;
                         restored += 1;
                     }

@@ -1,5 +1,4 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -125,7 +124,7 @@ fn snapshot_and_undo_restore_deleted_and_overwritten_files() {
 
     fs::write(&file_a, b"original content 123").unwrap();
     fs::write(&file_b, b"#!/bin/sh\necho hi\n").unwrap();
-    fs::set_permissions(&file_b, fs::Permissions::from_mode(0o755)).unwrap();
+    intentshell::sys::set_file_mode(&file_b, 0o755).unwrap();
 
     let mut shell = Shell::new(false);
     shell.snapshots = intentshell::snapshot::SnapshotStore::new(home.join("store"));
@@ -160,12 +159,12 @@ fn snapshot_and_undo_restore_deleted_and_overwritten_files() {
     let extra = work.join("extra.tmp");
     fs::write(&extra, b"temp").unwrap();
     // Capture extra as missing before edit wasn't tracked; test restore of file_a & mode of file_b
-    fs::set_permissions(&file_b, fs::Permissions::from_mode(0o600)).unwrap();
+    intentshell::sys::set_file_mode(&file_b, 0o600).unwrap();
     shell.snapshots.restore_tx(&snap.id, false).unwrap();
 
     assert_eq!(fs::read(&file_a).unwrap(), b"original content 123");
     assert_eq!(
-        fs::metadata(&file_b).unwrap().permissions().mode() & 0o777,
+        intentshell::sys::file_mode(&fs::metadata(&file_b).unwrap()).unwrap() & 0o777,
         0o755
     );
 

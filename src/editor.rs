@@ -1,5 +1,4 @@
 use std::io::{self, Read, Write};
-use std::os::unix::io::AsRawFd;
 
 use crate::ansi::{display_width, paint, BOLD, BRIGHT_CYAN, BRIGHT_MAGENTA, CYAN, DIM, GRAY, GREEN, YELLOW};
 use crate::complete::complete;
@@ -7,46 +6,12 @@ use crate::explain::explain_command;
 use crate::highlight::highlight_line;
 use crate::intent::looks_like_natural_language;
 use crate::shell::Shell;
+use crate::sys::RawModeGuard;
 
 pub enum ReadResult {
     Line(String),
     Eof,
     Interrupted,
-}
-
-struct RawModeGuard {
-    fd: libc::c_int,
-    orig: libc::termios,
-}
-
-impl RawModeGuard {
-    fn enter() -> io::Result<Self> {
-        let fd = io::stdin().as_raw_fd();
-        unsafe {
-            let mut orig: libc::termios = std::mem::zeroed();
-            if libc::tcgetattr(fd, &mut orig) != 0 {
-                return Err(io::Error::last_os_error());
-            }
-            let mut raw = orig;
-            raw.c_lflag &= !(libc::ICANON | libc::ECHO | libc::ISIG | libc::IEXTEN);
-            raw.c_iflag &= !(libc::IXON | libc::ICRNL | libc::BRKINT | libc::INPCK | libc::ISTRIP);
-            raw.c_oflag &= !(libc::OPOST);
-            raw.c_cc[libc::VMIN] = 1;
-            raw.c_cc[libc::VTIME] = 0;
-            if libc::tcsetattr(fd, libc::TCSAFLUSH, &raw) != 0 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(Self { fd, orig })
-        }
-    }
-}
-
-impl Drop for RawModeGuard {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = libc::tcsetattr(self.fd, libc::TCSAFLUSH, &self.orig);
-        }
-    }
 }
 
 pub fn read_line_interactive(shell: &Shell, prompt: &str, continuation: bool) -> ReadResult {
