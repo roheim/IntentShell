@@ -1,0 +1,27 @@
+name: DEB packages
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - 'packaging/deb/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+  workflow_dispatch:
+
+jobs:
+  deb:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [compat, ubuntu, debian]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build .deb (${{ matrix.target }})
+        run: packaging/deb/build-deb.sh --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-${{ matrix.target }}
+          path: dist/deb/${{ matrix.target }}/debs/*.deb

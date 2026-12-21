@@ -1,0 +1,18 @@
+Source: intentshell
+Section: shells
+Priority: optional
+Maintainer: roheim <297956+roheim@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13), cargo (>= 1.78) | cargo-1.80 | cargo-1.85, gcc
+Standards-Version: 4.6.2
+Homepage: https://github.com/roheim/IntentShell
+Rules-Requires-Root: no
+
+Package: intentshell
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, debianutils (>= 3.0)
+Description: Intent-aware, snapshot-safe, AI-native shell
+ IntentShell (ish) is a shell for Linux and macOS with a built-in safety and
+ intent layer: natural-language command planning (offline by default),
+ plain-English command explanations, dry-run previews, automatic
+ content-addressed undo snapshots, structured tables with JSON output, and an
+ interactive line editor with syntax highlighting and completion.

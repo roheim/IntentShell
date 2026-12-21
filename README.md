@@ -63,13 +63,13 @@ cargo build --release
 ### Build all targets
 
 ```bash
-./build.sh                  # macOS tarball + Fedora, RHEL, SLES RPMs (skips what this machine can't build)
+./build.sh                  # macOS tarball + Fedora, RHEL, SLES RPMs + a .deb (skips what this machine can't build)
 ./build.sh macos --universal  # arm64 + x86_64 binary
 ./build-macos.sh [--universal]  # the macOS build on its own (what build.sh macos runs)
 ./build.sh fedora rhel      # just some targets; ./build.sh --list shows what is available
 ```
 
-Artifacts go to `dist/`. macOS builds natively and needs Rust; the RPM targets need Docker and a committed tree.
+Artifacts go to `dist/`. macOS builds natively and needs Rust; the RPM and deb targets need Docker and a committed tree.
 
 ### Install from RPM (Fedora 44, RHEL-family, SUSE)
 
@@ -79,6 +79,16 @@ sudo dnf install dist/rpm/fedora/rpms/intentshell-*.x86_64.rpm   # zypper in on 
 ```
 
 See [`packaging/rpm/README.md`](packaging/rpm/README.md) for details.
+
+### Install from .deb (Debian, Ubuntu, Linux Mint)
+
+```bash
+./build.sh deb                         # or: packaging/deb/build-deb.sh --target compat
+sudo apt install ./dist/deb/compat/debs/intentshell_*_amd64.deb
+```
+
+One package covers Debian 12+, Ubuntu 22.04+, Linux Mint 21+ and LMDE. See
+[`packaging/deb/README.md`](packaging/deb/README.md) for details.
 
 ```bash
 ish                           # Start interactive shell

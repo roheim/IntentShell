@@ -1,0 +1,15 @@
+#!/bin/sh
+set -e
+
+# Only on removal/purge, not on upgrade.
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+    if command -v remove-shell >/dev/null 2>&1; then
+        remove-shell /usr/bin/ish
+    elif [ -f /etc/shells ]; then
+        sed -i '\|^/usr/bin/ish$|d' /etc/shells
+    fi
+fi
+
+#DEBHELPER#
+
+exit 0
