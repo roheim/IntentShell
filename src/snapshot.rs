@@ -433,7 +433,7 @@ fn normalize_path(path: &Path) -> PathBuf {
         }
     }
     if out.as_os_str().is_empty() {
-        PathBuf::from("/")
+        crate::sys::root_dir()
     } else {
         out
     }

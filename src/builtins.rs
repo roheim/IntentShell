@@ -144,10 +144,7 @@ fn cmd_cd(shell: &mut Shell, args: &[String]) -> i32 {
             PathBuf::from(crate::expand::expand_tilde(arg))
         }
     } else {
-        match env::var_os("HOME") {
-            Some(h) => PathBuf::from(h),
-            None => PathBuf::from("/"),
-        }
+        sys::home_dir().unwrap_or_else(sys::root_dir)
     };
 
     let current = shell.cwd();
@@ -419,7 +416,10 @@ fn cmd_fg(shell: &mut Shell, args: &[String]) -> i32 {
     };
     let job = shell.jobs.remove(pos);
     outln!("{}", job.command);
-    sys::wait_pid_blocking(job.pid)
+    match shell.job_children.remove(&job.id) {
+        Some(mut child) => child.wait().ok().and_then(|st| st.code()).unwrap_or(1),
+        None => 1,
+    }
 }
 
 fn cmd_read(shell: &mut Shell, args: &[String]) -> i32 {

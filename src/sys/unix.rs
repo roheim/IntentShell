@@ -99,27 +99,6 @@ pub fn restore_sigint_in_child(command: &mut Command) {
     }
 }
 
-/// Block until `pid` exits; returns its exit code (1 if it did not exit normally).
-pub fn wait_pid_blocking(pid: u32) -> i32 {
-    unsafe {
-        let mut status: c_int = 0;
-        libc::waitpid(pid as libc::pid_t, &mut status, 0);
-        if libc::WIFEXITED(status) {
-            libc::WEXITSTATUS(status)
-        } else {
-            1
-        }
-    }
-}
-
-/// Non-blocking check: returns true if `pid` has finished (and reaps it).
-pub fn try_reap_pid(pid: u32) -> bool {
-    unsafe {
-        let mut status: c_int = 0;
-        libc::waitpid(pid as libc::pid_t, &mut status, libc::WNOHANG) > 0
-    }
-}
-
 /// Shell-style exit code: the code, or 128 + signal number.
 pub fn exit_status_code(status: ExitStatus) -> i32 {
     if let Some(code) = status.code() {
@@ -151,4 +130,27 @@ pub fn set_file_mode(path: &Path, mode: u32) -> io::Result<()> {
 /// Create a symbolic link at `link` pointing to `target`.
 pub fn symlink(target: &str, link: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(target, link)
+}
+
+// ---- paths and environment --------------------------------------------------
+
+/// The user's home directory.
+pub fn home_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME").map(std::path::PathBuf::from)
+}
+
+/// The root of the filesystem, used as a last-resort working directory.
+pub fn root_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from("/")
+}
+
+/// Does this command word name a path (so PATH is not searched)?
+pub fn is_path_like(word: &str) -> bool {
+    word.contains('/')
+}
+
+/// File names to try for command `cmd` in PATH directory `dir`, in order.
+/// (A Windows backend would also try the PATHEXT extensions here.)
+pub fn executable_candidates(dir: &Path, cmd: &str) -> Vec<std::path::PathBuf> {
+    vec![dir.join(cmd)]
 }

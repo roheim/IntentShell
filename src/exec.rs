@@ -550,6 +550,7 @@ fn exec_background(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
         Ok(run) => {
             let pid = run.child.id();
             let id = shell.next_job_id;
+            shell.job_children.insert(id, run.child);
             shell.next_job_id += 1;
             outln!("[{id}] {pid}  {}", cmd.raw);
             shell.jobs.push(Job {

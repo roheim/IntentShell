@@ -79,6 +79,8 @@ pub struct Shell {
     pub return_signal: Option<i32>,
     pub loop_signal: Option<LoopSignal>,
     pub jobs: Vec<Job>,
+    /// Child handles of background jobs, by job id (kept so they can be polled and waited on).
+    pub job_children: HashMap<usize, std::process::Child>,
     pub next_job_id: usize,
     pub history: History,
     pub snapshots: SnapshotStore,
@@ -93,7 +95,7 @@ impl Shell {
     pub fn new(interactive: bool) -> Self {
         let intentshell_home = env::var_os("INTENTSHELL_HOME")
             .map(PathBuf::from)
-            .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".intentshell")))
+            .or_else(|| crate::sys::home_dir().map(|h| h.join(".intentshell")))
             .unwrap_or_else(|| PathBuf::from(".intentshell"));
         let _ = std::fs::create_dir_all(&intentshell_home);
 
@@ -112,6 +114,7 @@ impl Shell {
             return_signal: None,
             loop_signal: None,
             jobs: Vec::new(),
+            job_children: HashMap::new(),
             next_job_id: 1,
             history,
             snapshots,
@@ -132,7 +135,7 @@ impl Shell {
 
     pub fn load_rc(&mut self) {
         let candidates = [
-            env::var_os("HOME").map(|h| PathBuf::from(h).join(".intentshellrc")),
+            crate::sys::home_dir().map(|h| h.join(".intentshellrc")),
             Some(self.intentshell_home.join("config.intentshell")),
         ];
         for path in candidates.into_iter().flatten() {
@@ -145,13 +148,12 @@ impl Shell {
     }
 
     pub fn cwd(&self) -> PathBuf {
-        env::current_dir().unwrap_or_else(|_| PathBuf::from("/"))
+        env::current_dir().unwrap_or_else(|_| crate::sys::root_dir())
     }
 
     pub fn cwd_display(&self) -> String {
         let cwd = self.cwd();
-        if let Some(home) = env::var_os("HOME") {
-            let home_path = PathBuf::from(home);
+        if let Some(home_path) = crate::sys::home_dir() {
             if let Ok(rel) = cwd.strip_prefix(&home_path) {
                 if rel.as_os_str().is_empty() {
                     return "~".to_string();
@@ -233,7 +235,12 @@ impl Shell {
             if !job.running {
                 continue;
             }
-            if crate::sys::try_reap_pid(job.pid) {
+            let done = match self.job_children.get_mut(&job.id) {
+                Some(child) => !matches!(child.try_wait(), Ok(None)),
+                None => true,
+            };
+            if done {
+                self.job_children.remove(&job.id);
                 job.running = false;
                 finished.push(job.clone());
             }
@@ -243,7 +250,7 @@ impl Shell {
     }
 
     pub fn find_executable(cmd: &str) -> Option<PathBuf> {
-        if cmd.contains('/') {
+        if crate::sys::is_path_like(cmd) {
             let p = PathBuf::from(cmd);
             if is_executable(&p) {
                 return Some(p);
@@ -252,9 +259,10 @@ impl Shell {
         }
         let path_var = env::var_os("PATH")?;
         for dir in env::split_paths(&path_var) {
-            let candidate = dir.join(cmd);
-            if is_executable(&candidate) {
-                return Some(candidate);
+            for candidate in crate::sys::executable_candidates(&dir, cmd) {
+                if is_executable(&candidate) {
+                    return Some(candidate);
+                }
             }
         }
         None
