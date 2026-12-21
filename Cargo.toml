@@ -3,7 +3,7 @@ name = "intentshell"
 version = "0.1.0"
 edition = "2021"
 description = "An intent-aware, snapshot-safe, AI-native shell for macOS and Linux"
-license = "MIT"
+license = "GPL-2.0-only"
 
 [dependencies]
 libc = "0.2"
