@@ -260,3 +260,81 @@ fn binary_cli_smoke_tests() {
     let parsed: serde_json::Value = serde_json::from_slice(&files_json.stdout).unwrap();
     assert!(parsed.is_array());
 }
+
+fn run_ish(script: &str) -> (String, String, bool) {
+    let home = make_temp_dir("script-home");
+    let out = Command::new(env!("CARGO_BIN_EXE_ish"))
+        .env("INTENTSHELL_HOME", &home)
+        .args(["-c", script])
+        .output()
+        .unwrap();
+    let _ = fs::remove_dir_all(&home);
+    (
+        String::from_utf8_lossy(&out.stdout).to_string(),
+        String::from_utf8_lossy(&out.stderr).to_string(),
+        out.status.success(),
+    )
+}
+
+#[test]
+fn arithmetic_expansion() {
+    let (out, err, ok) = run_ish(
+        "x=7\necho $((1 + 2 * 3)) $(( (1+2)*3 )) $((x % 4)) $(($x - 10)) $((-x)) $((0x10 + 1)) $((x > 3 && x < 10)) $((x == 7 ? 100 : 200)) $((1 << 4))",
+    );
+    assert!(ok, "stderr: {err}");
+    assert_eq!(out.trim(), "7 9 3 -3 -7 17 1 100 16");
+}
+
+#[test]
+fn arithmetic_division_by_zero_reports_error() {
+    let (out, err, _) = run_ish("echo $((1 / 0))");
+    assert_eq!(out.trim(), "0");
+    assert!(err.contains("division by zero"), "stderr: {err}");
+}
+
+#[test]
+fn arithmetic_counter_in_while_loop() {
+    let (out, err, ok) = run_ish("i=0\nwhile test $i -lt 3 do echo i=$i\n i=$((i + 1)) end\necho done:$i");
+    assert!(ok, "stderr: {err}");
+    assert!(out.contains("i=0") && out.contains("i=2") && out.contains("done:3"), "stdout: {out}");
+}
+
+#[test]
+fn last_status_variable() {
+    let (out, _, _) = run_ish("false\necho s=$?\ntrue\necho s=$?");
+    assert_eq!(out.trim(), "s=1\ns=0");
+}
+
+#[test]
+fn break_and_continue_in_for_loops() {
+    let (out, err, ok) = run_ish(
+        "for x in a b c d do\n if test $x = b then continue end\n if test $x = d then break end\n echo item:$x\nend\necho after",
+    );
+    assert!(ok, "stderr: {err}");
+    assert_eq!(out.trim(), "item:a\nitem:c\nafter");
+}
+
+#[test]
+fn break_only_exits_innermost_loop() {
+    let (out, err, ok) = run_ish(
+        "for a in 1 2 do for b in x y do echo $a$b\n break end end",
+    );
+    assert!(ok, "stderr: {err}");
+    assert_eq!(out.trim(), "1x\n2x");
+}
+
+#[test]
+fn break_and_continue_in_while_loop() {
+    let (out, err, ok) = run_ish(
+        "i=0\nwhile test $i -lt 10 do\n i=$((i + 1))\n if test $i -eq 2 then continue end\n if test $i -eq 4 then break end\n echo n=$i\nend\necho end:$i",
+    );
+    assert!(ok, "stderr: {err}");
+    assert_eq!(out.trim(), "n=1\nn=3\nend:4");
+}
+
+#[test]
+fn stray_break_outside_loop_is_ignored() {
+    let (out, _, ok) = run_ish("break\necho still-here");
+    assert!(ok);
+    assert_eq!(out.trim(), "still-here");
+}

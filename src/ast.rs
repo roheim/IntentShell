@@ -33,6 +33,8 @@ pub enum StmtKind {
         body: Vec<Statement>,
     },
     Return(Option<Word>),
+    Break,
+    Continue,
     Intent(String),
 }
 
@@ -140,6 +142,11 @@ impl Word {
                     out.push_str(cmd);
                     out.push(')');
                 }
+                WordPart::Arith(expr) => {
+                    out.push_str("$((");
+                    out.push_str(expr);
+                    out.push_str("))");
+                }
             }
         }
         out
@@ -154,6 +161,8 @@ pub enum WordPart {
     Var(String),
     VarDefault(String, String),
     CmdSubst(String),
+    /// `$((expr))` integer arithmetic expansion.
+    Arith(String),
 }
 
 impl WordPart {
@@ -172,6 +181,7 @@ impl WordPart {
             WordPart::Var(name) => format!("${name}"),
             WordPart::VarDefault(name, def) => format!("${{{name}:-{def}}}"),
             WordPart::CmdSubst(cmd) => format!("$({cmd})"),
+            WordPart::Arith(expr) => format!("$(({expr}))"),
         }
     }
 }

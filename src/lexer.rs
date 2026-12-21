@@ -370,6 +370,30 @@ fn lex_dollar(chars: &[char], i: &mut usize) -> Result<Option<WordPart>, LexErro
         None => return Ok(None),
     };
 
+    // Arithmetic expansion $((...))
+    if next == '(' && peek(chars, *i + 2) == Some('(') {
+        let mut j = *i + 3;
+        let mut depth = 1usize;
+        while j < chars.len() {
+            match chars[j] {
+                '(' => depth += 1,
+                ')' => {
+                    if depth == 1 {
+                        if peek(chars, j + 1) == Some(')') {
+                            let expr: String = chars[*i + 3..j].iter().collect();
+                            *i = j + 2;
+                            return Ok(Some(WordPart::Arith(expr)));
+                        }
+                        break; // `$((cmd) ...)`: command substitution
+                    }
+                    depth -= 1;
+                }
+                _ => {}
+            }
+            j += 1;
+        }
+    }
+
     // Command substitution $(...)
     if next == '(' {
         *i += 2;

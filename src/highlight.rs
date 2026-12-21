@@ -137,7 +137,7 @@ pub fn highlight_line(line: &str) -> String {
             if is_first_stage {
                 first_cmd_word = word.clone();
             }
-            if matches!(word.as_str(), "if" | "then" | "elif" | "else" | "for" | "in" | "while" | "do" | "end" | "fi" | "done" | "fn" | "return") {
+            if matches!(word.as_str(), "if" | "then" | "elif" | "else" | "for" | "in" | "while" | "do" | "end" | "fi" | "done" | "fn" | "return" | "break" | "continue") {
                 out.push_str(&format!("{BOLD}{MAGENTA}{word}{RESET}"));
             } else if matches!(word.as_str(), "sudo" | "rm" | "dd" | "mkfs" | "shutdown" | "reboot") {
                 out.push_str(&format!("{BOLD}{BRIGHT_RED}{word}{RESET}"));

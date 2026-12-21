@@ -62,6 +62,13 @@ impl Default for Config {
     }
 }
 
+/// Pending `break` / `continue`, consumed by the innermost enclosing loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopSignal {
+    Break,
+    Continue,
+}
+
 pub struct Shell {
     pub vars: HashMap<String, String>,
     pub aliases: HashMap<String, String>,
@@ -70,6 +77,7 @@ pub struct Shell {
     pub last_status: i32,
     pub should_exit: Option<i32>,
     pub return_signal: Option<i32>,
+    pub loop_signal: Option<LoopSignal>,
     pub jobs: Vec<Job>,
     pub next_job_id: usize,
     pub history: History,
@@ -102,6 +110,7 @@ impl Shell {
             last_status: 0,
             should_exit: None,
             return_signal: None,
+            loop_signal: None,
             jobs: Vec::new(),
             next_job_id: 1,
             history,

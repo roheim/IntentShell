@@ -128,6 +128,14 @@ impl<'a> Parser<'a> {
             Some("while") => self.parse_while()?,
             Some("fn") => self.parse_fn()?,
             Some("return") => self.parse_return()?,
+            Some("break") => {
+                self.next_tok();
+                StmtKind::Break
+            }
+            Some("continue") => {
+                self.next_tok();
+                StmtKind::Continue
+            }
             _ => StmtKind::List(self.parse_list()?),
         };
         let background = if matches!(self.peek(), Some(Token::Amp)) {

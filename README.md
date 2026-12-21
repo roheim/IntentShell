@@ -46,6 +46,8 @@ IntentShell combines seamless POSIX/Unix command passthrough with a built-in saf
   - Quotes, escapes, `$VAR`, `${VAR:-default}`, `$(...)`, `~`, globs (`*`, `?`, `[...]`, `**`)
   - Pipelines (`|`), chains (`&&`, `||`, `;`), redirections (`>`, `>>`, `<`, `2>`, `2>>`, `2>&1`, `&>`, `&>>`), background jobs (`&`, `jobs`, `fg`)
   - Control flow: `if ... then ... elif ... else ... end`, `for x in ... do ... end`, `while ... do ... end`, `fn name(a, b) ... end`, `return`
+  - Integer arithmetic: `$((x + 1))` supports `+ - * / %`, comparisons, `&& ||`, bit ops, shifts, `?:`, parentheses, and hex literals
+  - Loop control: `break` and `continue` inside `for` / `while`; `$?` holds the last exit status
 
 ---
 

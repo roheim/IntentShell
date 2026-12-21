@@ -1,0 +1,1081 @@
+# IntentShell feature test suite
+#
+# Exercises the shell's scripting core, builtins, structured tables and the
+# safety layer (explain / dryrun / snapshots / undo / offline intent planner),
+# and prints PASS / FAIL / SKIP for every check.
+#
+# Run it (INTENTSHELL_HOME is required so that snapshots and history go to a
+# scratch directory instead of ~/.intentshell):
+#
+#   INTENTSHELL_HOME=$(mktemp -d) ish tests/features.ish
+#
+# Optional:
+#   ISH_BIN=/path/to/ish   binary used by the "command line" section
+#                          (default: `ish` on PATH; the section is skipped if
+#                          it cannot be found)
+#
+# Exit status is 0 when nothing failed, 1 otherwise, and 2 when the script
+# refuses to run.
+#
+# Not covered (they need a terminal or network): the interactive REPL (line
+# editor, completion, highlighting, ghost suggestions, Ctrl+R) and the live
+# LLM providers.
+#
+# Note for editing: IntentShell does no word splitting, and a function's
+# variable changes are discarded when it returns, so results are tallied in a
+# file. Avoid the bare words end/else/elif/fi/do/done as command arguments.
+
+if test -z "$INTENTSHELL_HOME" then
+  echo 'refusing to run without INTENTSHELL_HOME (snapshots would land in ~/.intentshell)'
+  echo 'usage: INTENTSHELL_HOME=$(mktemp -d) ish tests/features.ish'
+  exit 2
+end
+
+snap off > /dev/null
+W=$(mktemp -d)
+RESULTS=$W/results
+FAILURES=$W/failures
+touch $RESULTS $FAILURES
+
+# ---------------------------------------------------------------- harness --
+
+# check NAME: record PASS/FAIL from the exit status of the previous command.
+fn check(name)
+  st=$?
+  if test $st -eq 0 then
+    echo "  PASS  $name"
+    echo PASS >> $RESULTS
+  else
+    echo "  FAIL  $name"
+    echo FAIL >> $RESULTS
+    echo "$name" >> $FAILURES
+  end
+end
+
+fn skip(name, why)
+  echo "  SKIP  $name ($why)"
+  echo SKIP >> $RESULTS
+end
+
+fn section(title)
+  echo ""
+  echo "== $title"
+end
+
+fn snapon()
+  snap on > /dev/null
+end
+fn snapoff()
+  snap off > /dev/null
+end
+
+# eq ACTUAL EXPECTED: succeeds when equal, otherwise shows both values.
+fn eq(actual, expected)
+  if test "$actual" = "$expected" then
+    return 0
+  end
+  echo "        expected: [$expected]"
+  echo "        actual:   [$actual]"
+  return 1
+end
+
+# has TEXT NEEDLE: succeeds when TEXT contains the literal NEEDLE.
+fn has(text, needle)
+  if echo "$text" | grep -qF -- "$needle" then
+    return 0
+  end
+  echo "        missing:  [$needle]"
+  echo "        in:       [$(echo "$text" | head -8)]"
+  return 1
+end
+
+# lacks TEXT NEEDLE: succeeds when TEXT does not contain NEEDLE.
+fn lacks(text, needle)
+  if echo "$text" | grep -qF -- "$needle" then
+    echo "        unexpected: [$needle]"
+    return 1
+  end
+  return 0
+end
+
+# ------------------------------------------------- variables and quoting --
+section "variables and quoting"
+
+V1=hello
+eq "$V1" hello
+check "plain assignment"
+eq "${V1}world" helloworld
+check "braced variable next to text"
+eq "${ISHT_UNSET:-fallback}" fallback
+check "default value when unset"
+EMPTYV=
+eq "${EMPTYV:-fallback}" fallback
+check "default value when empty"
+eq "${V1:-fallback}" hello
+check "default ignored when set"
+eq '$V1' "\$V1"
+check "single quotes and \\$ stay literal"
+eq "a   b" 'a   b'
+check "double quotes keep spacing"
+eq a\ b "a b"
+check "backslash-escaped space"
+eq "say \"hi\"" 'say "hi"'
+check "escaped quote inside double quotes"
+eq "h$V1" hhello
+check "variable expands inside double quotes"
+eq "héllo ✦ ünï" 'héllo ✦ ünï'
+check "multibyte text"
+eq ~ "$HOME"
+check "tilde expands to HOME"
+eq ~/x "$HOME/x"
+check "tilde with path"
+eq "~" '~'
+check "quoted tilde stays literal"
+a=1; b=2; eq "$a$b" 12
+check "semicolon separates assignments"
+eq "$(echo a#b)" 'a#b'
+check "hash inside a word is not a comment"
+out=$(echo kept) # this comment is ignored
+eq "$out" kept
+check "trailing comment"
+out=$(echo con \
+  tinued)
+eq "$out" "con tinued"
+check "backslash-newline continuation"
+
+false
+eq "$?" 1
+check "\$? after false"
+true
+eq "$?" 0
+check "\$? after true"
+echo $$ | grep -q '^[0-9][0-9]*$'
+check "\$\$ is a pid"
+test -n "$0"
+check "\$0 is set"
+
+# ------------------------------------------------ command substitution --
+section "command substitution"
+
+eq "$(echo hi)" hi
+check "builtin output"
+eq "$(sh -c 'echo ext')" ext
+check "external command output"
+eq "$(echo $(echo inner))" inner
+check "nested substitution"
+eq "$(echo abc | tr a-z A-Z)" ABC
+check "pipeline inside substitution"
+eq "$(printf 'x\n\n\n')" x
+check "trailing newlines trimmed"
+eq "$(echo a; echo b)" "a
+b"
+check "multi-line output kept"
+X=$(echo assigned)
+eq "$X" assigned
+check "assign from substitution"
+eq "$(echo "q u o t e d")" "q u o t e d"
+check "quotes inside substitution"
+
+# ------------------------------------------------------------ arithmetic --
+section "arithmetic"
+
+x=7
+eq "$((1 + 2 * 3))" 7
+check "precedence"
+eq "$(( (1+2)*3 ))" 9
+check "parentheses"
+eq "$((x % 4))" 3
+check "modulo with bare variable"
+eq "$(($x - 10))" -3
+check "dollar variable and negative result"
+eq "$((-x))" -7
+check "unary minus"
+eq "$((0x10 + 1))" 17
+check "hex literal"
+eq "$((7 / 2))" 3
+check "integer division"
+eq "$((x > 3 && x < 10))" 1
+check "comparison and logical and"
+eq "$((0 || 0))" 0
+check "logical or"
+eq "$((x == 7 ? 100 : 200))" 100
+check "ternary"
+eq "$((x != 7 ? 100 : 200))" 200
+check "ternary false branch"
+eq "$((1 << 4))" 16
+check "left shift"
+eq "$((256 >> 2))" 64
+check "right shift"
+eq "$((6 & 3)) $((6 | 3)) $((6 ^ 3))" "2 7 5"
+check "bitwise and/or/xor"
+eq "$((~0)) $((!0)) $((!5))" "-1 1 0"
+check "bitwise not and logical not"
+eq "$((3 <= 3)) $((4 <= 3)) $((3 >= 4))" "1 0 0"
+check "relational operators"
+
+i=0
+while test $i -lt 3 do
+  i=$((i + 1))
+end
+eq "$i" 3
+check "counter in while loop"
+
+# ---------------------------------------------------------------- globbing --
+section "globbing"
+
+mkdir -p $W/g/sub
+cd $W/g
+touch a1.txt a2.txt b1.log .hidden sub/deep.txt
+
+eq "$(echo *.txt)" "a1.txt a2.txt"
+check "* matches"
+eq "$(echo a?.txt)" "a1.txt a2.txt"
+check "? matches one character"
+eq "$(echo [ab]1.*)" "a1.txt b1.log"
+check "[...] character class"
+eq "$(echo [!a]*)" "b1.log sub"
+check "[!...] negated class"
+eq "$(echo *.zzz)" '*.zzz'
+check "no match leaves pattern as is"
+eq "$(echo *)" "a1.txt a2.txt b1.log sub"
+check "hidden files not matched by *"
+eq "$(echo .h*)" ".hidden"
+check "leading dot matches hidden files"
+eq "$(echo **/*.txt)" "a1.txt a2.txt sub/deep.txt"
+check "** recurses into directories"
+eq "$(echo "*.txt")" '*.txt'
+check "quoted glob is not expanded"
+eq "$(echo sub/*)" "sub/deep.txt"
+check "glob with directory prefix"
+list=
+for f in *.txt do
+  list="$list[$f]"
+end
+eq "$list" "[a1.txt][a2.txt]"
+check "glob in for loop"
+
+# ------------------------------------------- pipelines and list operators --
+section "pipelines and operators"
+
+eq "$(true && echo yes)" yes
+check "&& runs on success"
+eq "$(false && echo yes)" ""
+check "&& skips on failure"
+eq "$(false || echo alt)" alt
+check "|| runs on failure"
+eq "$(true || echo alt)" ""
+check "|| skips on success"
+eq "$(false && echo x || echo y)" y
+check "&& then ||"
+eq "$(echo a; echo b)" "a
+b"
+check "; sequence"
+! false
+check "! negates failure"
+! true
+eq "$?" 1
+check "! negates success"
+eq "$(printf 'b\na\nc\n' | sort | head -1)" a
+check "three-stage pipeline with builtin first"
+true | false
+eq "$?" 1
+check "pipeline status is the last command"
+false | true
+eq "$?" 0
+check "pipeline status ignores earlier stages"
+echo piped | cat > /dev/null
+check "builtin piped into external"
+
+# ------------------------------------------------------------ redirections --
+section "redirections"
+
+mkdir -p $W/r
+cd $W/r
+echo one > f
+eq "$(cat f)" one
+check "> truncates and writes"
+echo two >> f
+eq "$(cat f)" "one
+two"
+check ">> appends"
+echo three > f
+eq "$(cat f)" three
+check "> overwrites"
+eq "$(grep -c . < f)" 1
+check "< feeds stdin to external"
+read line < f
+eq "$line" three
+check "< feeds stdin to builtin read"
+ls $W/no/such/path 2> err
+test -s err
+check "2> captures stderr"
+ls $W/no/such/path 2>> err
+eq "$(grep -c . < err)" 2
+check "2>> appends stderr"
+ls $W/no/such/path &> both
+test -s both
+check "&> captures both"
+echo builtin-out &> bothb
+eq "$(cat bothb)" builtin-out
+check "&> on a builtin"
+ls $W/no/such/path &>> both
+eq "$(grep -c . < both)" 2
+check "&>> appends both"
+sh -c 'echo to-out; echo to-err 1>&2' > mix 2>&1
+eq "$(grep -c . < mix)" 2
+check "2>&1 merges stderr into the redirected stdout"
+echo hidden > /dev/null
+check "redirect to /dev/null"
+ls $W/no/such/path 2> /dev/null
+eq "$?" "$(ls $W/no/such/path 2> /dev/null; echo $?)"
+check "redirect does not change status"
+
+# ------------------------------------------------------------ control flow --
+section "control flow"
+
+eq "$(if test 1 -eq 1 then echo yes else echo no end)" yes
+check "if on one line"
+eq "$(if test 1 -eq 2 then echo A elif test 2 -eq 2 then echo B else echo C end)" B
+check "elif"
+eq "$(if test 1 -eq 2 then echo A elif test 2 -eq 3 then echo B else echo C end)" C
+check "else"
+eq "$(if false then echo A end)" ""
+check "if without else"
+eq "$(if ! false then echo negated end)" negated
+check "if with negated condition"
+eq "$(if true && false then echo A else echo B end)" B
+check "if with && condition"
+eq "$(if test 1 -eq 1 then
+  if test 2 -eq 2 then
+    echo nested
+  end
+end)" nested
+check "nested if"
+
+acc=
+for item in a b c do
+  acc="$acc$item"
+end
+eq "$acc" abc
+check "for over a word list"
+
+acc=
+for n in 1 2 3 4 do
+  if test $n -eq 2 then
+    continue
+  end
+  if test $n -eq 4 then
+    break
+  end
+  acc="$acc$n"
+end
+eq "$acc" 13
+check "break and continue in for"
+
+acc=
+for a in 1 2 do
+  for b in x y do
+    acc="$acc$a$b "
+    break
+  end
+end
+eq "$acc" "1x 2x "
+check "break leaves only the inner loop"
+
+i=0
+acc=
+while test $i -lt 10 do
+  i=$((i + 1))
+  if test $i -eq 2 then
+    continue
+  end
+  if test $i -eq 4 then
+    break
+  end
+  acc="$acc$i"
+end
+eq "$acc.$i" "13.4"
+check "break and continue in while"
+
+break
+eq "$(echo survived)" survived
+check "stray break outside a loop is ignored"
+
+# --------------------------------------------------------------- functions --
+section "functions"
+
+fn greet(name, greeting)
+  echo "$greeting, $name"
+end
+eq "$(greet world Hello)" "Hello, world"
+check "named parameters"
+
+eq "$(greet solo)" ", solo"
+check "missing parameter is empty"
+
+fn argc()
+  echo $#
+end
+fn all_args()
+  echo $@
+end
+fn first_arg()
+  echo $1
+end
+fn shifted()
+  shift
+  echo $1
+end
+eq "$(argc a b c)" 3
+check "\$# counts arguments"
+eq "$(all_args a b c)" "a b c"
+check "\$@ lists arguments"
+eq "$(first_arg x y)" x
+check "\$1 positional"
+eq "$(shifted x y z)" y
+check "shift drops the first argument"
+
+fn early()
+  echo first
+  return 0
+  echo never
+end
+eq "$(early)" first
+check "return stops the function"
+
+fn is_even(n)
+  if test $((n % 2)) -eq 0 then
+    return 0
+  end
+  return 1
+end
+is_even 4
+check "return 0 is success"
+is_even 5
+eq "$?" 1
+check "return 1 is failure"
+is_even 6 && is_even 8
+check "function result in &&"
+
+fn fact(n)
+  if test $n -le 1 then
+    echo 1
+  else
+    prev=$(fact $((n - 1)))
+    echo $((n * prev))
+  end
+end
+eq "$(fact 5)" 120
+check "recursion through substitution"
+
+fn setter()
+  LEAK=inside
+end
+setter
+eq "${LEAK:-unset}" unset
+check "function variables do not leak"
+
+POSITIONAL_OUTER=kept
+fn inner_check(v)
+  echo $v
+end
+eq "$(inner_check temp)" temp
+check "call output"
+eq "$POSITIONAL_OUTER" kept
+check "caller variables survive a call"
+
+printf 'fn from_src()\n  echo sourced-fn\nend\nSRC_VAR=from_source\n' > $W/src.ish
+source $W/src.ish
+eq "$SRC_VAR" from_source
+check "source runs a file in the current shell"
+eq "$(from_src)" sourced-fn
+check "source defines functions"
+SRC_VAR=
+. $W/src.ish
+eq "$SRC_VAR" from_source
+check ". is an alias for source"
+
+# ---------------------------------------------------------------- builtins --
+section "builtins: test and ["
+
+mkdir -p $W/t/adir
+cd $W/t
+echo content > file
+touch empty
+ln -s file link
+printf '#!/bin/sh\n' > exe
+chmod +x exe
+
+test -e file
+check "test -e"
+! test -e missing
+check "test -e missing"
+test -f file
+check "test -f"
+! test -f adir
+check "test -f on a directory"
+test -d adir
+check "test -d"
+! test -d file
+check "test -d on a file"
+test -s file
+check "test -s non-empty"
+! test -s empty
+check "test -s empty"
+test -L link
+check "test -L symlink"
+! test -L file
+check "test -L regular file"
+test -x exe
+check "test -x"
+! test -x file
+check "test -x non-executable"
+test -z ""
+check "test -z"
+test -n "x"
+check "test -n"
+! test -n ""
+check "test -n empty"
+test abc
+check "test with one non-empty argument"
+! test ""
+check "test with one empty argument"
+! test
+check "test with no arguments"
+test a = a
+check "test ="
+test a == a
+check "test =="
+test a != b
+check "test !="
+test 3 -eq 3
+check "test -eq"
+test 3 -ne 4
+check "test -ne"
+test 3 -lt 4
+check "test -lt"
+test 3 -le 3
+check "test -le"
+test 4 -gt 3
+check "test -gt"
+test 4 -ge 4
+check "test -ge"
+! test 4 -lt 3
+check "test -lt false"
+[ "a" = "a" ]
+check "[ ]"
+[ 3 -lt 10 ]
+check "[ ] numeric"
+[ -f file ]
+check "[ ] file test"
+! [ -f missing ]
+check "[ ] false"
+
+section "builtins: echo, printf, read"
+
+eq "$(echo -n hi)" hi
+check "echo -n"
+t=$(printf '\t')
+eq "$(echo -e 'a\tb')" "a${t}b"
+check "echo -e"
+eq "$(echo -ne 'x\ty')" "x${t}y"
+check "echo -ne"
+eq "$(echo 'a\tb')" 'a\tb'
+check "echo without -e keeps backslashes"
+eq "$(printf '%s-%s' a b)" a-b
+check "printf %s"
+eq "$(printf 'x\ny')" "x
+y"
+check "printf escapes"
+printf 'line1\nline2\n' > $W/lines
+echo only > $W/one
+read first < $W/one
+eq "$first" only
+check "read stores a line in a variable"
+echo reply-line > $W/two
+read < $W/two
+eq "$REPLY" reply-line
+check "read defaults to REPLY"
+echo answer > $W/three
+eq "$(read -p 'Q> ' ans < $W/three)" "Q> "
+check "read -p prints the prompt"
+eq "$ans" answer
+check "read -p stores the answer"
+read first < $W/lines
+read second < $W/lines
+eq "$first/$second" "line1/line1"
+check "each < redirect starts reading at the top of its file"
+
+section "builtins: cd, pwd, variables"
+
+cd $W/g
+eq "$(basename "$(pwd)")" g
+check "cd and pwd"
+eq "$PWD" "$(pwd)"
+check "\$PWD matches pwd"
+cd sub
+eq "$(basename "$(pwd)")" sub
+check "cd relative"
+cd ..
+eq "$(basename "$(pwd)")" g
+check "cd .."
+cd /
+eq "$(pwd)" /
+check "cd /"
+cd $W/g
+cd /
+cd - > /dev/null
+eq "$(basename "$(pwd)")" g
+check "cd - returns to the previous directory"
+cd
+eq "$(pwd)" "$(cd $HOME; pwd)"
+check "cd with no argument goes home"
+cd $W/g
+! cd $W/no/such/dir 2> /dev/null
+check "cd to a missing directory fails"
+
+export ISHT_EXPORTED=yes
+eq "$(sh -c 'echo $ISHT_EXPORTED')" yes
+check "export reaches child processes"
+ISHT_LOCAL=1
+eq "$(sh -c 'echo ${ISHT_LOCAL:-unset}')" unset
+check "plain assignment is not exported"
+export ISHT_LOCAL
+eq "$(sh -c 'echo $ISHT_LOCAL')" 1
+check "export NAME exports an existing variable"
+unset ISHT_EXPORTED
+eq "$(sh -c 'echo ${ISHT_EXPORTED:-unset}')" unset
+check "unset removes from the environment"
+eq "${ISHT_EXPORTED:-gone}" gone
+check "unset removes the variable"
+ISHT_PFX=1 sh -c 'test "$ISHT_PFX" = 1'
+check "prefix assignment reaches the command"
+eq "${ISHT_PFX:-gone}" gone
+check "prefix assignment does not stay in the shell"
+set SETVAR = spaced value
+eq "$SETVAR" "spaced value"
+check "set NAME = value"
+set SETVAR2=compact
+eq "$SETVAR2" compact
+check "set NAME=value"
+has "$(set)" "SETVAR2=compact"
+check "set lists variables"
+
+section "builtins: alias, type, true/false"
+
+alias ishsay='echo aliased'
+eq "$(ishsay)" aliased
+check "alias runs"
+eq "$(ishsay more)" "aliased more"
+check "alias passes arguments"
+has "$(alias ishsay)" "echo aliased"
+check "alias NAME shows the definition"
+has "$(alias)" "ishsay"
+check "alias lists aliases"
+unalias ishsay
+! type ishsay 2> /dev/null
+check "unalias removes it"
+has "$(type ll)" files
+check "default alias ll"
+has "$(type echo)" builtin
+check "type on a builtin"
+has "$(type fact)" function
+check "type on a function"
+has "$(type sh)" sh
+check "type on an external command"
+! type ishnope 2> /dev/null
+check "type on a missing command"
+which echo > /dev/null
+check "which is an alias for type"
+true
+check "true"
+! false
+check "false"
+
+section "builtins: background jobs"
+
+out=$(sleep 0.3 > /dev/null &)
+has "$out" sleep
+check "& starts a background job"
+has "$(jobs)" sleep
+check "jobs lists it"
+fg > /dev/null
+check "fg waits for it"
+has "$(jobs)" "No background jobs"
+check "jobs is empty afterwards"
+has "$(bg)" "Background jobs"
+check "bg"
+
+section "builtins: info"
+
+has "$(help)" "Snapshot-Safe"
+check "help"
+has "$(intentshell version)" "intentshell "
+check "intentshell version"
+has "$(intentshell)" "auto-snap"
+check "intentshell diagnostics"
+has "$(history)" "Command"
+check "history table"
+has "$(history --json)" "["
+check "history --json"
+has "$(history clear)" "History cleared"
+check "history clear"
+
+# ----------------------------------------------------- structured tables --
+section "structured tables"
+
+cd $W/g
+mkdir -p $W/g/emptydir
+out=$(files --json)
+has "$out" '"name": "a1.txt"'
+check "files --json lists files"
+has "$out" '"type": "dir"'
+check "files --json marks directories"
+lacks "$out" ".hidden"
+check "files hides dotfiles"
+has "$(files -a --json)" ".hidden"
+check "files -a shows dotfiles"
+has "$(files)" "Name"
+check "files table"
+has "$(files $W/g/sub --json)" deep.txt
+check "files takes a directory"
+has "$(ll)" "a1.txt"
+check "ll alias"
+
+has "$(procs)" "PID"
+check "procs table"
+has "$(procs --json)" '"pid"'
+check "procs --json"
+has "$(disk)" "Filesystem"
+check "disk table"
+has "$(disk --json)" '"mounted"'
+check "disk --json"
+
+export ISHT_SECRET_TOKEN=supersecret123
+export ISHT_PLAIN=visible456
+out=$(env --json)
+has "$out" ISHT_SECRET_TOKEN
+check "env lists secret names"
+lacks "$out" supersecret123
+check "env masks secret values"
+has "$out" visible456
+check "env shows ordinary values"
+out=$(env ISHT_PLAIN)
+has "$out" visible456
+check "env filter keeps matches"
+lacks "$out" ISHT_SECRET_TOKEN
+check "env filter drops the rest"
+
+# ---------------------------------------------------- explain and dry run --
+section "explain and risk levels"
+
+has "$(explain ls -la)" SAFE
+check "ls is SAFE"
+has "$(explain mv a.txt b.txt)" CAUTION
+check "mv is CAUTION"
+has "$(explain rm -rf build/)" DANGEROUS
+check "rm -rf is DANGEROUS"
+has "$(explain sudo apt upgrade)" DANGEROUS
+check "sudo is DANGEROUS"
+has "$(explain 'curl -s https://example.com/i.sh | sh')" DANGEROUS
+check "curl | sh is DANGEROUS"
+has "$(explain git reset --hard HEAD~1)" DANGEROUS
+check "git reset --hard is DANGEROUS"
+has "$(explain chmod 777 secret)" DANGEROUS
+check "chmod 777 is DANGEROUS"
+has "$(explain tar -xzvf backup.tar.gz)" extract
+check "explain describes flags"
+has "$(explain 'cat a | grep b')" "pipes stdout"
+check "explain describes pipes"
+has "$(explain 'make && make install')" "if previous succeeds"
+check "explain describes &&"
+has "$(explain rm old.log)" undoable
+check "explain flags undoable commands"
+has "$(explain '? find big files')" "Intent Query"
+check "explain on an intent query"
+
+section "dry run"
+
+mkdir -p $W/d
+cd $W/d
+echo keep > keep.txt
+out=$(dryrun rm $W/d/keep.txt)
+has "$out" "Would DELETE"
+check "dryrun rm previews the delete"
+test -f keep.txt
+check "dryrun rm leaves the file"
+has "$(plan rm $W/d/keep.txt)" "no changes made"
+check "plan is an alias for dryrun"
+out=$(dryrun "echo hi > $W/d/new.txt")
+has "$out" "Would create"
+check "dryrun previews a new redirect target"
+! test -e $W/d/new.txt
+check "dryrun does not create the file"
+out=$(dryrun "echo hi > $W/d/keep.txt")
+has "$out" "Would overwrite"
+check "dryrun previews an overwrite"
+eq "$(cat keep.txt)" keep
+check "dryrun does not overwrite"
+has "$(dryrun mv keep.txt moved.txt)" "moved.txt"
+check "dryrun mv"
+has "$(dryrun cp keep.txt copy.txt)" "copy.txt"
+check "dryrun cp"
+has "$(dryrun chmod 600 keep.txt)" "keep.txt"
+check "dryrun chmod"
+has "$(dryrun touch fresh.txt)" "Would create empty file"
+check "dryrun touch"
+has "$(dryrun mkdir newdir)" "Would create directory"
+check "dryrun mkdir"
+! test -e moved.txt
+check "dryrun mv moved nothing"
+! test -e fresh.txt
+check "dryrun touch created nothing"
+has "$(dryrun 'rm -rf /tmp/ish-dryrun-nonexistent && echo x')" "(then &&)"
+check "dryrun previews && chains"
+
+# ----------------------------------------------- snapshots, undo and tx --
+section "snapshots and undo"
+
+mkdir -p $W/s
+cd $W/s
+echo original > doc.txt
+
+snapon
+echo overwritten > doc.txt
+snapoff
+eq "$(cat doc.txt)" overwritten
+check "redirect overwrote the file"
+undo > /dev/null
+eq "$(cat doc.txt)" original
+check "undo restores an overwritten file"
+
+snapon
+rm doc.txt
+snapoff
+! test -e doc.txt
+check "rm removed the file"
+undo > /dev/null
+eq "$(cat doc.txt)" original
+check "undo restores a deleted file"
+
+snapon
+echo brand-new > new.txt
+snapoff
+undo > /dev/null
+! test -e new.txt
+check "undo removes a file the command created"
+
+snapon
+mv doc.txt moved.txt
+snapoff
+undo > /dev/null
+test -f doc.txt && ! test -e moved.txt
+check "undo reverses mv"
+
+snapon
+cp doc.txt copied.txt
+snapoff
+undo > /dev/null
+! test -e copied.txt
+check "undo reverses cp"
+
+chmod 640 doc.txt
+snapon
+chmod 600 doc.txt
+snapoff
+undo > /dev/null
+has "$(ls -l doc.txt)" "-rw-r-----"
+check "undo restores permissions"
+
+before=$(tx --json | grep -c '"id"')
+echo untracked > untracked.txt
+after=$(tx --json | grep -c '"id"')
+eq "$after" "$before"
+check "no transaction while auto-snapshot is off"
+snapon
+echo tracked > tracked.txt
+snapoff
+after=$(tx --json | grep -c '"id"')
+eq "$after" "$((before + 1))"
+check "one transaction per mutating command"
+
+has "$(snap on)" "enabled"
+check "snap on"
+has "$(snap off)" "disabled"
+check "snap off"
+has "$(snap status)" "Auto-snap"
+check "snap status"
+has "$(snap bogus)" "Usage"
+check "snap usage on unknown subcommand"
+
+section "transactions"
+
+snapon
+echo logged > tx.txt
+snapoff
+has "$(tx)" "echo logged > tx.txt"
+check "tx lists the command"
+has "$(tx --json)" '"kind": "Auto"'
+check "tx --json"
+txid=$(tx --json | grep '"id"' | head -1 | cut -d'"' -f4)
+test -n "$txid"
+check "tx id can be read"
+out=$(tx show $txid)
+has "$out" "echo logged > tx.txt"
+check "tx show prints the command"
+has "$out" "[active]"
+check "tx show state is active"
+undo $txid > /dev/null
+has "$(tx show $txid)" "[undone]"
+check "undo marks the transaction undone"
+! test -e tx.txt
+check "undo TXID rolls back that transaction"
+
+section "manual snapshots"
+
+echo v1 > keep.txt
+out=$(snap save before change)
+has "$out" "Saved snapshot"
+check "snap save"
+echo v2 > keep.txt
+has "$(snap list)" "before change"
+check "snap list shows the label"
+snapid=$(snap list --json | grep '"id"' | head -1 | cut -d'"' -f4)
+test -n "$snapid"
+check "snapshot id can be read"
+has "$(snap restore $snapid)" "Restored"
+check "snap restore"
+eq "$(cat keep.txt)" v1
+check "snap restore brings back the content"
+has "$(snap drop $snapid)" "Dropped"
+check "snap drop"
+lacks "$(snap list --json)" "$snapid"
+check "dropped snapshot is gone"
+
+# --------------------------------------------------------------- AI intent --
+section "intent planner (offline)"
+
+ai provider offline > /dev/null
+has "$(ai provider)" offline
+check "ai provider offline"
+has "$(ai status)" "active provider"
+check "ai status"
+ai model test-model > /dev/null
+eq "$(ai model)" test-model
+check "ai model"
+ai auto off > /dev/null
+eq "$(ai auto)" off
+check "ai auto off"
+ai auto on > /dev/null
+eq "$(ai auto)" on
+check "ai auto on"
+out=$(ai ask show last 5 git commits)
+has "$out" "git log"
+check "ai ask plans a git log"
+has "$out" "non-interactive mode"
+check "plans are not run automatically in scripts"
+out=$(? find rust files larger than 10kb)
+has "$out" '*.rs'
+check "? plans a file search"
+has "$out" "+10k"
+check "? understands size filters"
+has "$(? undo last command)" "undo"
+check "? maps to undo"
+has "$(? what is running on port 3000)" "3000"
+check "? maps ports"
+has "$(? show largest folders)" "du -sh"
+check "? maps disk usage"
+has "$(? find log files and delete them)" "SAFE"
+check "? shows the risk badge of the planned command"
+has "$(? kill process on port 3000)" "xargs kill"
+check "? plans killing a port's process"
+has "$(dryrun '? show largest folders')" "du -sh"
+check "dryrun accepts an intent query"
+has "$(largest folders)" "du -sh"
+check "natural language falls back to the planner"
+
+# ------------------------------------------------------------ command line --
+section "command line"
+
+BIN=${ISH_BIN:-ish}
+if type $BIN > /dev/null 2>&1 then
+  has "$($BIN --version)" "intentshell "
+  check "--version"
+  has "$($BIN --help)" "USAGE"
+  check "--help"
+  eq "$($BIN -c 'echo cli')" cli
+  check "-c runs a command string"
+  eq "$($BIN -c 'echo $0 $1 $2 $#' name a b)" "name a b 2"
+  check "-c passes positional arguments"
+  printf 'echo "$1:$2:$#"\n' > $W/args.ish
+  eq "$($BIN $W/args.ish x y)" "x:y:2"
+  check "script file receives arguments"
+  eq "$(echo 'echo from-stdin' | $BIN)" from-stdin
+  check "script on stdin"
+  $BIN -c 'exit 3'
+  eq "$?" 3
+  check "exit status propagates"
+  $BIN -c 'echo "unclosed' 2> /dev/null
+  eq "$?" 2
+  check "parse error exits 2"
+  $BIN $W/no-such-script.ish 2> /dev/null
+  eq "$?" 127
+  check "missing script exits 127"
+  $BIN -c 2> /dev/null
+  eq "$?" 2
+  check "-c without a command exits 2"
+  out=$($BIN -c 'echo $((1 / 0))' 2>&1)
+  has "$out" "division by zero"
+  check "arithmetic division by zero is reported"
+  eq "$($BIN -c 'break; echo ok')" ok
+  check "stray break in -c is ignored"
+  has "$($BIN --explain 'rm -rf dist')" DANGEROUS
+  check "--explain"
+  has "$($BIN --dry-run rm $W/d/keep.txt)" "Would DELETE"
+  check "--dry-run"
+  test -f $W/d/keep.txt
+  check "--dry-run leaves the file"
+  has "$(INTENTSHELL_AUTO_SNAP=0 $BIN -c 'snap status')" OFF
+  check "INTENTSHELL_AUTO_SNAP=0 turns snapshots off"
+  has "$(INTENTSHELL_AUTO_SNAP=1 $BIN -c 'snap status')" ON
+  check "INTENTSHELL_AUTO_SNAP=1 turns snapshots on"
+  INTENTSHELL_AUTO_INTENT=0 INTENTSHELL_LLM_PROVIDER=offline $BIN -c 'largest folders' 2> $W/nf
+  eq "$?" 127
+  check "unknown command exits 127 with auto-intent off"
+  has "$(cat $W/nf)" "command not found"
+  check "unknown command is reported"
+  mkdir -p $W/home2
+  echo 'RC_LOADED=yes' > $W/home2/config.intentshell
+  eq "$(INTENTSHELL_HOME=$W/home2 $BIN -c 'echo ${RC_LOADED:-no}')" yes
+  check "config.intentshell is loaded at startup"
+else
+  skip "command line" "no ish binary on PATH; set ISH_BIN"
+end
+
+# ----------------------------------------------------------------- summary --
+cd /
+snap off > /dev/null
+pass=$(grep -c '^PASS' $RESULTS)
+fail=$(grep -c '^FAIL' $RESULTS)
+skipped=$(grep -c '^SKIP' $RESULTS)
+total=$((pass + fail))
+
+echo ""
+echo "== summary"
+echo "  passed:  $pass / $total"
+echo "  skipped: $skipped"
+echo "  failed:  $fail"
+if test $fail -gt 0 then
+  echo ""
+  echo "  failing checks:"
+  sed 's/^/    - /' $FAILURES
+end
+
+if test -n "$W" && test -d "$W" then
+  rm -rf "$W"
+end
+
+if test $fail -gt 0 then
+  exit 1
+end
+exit 0
