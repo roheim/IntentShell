@@ -1,0 +1,44 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project
+
+IntentShell is a POSIX-ish interactive shell for macOS/Linux written in Rust (edition 2021, no async). The library crate is `intentshell` (`src/lib.rs`) and the binary is `ish` (`src/main.rs`). Dependencies are only `libc`, `serde`, and `serde_json`; the line editor, SHA-256, and HTTP-free offline planner are all hand-rolled, so prefer extending existing modules over adding crates. Unix-only (uses `libc` termios/pipes and `std::os::unix`).
+
+## Commands
+
+```bash
+cargo build --release          # binary at target/release/ish
+cargo run -- -c "files --json" # run a command string
+cargo run -- script.ish        # run a script
+cargo run -- --explain "rm -rf dist"
+cargo run -- --dry-run "rm *.log"
+cargo test                     # all tests (single integration file: tests/intentshell_tests.rs)
+cargo test snapshot_and_undo   # run one test by name substring
+```
+
+There is no lint/CI config; `cargo clippy` and `cargo fmt` are the defaults. Tests use the library API directly (`Shell::new(false)`, `eval_script`, `parse_script`, etc.) and create temp dirs under `std::env::temp_dir()` rather than touching `~/.intentshell`; set `INTENTSHELL_HOME` if a test needs an isolated state dir.
+
+## Architecture
+
+Input flows: **lexer → parser (AST) → exec**, with expansion, risk, and snapshot layers hooked into execution.
+
+- `main.rs` dispatches CLI modes (`-c`, script path, `--explain`, `--dry-run`, piped stdin, else the interactive REPL) and all of them end in `exec::eval_script(&mut Shell, &str)`.
+- `lexer.rs` / `parser.rs` / `ast.rs`: tokenization (including `needs_continuation` for multi-line input) and parsing into `Statement`/`List`/`Pipeline`/`SimpleCommand`. Control flow uses `if/then/elif/else/end`, `for/do/end`, `while/do/end`, `fn name(a, b) ... end` (not POSIX `fi`/`done`).
+- `expand.rs`: variables (`${VAR:-default}`), `$(...)`, `~`, and globbing (incl. `**`). `$(...)` goes through `exec::capture_command_output`, which captures stdout via an OS pipe.
+- `exec.rs`: the evaluator. Runs builtins in-process, otherwise spawns child processes; handles pipelines, `&&`/`||`/`;`, redirections, background jobs. Before running a mutating command it asks `snapshot::extract_mutated_paths` which files will change and records a transaction (gated by `Config.auto_snapshot`, size-capped by `INTENTSHELL_SNAP_MAX_MB`). It also routes natural-language input to `intent` when the first word isn't a command (`INTENTSHELL_AUTO_INTENT`).
+- `shell.rs`: `Shell` is the single mutable state object passed everywhere (vars, functions, jobs, `last_status`, `should_exit`/`return_signal`, `Config`, `History`, `SnapshotStore`). `Config::default()` reads the `INTENTSHELL_*` env vars; `load_rc` reads `config.intentshell` from `INTENTSHELL_HOME` (default `~/.intentshell`).
+- `builtins.rs`: all builtins via `all_builtins()` / `is_builtin` / `run_builtin`. New builtins must be registered in `all_builtins()` (completion and highlighting depend on that list). Structured ones (`files`, `procs`, `disk`, `env`, `tx`, `snap list`, `history`) render through `table.rs`, which provides both the table and `--json` output.
+- Safety layer, each usable standalone (also behind `--explain` / `--dry-run`):
+  - `risk.rs`: `assess_command` → `RiskLevel` (SAFE/CAUTION/DANGEROUS); drives highlight colors and the dangerous-command confirmation.
+  - `explain.rs`: plain-English breakdown of pipelines/flags.
+  - `dryrun.rs`: previews effects of `rm`/`mv`/`cp`/`chmod`/`touch`/`mkdir`/`truncate`/redirections without touching disk.
+  - `snapshot.rs`: content-addressed store (SHA-256 blobs in `<home>/store/`, via `sha256.rs`), `Transaction` records, `undo`/`snap save|list|restore`.
+- `intent.rs`: `?` goal / natural-language planning. `plan_offline` is a deterministic planner that must keep working with no network; live LLM providers (OpenAI, Anthropic, Ollama, custom URL) are selected via `INTENTSHELL_LLM_*` and keys like `OPENAI_API_KEY`. `looks_like_natural_language` decides auto-detection.
+- REPL UI: `editor.rs` (raw-mode termios line editor, keybindings, ghost suggestions, Ctrl+R), `highlight.rs`, `complete.rs`, `history.rs`, `ansi.rs` (honors `NO_COLOR`).
+
+## Conventions
+
+- Errors from the evaluator are printed with the `intentshell:` prefix and return an `i32` exit status; status codes (2 for parse errors, 127 for missing script) mirror shell conventions.
+- Feature docs, env var table, and keybindings live in `README.md`; update it when adding user-facing behavior.
