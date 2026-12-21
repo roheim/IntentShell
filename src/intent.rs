@@ -146,7 +146,7 @@ pub fn handle_intent_interactive(shell: &mut Shell, query: &str) -> i32 {
     let plan = match plan_intent(shell, query) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("{} {e}", paint("✦", BRIGHT_MAGENTA));
+            errln!("{} {e}", paint("✦", BRIGHT_MAGENTA));
             return 1;
         }
     };
@@ -154,8 +154,8 @@ pub fn handle_intent_interactive(shell: &mut Shell, query: &str) -> i32 {
     let mut current_cmd = plan.command.clone();
     loop {
         let risk = assess_command(&current_cmd);
-        println!();
-        println!(
+        outln!();
+        outln!(
             "{} {}  {}  {}",
             paint("✦ Intent Plan", &format!("{BOLD}{BRIGHT_MAGENTA}")),
             paint(&format!("[{}]", plan.source), DIM),
@@ -166,19 +166,19 @@ pub fn handle_intent_interactive(shell: &mut Shell, query: &str) -> i32 {
                 String::new()
             }
         );
-        println!("  {} {}", paint("$", &format!("{BOLD}{BRIGHT_CYAN}")), paint(&current_cmd, BOLD));
-        println!("  {}", paint(&plan.explanation, DIM));
+        outln!("  {} {}", paint("$", &format!("{BOLD}{BRIGHT_CYAN}")), paint(&current_cmd, BOLD));
+        outln!("  {}", paint(&plan.explanation, DIM));
         if !risk.reasons.is_empty() {
             for r in &risk.reasons {
-                println!("  {} {}", paint("!", YELLOW), paint(r, YELLOW));
+                outln!("  {} {}", paint("!", YELLOW), paint(r, YELLOW));
             }
         }
         if !plan.alternatives.is_empty() {
-            println!("  {} {}", paint("alt:", GRAY), paint(&plan.alternatives.join("  |  "), GRAY));
+            outln!("  {} {}", paint("alt:", GRAY), paint(&plan.alternatives.join("  |  "), GRAY));
         }
 
         if !shell.config.interactive {
-            println!("{}", paint("  (non-interactive mode: not executing automatically)", DIM));
+            outln!("{}", paint("  (non-interactive mode: not executing automatically)", DIM));
             return 0;
         }
 
@@ -193,8 +193,8 @@ pub fn handle_intent_interactive(shell: &mut Shell, query: &str) -> i32 {
                 paint("[Enter] run  [d] dry-run  [e] edit  [?] explain  [q] cancel ›", CYAN)
             )
         };
-        print!("{prompt}");
-        let _ = io::stdout().flush();
+        out!("{prompt}");
+        crate::ioctx::flush();
 
         let mut choice = String::new();
         if io::stdin().lock().read_line(&mut choice).is_err() {
@@ -204,7 +204,7 @@ pub fn handle_intent_interactive(shell: &mut Shell, query: &str) -> i32 {
         match c.as_str() {
             "" => {
                 if risk.level == RiskLevel::Dangerous {
-                    println!("{}", paint("  Dangerous command requires explicit 'y' to run.", YELLOW));
+                    outln!("{}", paint("  Dangerous command requires explicit 'y' to run.", YELLOW));
                     continue;
                 }
                 return crate::exec::eval_script(shell, &current_cmd);
@@ -213,14 +213,14 @@ pub fn handle_intent_interactive(shell: &mut Shell, query: &str) -> i32 {
                 return crate::exec::eval_script(shell, &current_cmd);
             }
             "d" | "dry" | "dryrun" => {
-                print!("{}", dryrun_command(shell, &current_cmd));
+                out!("{}", dryrun_command(shell, &current_cmd));
             }
             "?" | "explain" => {
-                print!("{}", explain_command(&current_cmd));
+                out!("{}", explain_command(&current_cmd));
             }
             "e" | "edit" => {
-                print!("  {} ", paint("edit ›", &format!("{BOLD}{BRIGHT_CYAN}")));
-                let _ = io::stdout().flush();
+                out!("  {} ", paint("edit ›", &format!("{BOLD}{BRIGHT_CYAN}")));
+                crate::ioctx::flush();
                 let mut edited = String::new();
                 if io::stdin().lock().read_line(&mut edited).is_ok() {
                     let e = edited.trim();
@@ -230,11 +230,11 @@ pub fn handle_intent_interactive(shell: &mut Shell, query: &str) -> i32 {
                 }
             }
             "q" | "n" | "no" | "cancel" => {
-                println!("{}", paint("  Cancelled.", DIM));
+                outln!("{}", paint("  Cancelled.", DIM));
                 return 0;
             }
             _ => {
-                println!("{}", paint("  Unknown choice. Use Enter/y, d, e, ?, or q.", DIM));
+                outln!("{}", paint("  Unknown choice. Use Enter/y, d, e, ?, or q.", DIM));
             }
         }
     }

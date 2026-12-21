@@ -337,3 +337,46 @@ fn stray_break_outside_loop_is_ignored() {
     assert!(ok);
     assert_eq!(out.trim(), "still-here");
 }
+
+fn ish_c(home: &std::path::Path, cwd: &std::path::Path, script: &str) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_ish"))
+        .args(["-c", script])
+        .env("INTENTSHELL_HOME", home)
+        .current_dir(cwd)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).trim_end().to_string()
+}
+
+#[test]
+fn redirects_and_pipes_route_through_logical_streams() {
+    let home = make_temp_dir("io-home");
+    let work = make_temp_dir("io-work");
+
+    // Builtin output flows into an external stage and back.
+    assert_eq!(ish_c(&home, &work, "echo hi | cat | tr a-z A-Z"), "HI");
+    // 2>&1 on an external command reaches the next pipeline stage.
+    assert_eq!(
+        ish_c(&home, &work, "sh -c 'echo o; echo e 1>&2' 2>&1 | wc -l"),
+        "2"
+    );
+    // $(...) captures external stdout and merged stderr.
+    assert_eq!(
+        ish_c(&home, &work, "x=$(sh -c 'echo o; echo e 1>&2' 2>&1); echo \"[$x]\""),
+        "[o\ne]"
+    );
+    // Each `< file` redirect starts at the top of its file.
+    assert_eq!(
+        ish_c(
+            &home,
+            &work,
+            "echo first > f.txt; read a < f.txt; read b < f.txt; echo \"$a/$b\""
+        ),
+        "first/first"
+    );
+    // Large builtin-to-external hand-off does not deadlock.
+    assert_eq!(ish_c(&home, &work, "seq 1 200000 | wc -l"), "200000");
+
+    let _ = fs::remove_dir_all(&home);
+    let _ = fs::remove_dir_all(&work);
+}

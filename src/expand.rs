@@ -70,7 +70,7 @@ fn expand_word_parts(shell: &mut Shell, parts: &[WordPart], allow_tilde: bool) -
             WordPart::Arith(expr) => match crate::arith::eval(shell, expr) {
                 Ok(n) => out.push_str(&n.to_string()),
                 Err(e) => {
-                    eprintln!("intentshell: arithmetic: {e}");
+                    errln!("intentshell: arithmetic: {e}");
                     out.push('0');
                 }
             },

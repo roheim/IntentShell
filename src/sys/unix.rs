@@ -3,41 +3,43 @@
 use std::fs::{self, File, Metadata};
 use std::io;
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::io::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
+use std::os::unix::io::{AsFd, AsRawFd, FromRawFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
-use std::process::{ChildStdout, Command, ExitStatus, Stdio};
 
-// ---- raw file descriptors ---------------------------------------------------
+use libc::c_int;
+use std::process::{Command, ExitStatus, Stdio};
 
-pub use libc::{c_int, close, dup, dup2, pipe, STDERR_FILENO, STDIN_FILENO, STDOUT_FILENO};
+// ---- pipes and standard streams ---------------------------------------------
 
-/// Take ownership of a raw fd as a `File`.
-///
-/// # Safety
-/// `fd` must be open and owned by the caller.
-pub unsafe fn file_from_raw_fd(fd: c_int) -> File {
-    File::from_raw_fd(fd)
+/// Create an anonymous pipe: `(read end, write end)`. Both ends are
+/// close-on-exec so they do not leak into child processes.
+pub fn pipe_pair() -> io::Result<(File, File)> {
+    let mut fds: [c_int; 2] = [0; 2];
+    unsafe {
+        #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd", target_os = "dragonfly"))]
+        {
+            if libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd", target_os = "dragonfly")))]
+        {
+            if libc::pipe(fds.as_mut_ptr()) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            for fd in fds {
+                libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+            }
+        }
+        Ok((File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])))
+    }
 }
 
-/// Take ownership of a raw fd as `Stdio` for a child process.
-///
-/// # Safety
-/// `fd` must be open and owned by the caller.
-pub unsafe fn stdio_from_raw_fd(fd: c_int) -> Stdio {
-    Stdio::from_raw_fd(fd)
-}
-
-pub fn file_into_raw_fd(file: File) -> c_int {
-    file.into_raw_fd()
-}
-
-pub fn child_stdout_into_raw_fd(out: ChildStdout) -> c_int {
-    out.into_raw_fd()
-}
-
-pub fn file_into_child_stdout(file: File) -> ChildStdout {
-    ChildStdout::from(OwnedFd::from(file))
+/// A `Stdio` that refers to this process's real stdout (used for `2>&1`
+/// when stdout itself is not redirected).
+pub fn stdout_stdio() -> io::Result<Stdio> {
+    Ok(Stdio::from(io::stdout().as_fd().try_clone_to_owned()?))
 }
 
 // ---- terminal raw mode ------------------------------------------------------

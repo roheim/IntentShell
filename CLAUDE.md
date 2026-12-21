@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-IntentShell is a POSIX-ish interactive shell for macOS/Linux written in Rust (edition 2021, no async). The library crate is `intentshell` (`src/lib.rs`) and the binary is `ish` (`src/main.rs`). Dependencies are only `libc`, `serde`, and `serde_json`; the line editor, SHA-256, and HTTP-free offline planner are all hand-rolled, so prefer extending existing modules over adding crates. Unix-only (uses `libc` termios/pipes and `std::os::unix`).
+IntentShell is a POSIX-ish interactive shell for macOS/Linux written in Rust (edition 2021, no async). The library crate is `intentshell` (`src/lib.rs`) and the binary is `ish` (`src/main.rs`). Dependencies are only `libc`, `serde`, and `serde_json`; the line editor, SHA-256, and HTTP-free offline planner are all hand-rolled, so prefer extending existing modules over adding crates. Unix-only: all `libc` / `std::os::unix` use lives in `src/sys` (the platform layer), and stdout/stderr/stdin routing for builtins goes through `src/ioctx.rs` (`outln!`, `errln!`, scoped redirects) rather than `dup2`.
 
 ## Commands
 
@@ -26,7 +26,7 @@ Input flows: **lexer → parser (AST) → exec**, with expansion, risk, and snap
 
 - `main.rs` dispatches CLI modes (`-c`, script path, `--explain`, `--dry-run`, piped stdin, else the interactive REPL) and all of them end in `exec::eval_script(&mut Shell, &str)`.
 - `lexer.rs` / `parser.rs` / `ast.rs`: tokenization (including `needs_continuation` for multi-line input) and parsing into `Statement`/`List`/`Pipeline`/`SimpleCommand`. Control flow uses `if/then/elif/else/end`, `for/do/end`, `while/do/end`, `fn name(a, b) ... end` (not POSIX `fi`/`done`).
-- `expand.rs`: variables (`${VAR:-default}`), `$(...)`, `~`, and globbing (incl. `**`). `$(...)` goes through `exec::capture_command_output`, which captures stdout via an OS pipe.
+- `expand.rs`: variables (`${VAR:-default}`), `$(...)`, `~`, and globbing (incl. `**`). `$(...)` goes through `exec::capture_command_output`, which captures stdout into an in-memory buffer scope (`ioctx`).
 - `exec.rs`: the evaluator. Runs builtins in-process, otherwise spawns child processes; handles pipelines, `&&`/`||`/`;`, redirections, background jobs. Before running a mutating command it asks `snapshot::extract_mutated_paths` which files will change and records a transaction (gated by `Config.auto_snapshot`, size-capped by `INTENTSHELL_SNAP_MAX_MB`). It also routes natural-language input to `intent` when the first word isn't a command (`INTENTSHELL_AUTO_INTENT`).
 - `shell.rs`: `Shell` is the single mutable state object passed everywhere (vars, functions, jobs, `last_status`, `should_exit`/`return_signal`, `Config`, `History`, `SnapshotStore`). `Config::default()` reads the `INTENTSHELL_*` env vars; `load_rc` reads `config.intentshell` from `INTENTSHELL_HOME` (default `~/.intentshell`).
 - `builtins.rs`: all builtins via `all_builtins()` / `is_builtin` / `run_builtin`. New builtins must be registered in `all_builtins()` (completion and highlighting depend on that list). Structured ones (`files`, `procs`, `disk`, `env`, `tx`, `snap list`, `history`) render through `table.rs`, which provides both the table and `--json` output.
