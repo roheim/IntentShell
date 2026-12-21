@@ -4,7 +4,7 @@
 #   ./build.sh [options] [target ...]
 #
 # Targets (default: all of them):
-#   macos    native release build on a Mac -> dist/macos/ish-<version>-macos-<arch>.tar.gz
+#   macos    native release build on a Mac via ./build-macos.sh -> dist/macos/ish-<version>-macos-<arch>.tar.gz
 #   fedora   RPMs built in a Docker Fedora container -> dist/rpm/fedora/rpms/
 #   rhel     RPMs built in an AlmaLinux 9 container -> dist/rpm/rhel/rpms/
 #   sles     RPMs built in an openSUSE Leap 15.6 container -> dist/rpm/sles/rpms/
@@ -57,28 +57,13 @@ can_run() {
 }
 
 build_macos() {
-    local ver arch out stage
-    ver=$(version); out=$DIST/macos
-    mkdir -p "$out"
-    if [ "$UNIVERSAL" = 1 ]; then
-        rustup target add aarch64-apple-darwin x86_64-apple-darwin || return 1
-        cargo build --release --locked --target aarch64-apple-darwin || return 1
-        cargo build --release --locked --target x86_64-apple-darwin || return 1
-        stage=$(mktemp -d)
-        lipo -create -output "$stage/ish" \
-            target/aarch64-apple-darwin/release/ish target/x86_64-apple-darwin/release/ish || return 1
-        arch=universal
-    else
-        cargo build --release --locked || return 1
-        stage=$(mktemp -d)
-        cp target/release/ish "$stage/ish"
-        arch=$(uname -m)
-    fi
-    cp LICENSE README.md "$stage/"
-    local tarball="$out/ish-$ver-macos-$arch.tar.gz"
-    tar -czf "$tarball" -C "$stage" ish LICENSE README.md || return 1
-    rm -rf "$stage"
-    ARTIFACT="$tarball"
+    local f rc args=()
+    [ "$UNIVERSAL" = 1 ] && args+=(--universal)
+    f=$(mktemp)
+    DIST=$DIST "$ROOT/build-macos.sh" "${args[@]}" --artifact-file "$f"; rc=$?
+    [ $rc -eq 0 ] && ARTIFACT=$(cat "$f")
+    rm -f "$f"
+    return $rc
 }
 
 build_rpm() {
