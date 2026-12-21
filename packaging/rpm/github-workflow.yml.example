@@ -1,0 +1,27 @@
+name: RPM packages
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - 'packaging/rpm/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+  workflow_dispatch:
+
+jobs:
+  rpm:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [fedora, rhel, sles]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build RPMs (${{ matrix.target }})
+        run: packaging/rpm/build-rpm.sh --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rpm-${{ matrix.target }}
+          path: dist/rpm/${{ matrix.target }}/rpms/*.rpm

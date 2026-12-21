@@ -58,6 +58,15 @@ cargo build --release
 
 ### CLI Usage
 
+### Install from RPM (Fedora, RHEL-family, SUSE)
+
+```bash
+packaging/rpm/build-rpm.sh --target fedora   # or rhel, sles
+sudo dnf install dist/rpm/fedora/rpms/intentshell-*.x86_64.rpm   # zypper in on SUSE
+```
+
+See [`packaging/rpm/README.md`](packaging/rpm/README.md) for details.
+
 ```bash
 ish                           # Start interactive shell
 ish -c "files --json"         # Execute a command string

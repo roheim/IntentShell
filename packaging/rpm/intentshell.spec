@@ -1,0 +1,94 @@
+# RPM spec for IntentShell (ish).
+#
+# One spec for Fedora, RHEL-family (RHEL, Rocky, Alma, CentOS Stream) and
+# SUSE (SLES, openSUSE Leap/Tumbleweed). Build with packaging/rpm/build-rpm.sh.
+#
+# Source0 is the project source tarball (git archive).
+# Source1 is the output of `cargo vendor` (a tarball with a top-level vendor/
+# directory) so the build needs no network access and works in mock/OBS/COPR.
+
+# Rust binaries often leave an empty debugsources list on older RPM (RHEL 8).
+%if 0%{?rhel} && 0%{?rhel} <= 8
+%global debug_package %{nil}
+%endif
+
+%bcond_without check
+
+Name:           intentshell
+Version:        0.1.0
+Release:        1%{?dist}
+Summary:        Intent-aware, snapshot-safe, AI-native shell
+
+License:        GPL-2.0-only
+URL:            https://github.com/roheim/IntentShell
+Source0:        %{name}-%{version}.tar.gz
+Source1:        %{name}-%{version}-vendor.tar.xz
+
+# Cargo.lock is format v4, which needs Rust/Cargo 1.78 or newer.
+# Fedora, RHEL 9+ (rust-toolset / cargo), and SLES 15 SP6+ / Leap 15.6 meet that.
+BuildRequires:  cargo >= 1.78
+BuildRequires:  rust >= 1.78
+BuildRequires:  gcc
+BuildRequires:  tar
+BuildRequires:  xz
+
+Requires(post):   grep
+Requires(postun): grep
+Requires(postun): sed
+
+%description
+IntentShell (ish) is a shell for Linux and macOS with a built-in safety and
+intent layer: natural-language command planning (offline by default),
+plain-English command explanations, dry-run previews, automatic
+content-addressed undo snapshots, structured tables with JSON output, and an
+interactive line editor with syntax highlighting and completion.
+
+%prep
+%setup -q -n %{name}-%{version}
+tar -xJf %{SOURCE1}
+mkdir -p .cargo
+cat > .cargo/config.toml <<'EOF'
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"
+EOF
+
+%build
+export CARGO_HOME="$PWD/.cargo-home"
+cargo build --release --locked --offline
+
+%install
+install -Dpm0755 target/release/ish %{buildroot}%{_bindir}/ish
+
+%check
+%if %{with check}
+export CARGO_HOME="$PWD/.cargo-home"
+export INTENTSHELL_HOME="$PWD/.ish-test-home"
+cargo test --release --locked --offline
+%endif
+
+%post
+# Register ish as a valid login shell (chsh requires it to be in /etc/shells).
+if [ ! -f /etc/shells ]; then
+    : > /etc/shells
+fi
+if ! grep -qxF '%{_bindir}/ish' /etc/shells; then
+    echo '%{_bindir}/ish' >> /etc/shells
+fi
+
+%postun
+# Only on full removal, not on upgrade.
+if [ "$1" -eq 0 ] && [ -f /etc/shells ]; then
+    sed -i '\|^%{_bindir}/ish$|d' /etc/shells
+fi
+
+%files
+%license LICENSE
+%doc README.md
+%{_bindir}/ish
+
+%changelog
+* Mon Dec 21 2026 roheim <297956+roheim@users.noreply.github.com> - 0.1.0-1
+- Initial RPM packaging for Fedora, RHEL-family and SUSE
