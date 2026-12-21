@@ -70,6 +70,25 @@ cargo build --release
 
 Artifacts go to `dist/`. macOS builds natively and needs Rust; the RPM targets need Docker and a committed tree.
 
+### Windows (via WSL2)
+
+IntentShell has no native Windows build: it relies on POSIX terminal, pipe and signal APIs. It runs unchanged inside WSL2, which gives you a real Linux environment on Windows 10/11.
+
+```powershell
+wsl --install -d Ubuntu          # one-time, from an administrator PowerShell
+```
+
+Then, inside the Ubuntu shell:
+
+```bash
+sudo apt install -y build-essential curl git
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+git clone https://github.com/roheim/IntentShell.git && cd IntentShell
+cargo build --release && ./target/release/ish
+```
+
+Tips: keep your projects on the Linux filesystem (`~/`) rather than `/mnt/c`, which is much slower and does not preserve Unix permissions, so snapshots and `undo` are more reliable there. Windows Terminal gives the best line-editing experience. A native port is possible but not planned yet.
+
 ### Install from RPM (Fedora, RHEL-family, SUSE)
 
 ```bash
