@@ -4,7 +4,7 @@
 #   packaging/rpm/build-rpm.sh --target fedora|rhel|sles   # build in a container
 #   packaging/rpm/build-rpm.sh --target host               # build on this RPM-based machine
 #
-# Container targets need podman or docker and work from macOS or Linux.
+# Container targets need Docker and work from macOS or Linux.
 # The source tarball is made with `git archive HEAD`, so commit first.
 # Output lands in dist/rpm/<target>/ (override with OUT=...).
 set -euo pipefail
@@ -78,19 +78,17 @@ main() {
     if [ "$target" = host ]; then
         inner "$ROOT" "$dest"
     else
-        local image engine mount_opts=""
+        local image
         case $target in
             fedora) image=$IMAGE_FEDORA ;;
             rhel)   image=$IMAGE_RHEL ;;
             sles)   image=$IMAGE_SLES ;;
             *) usage 1 ;;
         esac
-        if command -v podman >/dev/null 2>&1; then engine=podman; mount_opts=",Z"
-        elif command -v docker >/dev/null 2>&1; then engine=docker
-        else echo "need podman or docker for --target $target" >&2; exit 1; fi
+        command -v docker >/dev/null 2>&1 || { echo "need docker for --target $target" >&2; exit 1; }
 
-        "$engine" run --rm \
-            -v "$ROOT:/src:ro$mount_opts" -v "$dest:/out:rw$mount_opts" \
+        docker run --rm \
+            -v "$ROOT:/src:ro" -v "$dest:/out:rw" \
             "$image" bash /src/packaging/rpm/build-rpm.sh --inner /src /out
     fi
 

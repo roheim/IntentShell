@@ -14,7 +14,7 @@ so `chsh -s /usr/bin/ish` works.
 
 ## Build
 
-Needs `git` plus `podman` or `docker`. Works from macOS or Linux; no Rust or
+Needs `git` plus `docker`. Works from macOS or Linux; no Rust or
 rpmbuild is needed on the host.
 
 ```bash

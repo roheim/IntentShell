@@ -60,6 +60,16 @@ cargo build --release
 
 ### CLI Usage
 
+### Build all targets
+
+```bash
+./build.sh                  # macOS tarball + Fedora, RHEL, SLES RPMs (skips what this machine can't build)
+./build.sh macos --universal  # arm64 + x86_64 binary
+./build.sh fedora rhel      # just some targets; ./build.sh --list shows what is available
+```
+
+Artifacts go to `dist/`. macOS builds natively and needs Rust; the RPM targets need Docker and a committed tree.
+
 ### Install from RPM (Fedora, RHEL-family, SUSE)
 
 ```bash
