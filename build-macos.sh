@@ -4,8 +4,9 @@
 #   ./build-macos.sh [options]
 #
 # Produces dist/macos/ish-<version>-macos-<arch>.tar.gz containing the `ish`
-# binary, LICENSE and README.md. <arch> is the host architecture (arm64 or
-# x86_64), or "universal" with --universal.
+# binary, LICENSE, README.md and the man pages (man/man1, man/man5, man/man7).
+# <arch> is the host architecture (arm64 or x86_64), or "universal" with
+# --universal.
 #
 # Options:
 #   -u, --universal         build arm64 + x86_64 and join them with lipo
@@ -26,7 +27,7 @@ UNIVERSAL=0
 OUT=${DIST:-$ROOT/dist}/macos
 ARTIFACT_FILE=
 
-usage() { sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 die()   { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 while [ $# -gt 0 ]; do
@@ -66,9 +67,13 @@ else
 fi
 
 cp LICENSE README.md "$STAGE/"
+for section in 1 5 7; do
+    mkdir -p "$STAGE/man/man$section"
+    cp man/*."$section" "$STAGE/man/man$section/"
+done
 mkdir -p "$OUT"
 TARBALL=$OUT/ish-$VERSION-macos-$ARCH.tar.gz
-tar -czf "$TARBALL" -C "$STAGE" ish LICENSE README.md
+tar -czf "$TARBALL" -C "$STAGE" ish LICENSE README.md man
 
 [ -z "$ARTIFACT_FILE" ] || printf '%s\n' "$TARBALL" >"$ARTIFACT_FILE"
 echo "built $TARBALL"

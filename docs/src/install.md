@@ -1,0 +1,113 @@
+# Installation
+
+IntentShell installs one program, `ish`. Pick the section for your system.
+All packages install the man pages too (see [Man pages](man-pages.md)).
+
+| System | How |
+|---|---|
+| macOS (Apple silicon or Intel) | [Tarball](#macos) |
+| Fedora, RHEL, Rocky, AlmaLinux, CentOS Stream | [RPM](#fedora-rhel-and-suse-rpm) |
+| SLES, openSUSE Leap, Tumbleweed | [RPM](#fedora-rhel-and-suse-rpm) |
+| Debian, Ubuntu, Linux Mint, LMDE | [DEB](#debian-ubuntu-and-linux-mint-deb) |
+| Anything else with Rust | [From source](building.md) |
+
+The packages are built by the scripts in this repository (`build.sh`,
+`packaging/rpm/build-rpm.sh`, `packaging/deb/build-deb.sh`). Builds are
+described in [Building from source](building.md). The commands below use the
+file names those scripts produce.
+
+## macOS
+
+`./build.sh macos` (or `./build-macos.sh`) on a Mac with Rust installed writes
+`dist/macos/ish-<version>-macos-<arch>.tar.gz`. The tarball holds the `ish`
+binary, the licence, the README and the man pages.
+
+```console
+$ tar -xzf ish-0.2.0-macos-arm64.tar.gz
+$ sudo install -m 0755 ish /usr/local/bin/ish
+$ sudo install -d /usr/local/share/man/man1 /usr/local/share/man/man5 /usr/local/share/man/man7
+$ sudo install -m 0644 man/man1/*.1 /usr/local/share/man/man1/
+$ sudo install -m 0644 man/man5/*.5 /usr/local/share/man/man5/
+$ sudo install -m 0644 man/man7/*.7 /usr/local/share/man/man7/
+```
+
+`/usr/local/bin` is on the default `PATH`, and `man` on macOS normally searches
+`/usr/local/share/man`. If `man ish` finds nothing, add the directory to
+`MANPATH`. On Apple silicon with Homebrew you may prefer `/opt/homebrew/bin` and
+`/opt/homebrew/share/man`.
+
+`./build.sh macos --universal` builds one binary that runs on both Apple
+silicon and Intel Macs.
+
+## Fedora, RHEL and SUSE (RPM)
+
+One spec file covers all three families. After building (see
+[Building from source](building.md#rpm-packages)):
+
+```console
+# Fedora, RHEL, Rocky, AlmaLinux, CentOS Stream
+$ sudo dnf install dist/rpm/fedora/rpms/intentshell-*.x86_64.rpm
+
+# SLES, openSUSE
+$ sudo zypper install dist/rpm/sles/rpms/intentshell-*.x86_64.rpm
+```
+
+The package installs `/usr/bin/ish`, the man pages, the licence and the README,
+and adds `/usr/bin/ish` to `/etc/shells`. It removes that line again when you
+uninstall the package, but not when you upgrade it.
+
+Building needs Rust and Cargo 1.78 or newer. The packaging targets Fedora 44,
+AlmaLinux 9 (for RHEL-family systems) and openSUSE Leap 15.6 (SLES 15 SP6).
+
+## Debian, Ubuntu and Linux Mint (DEB)
+
+```console
+$ sudo apt install ./dist/deb/compat/debs/intentshell_*_amd64.deb
+```
+
+The `compat` build is made on Ubuntu 22.04 so that a single package installs on
+Debian 12 and newer, Ubuntu 22.04 and newer, Linux Mint 21 and newer, and LMDE.
+Distro-native builds for Debian 13 and Ubuntu 24.04 are available as the
+`debian` and `ubuntu` targets. The package registers `/usr/bin/ish` in
+`/etc/shells` through `add-shell` and removes it on remove and purge.
+
+## Making ish your login shell
+
+Once `ish` is listed in `/etc/shells`:
+
+```console
+$ chsh -s /usr/bin/ish
+```
+
+On macOS, add the path to `/etc/shells` first (`echo /usr/local/bin/ish | sudo
+tee -a /etc/shells`), then run `chsh -s /usr/local/bin/ish`.
+
+Think before doing this. `ish` is not POSIX, many tools assume `$SHELL` can run
+POSIX syntax, and `ish` does not read `/etc/profile` or `~/.profile`. Using it
+as your terminal's shell while keeping the system login shell as it is, is the
+safer start: most terminal emulators let you set the command to run.
+
+## Checking the installation
+
+```console
+$ ish --version
+intentshell 0.2.0
+$ ish -c 'echo hello from $0'
+hello from intentshell
+$ man ish
+```
+
+To run the project's own feature test against the installed binary:
+
+```console
+$ INTENTSHELL_HOME=$(mktemp -d) ish tests/features.ish
+```
+
+(The script is in the source tree; it writes to a scratch directory only.)
+
+## Uninstalling
+
+Remove the package (`dnf remove intentshell`, `zypper remove intentshell`,
+`apt remove intentshell`), or delete the files you installed by hand. Your
+state directory, `~/.intentshell`, is never removed. It contains your history
+and the snapshot store; delete it yourself if you no longer want it.

@@ -1,0 +1,433 @@
+.\" IntentShell manual page: builtin commands.
+.TH ISH-BUILTINS 7 "2026-12-21" "IntentShell 0.2.0" "Miscellaneous Information Manual"
+.SH NAME
+ish-builtins \- builtin commands of the IntentShell shell
+.SH DESCRIPTION
+Builtins run inside the shell process, so they can change its state, and they
+take part in pipelines and redirections like any other command.
+A builtin is found after aliases and functions and before programs in
+.BR $PATH :
+a builtin therefore shadows a program of the same name.
+In particular
+.B env
+is the structured table builtin described below, not
+.BR env (1);
+run
+.B /usr/bin/env
+to get the program.
+.PP
+The list below is the complete set.
+It is also what tab completion offers and what syntax highlighting colors as
+a builtin.
+.PP
+The words
+.BR if ,
+.BR for ,
+.BR while ,
+.BR fn ,
+.BR return ,
+.B break
+and
+.B continue
+are part of the language, not builtins; see
+.BR ish\-language (7).
+.SH SHELL AND ENVIRONMENT
+.TP
+.BR cd " [" \fIdir\fR | \- ]
+Change the working directory.
+With no argument go to
+.BR $HOME .
+.B cd \-
+returns to the previous directory and prints it.
+A leading
+.B ~
+is expanded.
+Returns 1 on failure.
+.TP
+.B pwd
+Print the working directory.
+.TP
+.BR export " [" \fINAME\fR [= \fIvalue\fR "] ...]"
+Mark variables for export to child processes, optionally assigning them.
+Without arguments it prints the whole environment as
+.IB NAME = value
+lines.
+.TP
+.BR set " [" \fINAME\fR = \fIvalue\fR " ...]"
+.TQ
+.BR set " " \fINAME\fR " = " \fIvalue\fR
+Assign shell variables.
+The spaced form joins everything after the
+.B =
+with single spaces.
+Without arguments
+.B set
+lists all shell variables in sorted order.
+.B set
+takes no option letters.
+.TP
+.BR unset " " \fINAME\fR " ..."
+Remove variables from the shell and from the environment.
+.TP
+.BR alias " [" \fINAME\fR [= \fItext\fR "] ...]"
+Define an alias, show one (\c
+.BI alias " NAME" ),
+or, with no arguments, list all aliases.
+Aliases replace only the first word of a command.
+.B ish
+starts with three aliases:
+.B ll
+for
+.BR files ,
+.B \&..
+for
+.BR "cd .." ,
+and
+.B \&...
+for
+.BR "cd ../.." .
+.TP
+.BR unalias " " \fINAME\fR " ..."
+Remove aliases.
+.TP
+.BR type " " \fINAME\fR " ..."
+.TQ
+.BR which " " \fINAME\fR " ..."
+Say what each name would run: an alias, a shell function, a builtin, or the
+path of a program.
+Returns 1 if any name is not found.
+.TP
+.BR source " " \fIfile\fR
+.TQ
+.BR . " " \fIfile\fR
+Run the commands in
+.I file
+in the current shell, so its definitions and variables stay.
+.TP
+.BR exit " [" \fIn\fR ]
+Exit the shell with status
+.I n
+(default: the status of the last command).
+.TP
+.BR true ", " false
+Return 0 and 1.
+.TP
+.BR shift " [" \fIn\fR ]
+Drop the first
+.I n
+(default 1) positional parameters.
+Returns 1 if there are fewer than
+.IR n .
+.SH TESTS AND I/O
+.TP
+.BR test " \fIexpression\fR"
+.TQ
+.BR [ " \fIexpression\fR " ]
+Evaluate a condition; status 0 means true.
+A single argument is true if it is not empty.
+With two arguments the first is one of:
+.RS
+.IP "\fB\-e\fR \fIfile\fR" 12
+exists
+.IP "\fB\-f\fR \fIfile\fR" 12
+is a regular file
+.IP "\fB\-d\fR \fIfile\fR" 12
+is a directory
+.IP "\fB\-L\fR \fIfile\fR" 12
+is a symbolic link
+.IP "\fB\-s\fR \fIfile\fR" 12
+exists and is not empty
+.IP "\fB\-x\fR \fIfile\fR" 12
+has an execute permission bit set
+.IP "\fB\-z\fR \fIstring\fR" 12
+is empty
+.IP "\fB\-n\fR \fIstring\fR" 12
+is not empty
+.IP "\fB!\fR \fIstring\fR" 12
+is true if the string is empty
+.RE
+.IP
+With three arguments the middle one is a string comparison
+.RB ( = ,
+.BR == ,
+.BR != )
+or an integer comparison
+.RB ( \-eq ,
+.BR \-ne ,
+.BR \-lt ,
+.BR \-le ,
+.BR \-gt ,
+.BR \-ge ).
+A leading
+.B !
+negates a longer expression.
+There is no
+.B \-a
+or
+.BR \-o ;
+combine tests with
+.B &&
+and
+.BR || .
+.B [
+requires a closing
+.BR ] .
+.TP
+.BR echo " [" \-n "] [" \-e "] " \fIarg\fR " ..."
+Print the arguments separated by spaces and a newline.
+.B \-n
+omits the newline.
+.B \-e
+interprets
+.BR \en ,
+.BR \et ,
+.BR \er ,
+.B \e\e
+and
+.BR \e0 .
+.B \-ne
+and
+.B \-en
+are accepted.
+Options are recognized only before the first other argument.
+.TP
+.BR printf " \fIformat\fR [\fIarg\fR ...]"
+Print
+.I format
+after interpreting the same escapes as
+.BR "echo \-e" ,
+replacing each
+.B %s
+with the next argument (empty if there are too few).
+No other conversion is supported and no newline is added.
+.TP
+.BR read " [" \-p " \fIprompt\fR] [\fINAME\fR]"
+Read one line from standard input into
+.I NAME
+(default
+.BR REPLY ).
+.B \-p
+prints a prompt first.
+Returns 1 at end of file.
+.SH JOB CONTROL
+.TP
+.B jobs
+List background jobs started with
+.BR & .
+.TP
+.BR fg " [" %\fIid\fR ]
+Wait for a background job (the most recent one by default) and return its
+exit status.
+.TP
+.B bg
+Prints a notice; background jobs already run asynchronously.
+.SH SAFETY AND INTENT
+These are described in detail in
+.BR ish\-safety (7)
+and
+.BR ish\-intent (7).
+.TP
+.BR explain " [" \fIcommand\fR ...]
+Print a plain-English breakdown of a command line and its risk level.
+Without arguments it explains the previous command line.
+Nothing is executed.
+.TP
+.BR dryrun " \fIcommand\fR ..."
+.TQ
+.BR plan " \fIcommand\fR ..."
+Preview the file-system impact of a command line without running it.
+.B "dryrun ? \fIgoal\fR"
+previews the command the planner chooses for
+.IR goal .
+.TP
+.BR snap " [\fIsubcommand\fR]"
+Manage snapshots.
+Subcommands:
+.RS
+.TP
+.BR save " [\fIlabel\fR ...]"
+Snapshot the current directory tree.
+.B create
+is a synonym.
+.TP
+.BR list " [" \-\-json ]
+List manual snapshots, newest first.
+.B ls
+is a synonym, and
+.B list
+is the default subcommand.
+.TP
+.BR restore " \fIid\fR"
+Write the snapshot's files back.
+.TP
+.BR drop " \fIid\fR"
+Delete the snapshot record.
+.B rm
+and
+.B delete
+are synonyms.
+.TP
+.B on
+.TQ
+.B off
+Turn automatic snapshots on or off for this session.
+.TP
+.B status
+Show whether automatic snapshots are on, and the number of transactions,
+stored blobs and bytes.
+.RE
+.TP
+.BR undo " [\fIid\fR]"
+Roll back the most recent automatic transaction that has not been undone, or
+the transaction named
+.IR id .
+Prints
+.B Nothing to undo.
+if there is none.
+.TP
+.BR tx " [" \-\-json "]"
+.TQ
+.BR tx " show \fIid\fR"
+List the 30 most recent transactions (automatic transactions and snapshots),
+or show the command, directory and entries of one.
+.TP
+.BR ai " [\fIsubcommand\fR]"
+Control the intent planner.
+Subcommands:
+.RS
+.TP
+.B status
+Show the active provider and whether auto-intent is on (the default).
+.TP
+.BR provider " [" auto | openai | anthropic | ollama | offline ]
+Show or set the provider for this session.
+.TP
+.BR model " [\fIname\fR]"
+Show or set the model name.
+.TP
+.BR auto " [" on | off ]
+Show or set whether unknown natural-language input is planned.
+.TP
+.BR ask " \fIquery\fR ..."
+Plan a goal, like
+.BR "? \fIquery\fR" .
+.RE
+.TP
+.BR history " [" \-\-json "] [\fIquery\fR]"
+.TQ
+.B history clear
+Show the last 40 history entries, or the 40 best fuzzy matches for
+.IR query ,
+and optionally as JSON.
+.B history clear
+empties the history file.
+.TP
+.B help
+Print a command summary.
+.TP
+.BR intentshell " [" version "]"
+Print diagnostics: version, platform, home directory, snapshot state and
+store size, intent provider, and history size.
+.B intentshell version
+(or
+.BR \-v ,
+.BR \-\-version )
+prints only the version.
+.SH STRUCTURED TABLE BUILTINS
+These print a box-drawn table, or with
+.B \-\-json
+a JSON array of objects.
+Object keys are the column headings in lower case with spaces replaced by
+underscores, and every value is a string, exactly as it appears in the
+table (for example
+\fB"size": "4 B"\fR).
+A table with no rows prints
+.BR (empty) .
+Colors are removed from JSON output.
+.TP
+.BR files " [" \-a | \-\-all "] [" \-\-json "] [\fIdir\fR]"
+List a directory (default: the current one).
+Columns:
+.BR Name ", " Type " (" dir ", " file ", " link "), " Mode " (octal), " Size ", " Modified .
+Directories come first, then names in case-insensitive order.
+Dot files are listed only with
+.BR \-a .
+.B ll
+is an alias.
+.TP
+.BR procs " [" \-\-json "] [\fIfilter\fR]"
+The 25 busiest processes by CPU, from
+.BR "ps \-axo pid,pcpu,pmem,comm" .
+Columns:
+.BR PID ", " CPU ", " MEM ", " Command .
+The filter matches the command name or the PID, ignoring case.
+.TP
+.BR disk " [" \-\-json "]"
+Mounted file systems, from
+.BR "df \-h" .
+Columns:
+.BR Filesystem ", " Size ", " Used ", " Avail ", " Use% ", " Mounted .
+.TP
+.BR env " [" \-\-json "] [\fIfilter\fR]"
+The environment, sorted by name.
+The filter matches names or values, ignoring case.
+The value is replaced by bullets for every variable whose name contains
+.BR KEY ,
+.BR TOKEN ,
+.B SECRET
+or
+.B PASS
+(in capital letters).
+Columns:
+.BR Variable ", " Value .
+.PP
+.B tx
+(columns
+.BR ID ", " Kind ", " State ", " When ", " Items ", " Command ),
+.B "snap list"
+(columns
+.BR ID ", " Label ", " Items ", " Created ", " Directory )
+and
+.B history
+(columns
+.BR # ", " When ", " Exit ", " Command ,
+or without
+.B #
+for a query) also take
+.BR \-\-json .
+.SH EXIT STATUS
+Builtins return 0 on success and 1 for failures such as a missing file,
+unknown snapshot or bad usage, unless stated otherwise.
+.SH EXAMPLES
+Show large files first, as JSON, using a regular tool to filter:
+.PP
+.RS
+.nf
+files \-\-json | jq \(aq.[] | select(.size | test("MB|GB")) | .name\(aq
+.fi
+.RE
+.PP
+Find a token-bearing variable without printing its value:
+.PP
+.RS
+.nf
+env TOKEN
+.fi
+.RE
+.PP
+Read a line and branch on it:
+.PP
+.RS
+.nf
+read \-p "Continue? " answer
+if test "$answer" = y then
+  echo going
+end
+.fi
+.RE
+.SH SEE ALSO
+.BR ish (1),
+.BR ish\-language (7),
+.BR ish\-safety (7),
+.BR ish\-intent (7),
+.BR ish\-repl (7)

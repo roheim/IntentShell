@@ -1,0 +1,265 @@
+.\" IntentShell manual page: configuration and state files.
+.TH ISH-CONFIG 5 "2026-12-21" "IntentShell 0.2.0" "File Formats Manual"
+.SH NAME
+ish-config \- configuration, startup files and state directory of IntentShell
+.SH DESCRIPTION
+.BR ish (1)
+has no configuration language of its own.
+It is configured in three ways:
+.IP \(bu 3
+by environment variables, which are read once when the shell starts;
+.IP \(bu 3
+by startup files, which are ordinary
+.B ish
+scripts; and
+.IP \(bu 3
+by builtins such as
+.B snap
+and
+.BR ai ,
+which change a setting for the running shell.
+.PP
+To make a builtin-based setting permanent, put the command into a startup file.
+.SH STARTUP FILES
+When
+.B ish
+starts to run a
+.B \-c
+command, a script, input piped to it, or the interactive shell, it runs these
+files in this order if they exist and are regular files:
+.TP
+.I $HOME/.intentshellrc
+.TQ
+.I $INTENTSHELL_HOME/config.intentshell
+.PP
+.I INTENTSHELL_HOME
+defaults to
+.IR $HOME/.intentshell .
+The startup files are not read for
+.B \-\-explain
+and
+.BR \-\-dry\-run ,
+and a missing or unreadable file is ignored silently.
+Errors inside them are reported but do not stop the shell.
+.PP
+The files are plain
+.B ish
+scripts (see
+.BR ish\-language (7))
+that run in the shell itself, before the first command.
+They can define aliases, functions and variables, call
+.BR export ,
+and run any builtin.
+Because they also run before every script and every
+.BR "ish \-c" ,
+anything they print appears in the output of those too; silence builtins with
+.B "> /dev/null".
+.PP
+Settings that are read from the environment at startup
+.RB ( INTENTSHELL_AUTO_SNAP ,
+.BR INTENTSHELL_SNAP_MAX_MB ,
+.BR INTENTSHELL_AUTO_INTENT ,
+.BR INTENTSHELL_LLM_PROVIDER ,
+.BR INTENTSHELL_LLM_MODEL ,
+.BR INTENTSHELL_LLM_URL )
+cannot be changed by
+.B export
+in a startup file, because the shell has already read them by then.
+Commands in a startup file take effect after the environment has been read, so
+.B "ai provider ollama"
+in
+.I config.intentshell
+overrides
+.BR INTENTSHELL_LLM_PROVIDER=offline .
+Use
+.BR "snap on|off" ,
+.BR "ai provider" ,
+.B "ai model"
+and
+.B "ai auto"
+in the file instead, or set the variable in the environment from which you
+start
+.BR ish .
+There is no builtin for the snapshot size limit or the custom endpoint URL.
+.SH ENVIRONMENT
+.TP
+.B INTENTSHELL_HOME
+The directory in which history, snapshots and
+.I config.intentshell
+live.
+Created if it does not exist.
+Default:
+.IR $HOME/.intentshell .
+It must be set before
+.B ish
+starts.
+.TP
+.B INTENTSHELL_AUTO_SNAP
+Automatic snapshots before file-changing commands.
+The values
+.BR 0 ,
+.B false
+and
+.B off
+(in any case) switch them off; anything else, including unset, leaves them on.
+Runtime control:
+.BR "snap on" ,
+.BR "snap off" .
+.TP
+.B INTENTSHELL_SNAP_MAX_MB
+Largest total size, in megabytes, of the files saved by one transaction or
+snapshot.
+Default 50.
+A value that is not a whole number is ignored.
+.TP
+.B INTENTSHELL_AUTO_INTENT
+Whether a line whose first word is not a command, and which looks like a
+request in English, is planned as an intent.
+Only the values
+.B 0
+and
+.B false
+(in any case) switch it off.
+Runtime control:
+.BR "ai auto on|off" .
+.TP
+.B INTENTSHELL_LLM_PROVIDER
+One of
+.BR auto ,
+.BR openai ,
+.BR anthropic ,
+.B ollama
+or
+.BR offline .
+Default
+.BR auto .
+Runtime control:
+.BR "ai provider NAME" .
+See
+.BR ish\-intent (7).
+.TP
+.B INTENTSHELL_LLM_MODEL
+Model name for the active provider.
+Empty or unset selects the provider's built-in default.
+Runtime control:
+.BR "ai model NAME" .
+.TP
+.B INTENTSHELL_LLM_URL
+The full URL of an OpenAI-compatible chat completions endpoint.
+If set, the
+.B auto
+provider uses it before any other.
+.TP
+.B OPENAI_API_KEY
+Key for OpenAI (sent as a bearer token to the OpenAI URL or to
+.BR INTENTSHELL_LLM_URL ).
+.TP
+.B ANTHROPIC_API_KEY
+Key for the Anthropic Messages API.
+.TP
+.B OLLAMA_HOST
+Base URL of an Ollama server, such as
+.BR http://127.0.0.1:11434 .
+Setting it makes
+.B auto
+select Ollama when no other provider is configured.
+.TP
+.B NO_COLOR
+If set to any value, output is never colored.
+Colors are also off when standard output is not a terminal.
+.TP
+.B HOME
+Used for
+.BR ~ ,
+for the default state directory and for
+.IR .intentshellrc .
+.TP
+.B PATH
+Used to find programs and for completion.
+.PP
+The
+.B env
+builtin hides the values of variables whose names contain
+.BR KEY ,
+.BR TOKEN ,
+.B SECRET
+or
+.BR PASS .
+.SH FILES
+.TP
+.I $INTENTSHELL_HOME/config.intentshell
+Startup script.
+.TP
+.I $HOME/.intentshellrc
+Startup script, run before the one above.
+.TP
+.I $INTENTSHELL_HOME/history
+Command history.
+Each line is a JSON object with the fields
+.BR timestamp " (Unix seconds),"
+.BR command ,
+.B cwd
+and
+.BR exit_code .
+Lines that are not valid JSON are read as plain commands.
+.TP
+.I $INTENTSHELL_HOME/store/blobs/XX/DIGEST
+Saved file contents, named by SHA-256 digest and sharded by the first two
+hexadecimal digits.
+.TP
+.I $INTENTSHELL_HOME/store/tx/ID.json
+Transaction and snapshot records.
+Each has an identifier, a Unix timestamp, a kind (\fBAuto\fR, \fBSnapshot\fR
+or \fBUndo\fR), a label, the directory and command, an
+.B undone
+flag, and a list of entries with path, kind (\fBFile\fR, \fBDir\fR,
+\fBSymlink\fR or \fBMissing\fR), mode, size, digest and link target.
+.PP
+All of these are created on demand.
+Nothing in the state directory is removed automatically.
+.SH EXAMPLES
+A
+.I ~/.intentshell/config.intentshell
+that keeps the shell quiet, adds a few conveniences and uses a local model:
+.PP
+.RS
+.nf
+# Local model for the intent bar
+ai provider ollama > /dev/null
+ai model qwen2.5\-coder:7b > /dev/null
+
+# Aliases
+alias gs=\(aqgit status \-sb\(aq
+alias ..=\(aqcd ..\(aq
+
+# A helper function
+fn mkcd(dir)
+  mkdir \-p $dir && cd $dir
+end
+
+# Uncomment to start every session without automatic snapshots
+# snap off > /dev/null
+.fi
+.RE
+.PP
+Start one shell without snapshots and with the offline planner only:
+.PP
+.RS
+.nf
+INTENTSHELL_AUTO_SNAP=0 INTENTSHELL_LLM_PROVIDER=offline ish
+.fi
+.RE
+.PP
+Use a throw-away state directory, for example in tests:
+.PP
+.RS
+.nf
+INTENTSHELL_HOME=$(mktemp \-d) ish tests/features.ish
+.fi
+.RE
+.SH SEE ALSO
+.BR ish (1),
+.BR ish\-language (7),
+.BR ish\-safety (7),
+.BR ish\-intent (7),
+.BR ish\-repl (7)

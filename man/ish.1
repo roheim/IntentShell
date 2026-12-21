@@ -1,0 +1,344 @@
+.\" IntentShell manual page. Written in man(7) macros so that it renders with
+.\" groff (Linux) and mandoc (macOS, BSD) alike.
+.TH ISH 1 "2026-12-21" "IntentShell 0.2.0" "User Commands"
+.SH NAME
+ish \- intent-aware, snapshot-safe shell for macOS and Linux
+.SH SYNOPSIS
+.B ish
+.br
+.B ish \-c
+.I command
+.RI [ name
+.RI [ argument " ...]]"
+.br
+.B ish
+.I script
+.RI [ argument " ...]"
+.br
+.B ish \-\-explain
+.I command
+.RI [ word " ...]"
+.br
+.B ish \-\-dry\-run
+.I command
+.RI [ word " ...]"
+.br
+.B ish
+.RB { \-v | \-\-version | \-h | \-\-help }
+.SH DESCRIPTION
+.B ish
+is the IntentShell command interpreter.
+It runs ordinary Unix commands, pipelines and scripts,
+and adds a safety and intent layer around them:
+.IP \(bu 3
+a natural-language \(lqintent bar\(rq: type
+\fB?\fR followed by a goal and
+.B ish
+plans a concrete command, shows its risk level and explanation,
+and asks before running it;
+.IP \(bu 3
+an offline command explainer and a dry-run previewer;
+.IP \(bu 3
+automatic, content-addressed snapshots taken before commands that change
+files, so the last change can be rolled back with
+.BR undo ;
+.IP \(bu 3
+structured table commands (\c
+.BR files ,
+.BR procs ,
+.BR disk ,
+.BR env ,
+.BR tx ,
+.BR history )
+that also emit JSON; and
+.IP \(bu 3
+a line editor with syntax highlighting, history suggestions and completion.
+.PP
+.B ish
+is not a POSIX
+.BR sh (1)
+clone.
+Command lines look familiar, but blocks are closed with
+.B end
+rather than
+.B fi
+and
+.BR done ,
+functions are declared with
+.BR fn ,
+and there is no word splitting.
+See
+.BR ish\-language (7)
+for the exact language.
+.SH OPTIONS
+Only the first argument is examined.
+Anything that is not one of the options below is taken to be the name of a
+script file.
+.TP
+.BR \-v ", " \-\-version
+Print the version, for example
+.RB \(lq "intentshell 0.2.0" \(rq ,
+and exit.
+.TP
+.BR \-h ", " \-\-help
+Print a short usage summary and exit.
+.TP
+\fB\-c\fR \fIcommand\fR [\fIname\fR [\fIargument\fR ...]]
+Run the string
+.I command
+and exit with its status.
+If
+.I name
+is given it becomes
+.B $0
+and the remaining arguments become
+.BR $1 ,
+.BR $2 ,
+\&...
+Without
+.IR name ,
+.B $0
+is
+.BR intentshell .
+.TP
+\fIscript\fR [\fIargument\fR ...]
+Run the file
+.IR script ,
+by convention named
+.BR *.ish .
+.I script
+becomes
+.BR $0 ,
+and the arguments become
+.BR $1 ,
+.BR $2 ,
+\&...
+.TP
+.BI \-\-explain " command"
+Print a plain-English breakdown and risk level of
+.I command
+without running it.
+All remaining arguments are joined with spaces.
+Equivalent to the
+.B explain
+builtin.
+Startup files are not read.
+.TP
+.BI \-\-dry\-run " command"
+Preview what
+.I command
+would do to the file system (files deleted, overwritten, created, permissions
+changed) without touching the disk.
+Equivalent to the
+.B dryrun
+builtin.
+Startup files are not read.
+.PP
+With no arguments,
+.B ish
+reads commands from standard input.
+If standard input is a terminal it starts the interactive shell;
+otherwise the whole input is read and run as one script.
+.SH INVOCATION
+.SS Interactive shell
+The prompt shows the working directory (with \fB~\fR for the home directory),
+the current Git branch if any, a \[u21BA] badge while automatic snapshots are
+on, and a \[u276F] chevron that is preceded by the exit status of the previous
+command when that was not 0.
+Incomplete input (an open quote, a trailing
+.BR | ,
+.BR && ,
+or
+.BR || ,
+or an unfinished
+.BR if / for / while / fn
+block) continues on the next line with a
+.B \&...
+prompt.
+Finished background jobs are reported before the next prompt.
+Commands are appended to the history file.
+Editing, completion and key bindings are described in
+.BR ish\-repl (7).
+.SS Non-interactive use
+.B ish \-c
+and script files run silently:
+no banner, no history, and no automatic prompting.
+Intent plans are printed but never executed automatically.
+Parse errors are reported as
+.RB \(lq "intentshell: parse error: ..." \(rq
+and give exit status 2.
+.SH STARTUP FILES
+Before running a
+.B \-c
+command, a script, piped input, or the interactive shell,
+.B ish
+runs, in this order, those of the following files that exist:
+.TP
+.I $HOME/.intentshellrc
+.TP
+.I $INTENTSHELL_HOME/config.intentshell
+(default
+.IR ~/.intentshell/config.intentshell )
+.PP
+They are ordinary
+.B ish
+scripts and may define aliases, functions and variables, and may run builtins
+such as
+.B "ai provider"
+or
+.BR "snap off" .
+Their output is shown, so redirect it with
+.B "> /dev/null"
+in scripts that should stay quiet.
+Setting an
+.B INTENTSHELL_*
+variable in a startup file does not change the configuration of the running
+shell, because those variables are read earlier; use the matching builtin
+instead.
+See
+.BR ish\-config (5).
+.SH ENVIRONMENT
+The variables below are read when
+.B ish
+starts.
+Full descriptions are in
+.BR ish\-config (5).
+.TP
+.B INTENTSHELL_HOME
+Directory for history, snapshots and
+.IR config.intentshell .
+Default
+.IR ~/.intentshell .
+.TP
+.B INTENTSHELL_AUTO_SNAP
+Set to
+.BR 0 ,
+.B false
+or
+.B off
+to turn automatic snapshots off.
+.TP
+.B INTENTSHELL_SNAP_MAX_MB
+Size limit of one snapshot transaction in megabytes.
+Default 50.
+.TP
+.B INTENTSHELL_AUTO_INTENT
+Set to
+.B 0
+or
+.B false
+to stop unknown natural-language input from being planned.
+.TP
+.BR INTENTSHELL_LLM_PROVIDER ", " INTENTSHELL_LLM_MODEL ", " INTENTSHELL_LLM_URL
+Select and tune the optional language-model backend.
+See
+.BR ish\-intent (7).
+.TP
+.BR OPENAI_API_KEY ", " ANTHROPIC_API_KEY ", " OLLAMA_HOST
+Enable the corresponding language-model provider.
+.TP
+.B NO_COLOR
+If set, colors are disabled.
+.SH EXIT STATUS
+The exit status of
+.B "ish \-c"
+and of a script is the status of the last command run, or the value given to
+the
+.B exit
+builtin.
+Other values:
+.TP
+.B 2
+A parse error, or
+.B \-c
+given without a command.
+.TP
+.B 126
+A command was found but could not be started.
+.TP
+.B 127
+A command was not found, or the script file could not be read.
+.TP
+.BR 128+ \fIn\fR
+A command was terminated by signal
+.IR n .
+.SH FILES
+.TP
+.I ~/.intentshell/
+State directory (override with
+.BR INTENTSHELL_HOME ).
+.TP
+.I ~/.intentshell/history
+Command history, one JSON object per line.
+.TP
+.I ~/.intentshell/store/
+Snapshot store:
+.I blobs/
+holds file contents named by SHA-256, and
+.I tx/
+holds one JSON record per transaction.
+.TP
+.I ~/.intentshell/config.intentshell
+.TQ
+.I ~/.intentshellrc
+Startup files.
+.SH EXAMPLES
+Run a command string and print a table as JSON:
+.PP
+.RS
+.nf
+ish \-c "files \-\-json"
+.fi
+.RE
+.PP
+Explain a command without running it:
+.PP
+.RS
+.nf
+ish \-\-explain "rm \-rf dist && cat a | grep b"
+.fi
+.RE
+.PP
+Preview a deletion:
+.PP
+.RS
+.nf
+ish \-\-dry\-run "rm *.log"
+.fi
+.RE
+.PP
+Run a script with arguments:
+.PP
+.RS
+.nf
+ish deploy.ish staging
+.fi
+.RE
+.PP
+A first interactive session:
+.PP
+.RS
+.nf
+\&? find rust files larger than 10kb
+rm old.log
+undo
+.fi
+.RE
+.SH NOTES
+Features that require a terminal (the line editor) or a network (language-model
+providers) are only active in the interactive shell or when configured.
+Everything else, including the offline planner, works without a network.
+.SH BUGS
+Report problems at https://github.com/roheim/IntentShell/issues .
+.SH AUTHORS
+roheim and IntentShell contributors.
+.SH COPYRIGHT
+IntentShell is free software, released under the GNU General Public License
+version 2 only.
+.SH SEE ALSO
+.BR ish\-language (7),
+.BR ish\-builtins (7),
+.BR ish\-safety (7),
+.BR ish\-intent (7),
+.BR ish\-repl (7),
+.BR ish\-config (5)

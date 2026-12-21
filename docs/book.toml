@@ -1,0 +1,19 @@
+[book]
+title = "IntentShell Documentation"
+authors = ["roheim and IntentShell contributors"]
+description = "User manual for IntentShell (ish), an intent-aware, snapshot-safe shell for macOS and Linux"
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/roheim/IntentShell"
+edit-url-template = "https://github.com/roheim/IntentShell/edit/master/docs/{path}"
+default-theme = "light"
+preferred-dark-theme = "navy"
+
+[output.html.search]
+enable = true

@@ -1,0 +1,420 @@
+.\" IntentShell manual page: the safety layer.
+.TH ISH-SAFETY 7 "2026-12-21" "IntentShell 0.2.0" "Miscellaneous Information Manual"
+.SH NAME
+ish-safety \- risk levels, explain, dry run, snapshots and undo in IntentShell
+.SH DESCRIPTION
+IntentShell wraps command execution in a safety layer made of four parts that
+can each be used on their own:
+.TP
+.B Risk assessment
+Every command line is classified as SAFE, CAUTION or DANGEROUS.
+The level colors the line editor, labels intent plans and explanations, and
+decides whether a planned command needs an explicit
+.BR y .
+.TP
+.B Explain
+A plain-English breakdown of a command line, without running it.
+.TP
+.B Dry run
+A preview of the file-system changes a command would make, without making them.
+.TP
+.B Snapshots and undo
+Files that a command is about to change are copied into a content-addressed
+store first, so the change can be rolled back.
+.PP
+The layer informs and records; it does not block.
+A command that you type is run as typed, whatever its risk level.
+The only place where a risk level asks for confirmation is the intent planner
+(see
+.BR ish\-intent (7)).
+.SH RISK LEVELS
+Risk is estimated from the text of the command line by looking at each part of
+a pipeline or list (split at
+.BR | ,
+.BR ; ,
+.B &&
+and
+.BR || )
+for known commands and flags.
+It is a heuristic aid and not a security boundary.
+For example, it does not look inside shell functions, scripts or the output of
+command substitutions.
+.TP
+.B DANGEROUS
+.RS
+.IP \(bu 3
+anything run with
+.BR sudo ;
+.IP \(bu 3
+a download piped into a shell (\c
+.BR "curl ... | sh" ,
+.BR "wget ... | bash" );
+.IP \(bu 3
+.B rm
+of
+.BR / ,
+.BR /* ,
+.BR ~ ,
+.BR ~/* ,
+.B .
+or
+.BR .. ,
+or any recursive
+.BR rm ;
+.IP \(bu 3
+.B chmod 777
+(or
+.BR a+rwx ),
+.BR "chmod \-R" ,
+.BR chown ;
+.IP \(bu 3
+.BR dd ,
+.BR mkfs ,
+.BR fdisk ,
+.BR diskutil ,
+.BR parted ;
+.IP \(bu 3
+.B "kill \-9"
+or
+.BR "kill \-KILL" ;
+.IP \(bu 3
+.BR shutdown ,
+.BR reboot ,
+.BR halt ;
+.IP \(bu 3
+.BR "git reset \-\-hard" ,
+.B "git clean"
+with
+.BR \-f ,
+.B "git push"
+with
+.BR \-\-force ,
+.B \-f
+or
+.BR \-\-force\-with\-lease .
+.RE
+.TP
+.B CAUTION
+.RS
+.IP \(bu 3
+a plain
+.BR rm ;
+.BR mv ,
+.BR cp ,
+.BR truncate ,
+.B chmod
+(other than the dangerous forms);
+.IP \(bu 3
+.BR kill ,
+.BR killall ,
+.BR pkill ;
+.IP \(bu 3
+.BR mkdir ,
+.BR touch ,
+.BR ln ,
+.BR tee ,
+.BR tar ,
+.BR unzip ,
+.BR rsync ;
+.IP \(bu 3
+.BR "git checkout" ,
+.BR restore ,
+.BR rebase ,
+.BR merge ,
+.BR commit ,
+.BR push ,
+.BR pull ;
+.IP \(bu 3
+installing, removing, upgrading or updating packages with
+.BR brew ,
+.BR apt ,
+.BR apt\-get ,
+.BR dnf ,
+.BR pacman ,
+.BR npm ,
+.BR cargo ,
+.B pip
+or
+.BR pip3 ;
+.IP \(bu 3
+an output redirection with
+.B >
+(unless the target is
+.IR /dev/null ).
+.RE
+.TP
+.B SAFE
+Everything else.
+.PP
+Besides the level, an assessment lists reasons and tells whether the change
+is
+.IR undoable ,
+which is true for the commands that automatic snapshots cover.
+.SH EXPLAIN
+.B explain
+.RI [ command ...]
+and
+.B "ish \-\-explain"
+.I command
+print, without running anything:
+the risk badge, one block for each stage of the command line with what the
+program does and what each common flag means, how the stages are connected
+(\(lqpipes stdout into\(rq, \(lqif previous succeeds, runs\(rq,
+\(lqif previous fails, runs\(rq, \(lqthen runs\(rq), what redirections do, and
+the safety notes behind the risk level.
+About eighty common commands are described; others are shown as
+\(lqrun command or executable\(rq.
+Without an argument,
+.B explain
+describes the previous command line.
+.PP
+In the interactive shell,
+.B Ctrl+X
+or
+.B Alt+E
+explains the line being edited.
+.PP
+The output looks like this (colors and symbols simplified):
+.PP
+.RS
+.nf
+$ ish \-\-explain "sudo tar \-xzvf backup.tar.gz"
+Explain  DANGEROUS
+  sudo tar \-xzvf backup.tar.gz
+  \-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-
+  * sudo \- execute the command as root (superuser)
+  * tar \- create, list, or extract tar archives
+      \-x : extract files from archive
+      \-z : filter archive through gzip (.tar.gz / .tgz)
+      \-v : verbose: list files processed
+      \-f : specify archive filename
+
+  Safety Notes:
+    * Runs with elevated root privileges (sudo).
+    * Creates or modifies files via \(aqtar\(aq.
+.fi
+.RE
+.SH DRY RUN
+.B dryrun
+.I command
+(alias
+.BR plan )
+and
+.B "ish \-\-dry\-run"
+.I command
+show what a command line would do to the file system.
+Previews are exact for:
+.TP
+.B rm
+files and directories that would be deleted, with item counts and the total
+size freed;
+.TP
+.BR mv ", " cp
+sources and destinations, and a warning when an existing file would be
+overwritten;
+.TP
+.B chmod
+the old and new mode of each file;
+.TP
+.BR touch ", " mkdir ", " truncate
+what would be created, updated or truncated;
+.TP
+.BR > ", " >> ", " &> ", " 2> ", " <
+whether a redirection target would be created, overwritten or appended to,
+and whether an input file exists.
+.PP
+Any other command is listed as \(lqWould execute\(rq with its arguments.
+Pipelines and \fB&&\fR/\fB||\fR lists are previewed stage by stage.
+Compound statements (\fBif\fR, \fBfor\fR, \fBwhile\fR, \fBfn\fR) are reported
+as \(lqwould execute its body\(rq and not examined.
+The risk badge and notes are included.
+.PP
+Variables and globs in the words of the command are expanded for the preview,
+so
+.B rm *.log
+lists the matching files.
+.B "Command substitutions"
+.RB ( $(...) )
+in those words are
+.I executed
+to compute the expansion.
+Do not preview a command line whose substitutions have side effects.
+.PP
+.RS
+.nf
+$ ish \-\-dry\-run "rm *.log"
+Dry Run  CAUTION  (no changes made)
+  rm *.log
+  \-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-
+  \- Would DELETE file: a.log (1 item(s), 0 B)
+  \- Would DELETE file: b.log (1 item(s), 0 B)
+  Total impact: 2 item(s), 0 B freed
+
+  Risk Notes:
+    * Deletes files from disk (auto-snapshotted by IntentShell if enabled).
+.fi
+.RE
+.PP
+.B "dryrun ? \fIgoal\fR"
+previews the command the intent planner proposes for
+.IR goal .
+.SH AUTOMATIC SNAPSHOTS
+While automatic snapshots are on (the default), the shell records the
+current state of the paths a command is about to change.
+The record is called a
+.I transaction
+and gets an identifier such as
+.BR tx\-0007 .
+.SS What is covered
+.TP
+Commands
+.BR rm ,
+.BR truncate ,
+.BR touch ,
+.B mkdir
+(every non-option argument),
+.B mv
+(source and destination, or destination directory plus name),
+.B cp
+(the destination) and
+.B chmod
+(the files after the mode).
+The program may be named with a path.
+.TP
+Redirections
+The targets of
+.BR > ,
+.BR >> ,
+.B &>
+and
+.BR &>> ,
+except
+.IR /dev/null .
+.PP
+A path that does not exist yet is recorded as missing, so rolling back removes
+what the command created.
+Directories are recorded recursively, so
+.B "rm \-r dir"
+saves every file under
+.IR dir .
+.PP
+Not covered: commands that change files in other ways (\c
+.BR tee ,
+.BR ln ,
+.BR "sed \-i" ,
+.BR tar ,
+.BR rsync ,
+.BR git ,
+package managers, editors, scripts), commands in a multi-stage pipeline, and
+background commands.
+Ownership, extended attributes and hard links are not preserved; file contents,
+permission bits and symbolic link targets are.
+.PP
+In the interactive shell a dim line such as
+.RB \(lq "saved tx-0007 (1 path(s)) \- run `undo` to revert" \(rq
+is printed to standard error after each snapshot.
+.SS Size limit
+All files in one transaction together may not exceed
+.B INTENTSHELL_SNAP_MAX_MB
+megabytes (default 50).
+If they do, a warning
+.RB \(lq "auto-snap skipped: snapshot size limit exceeded ..." \(rq
+is printed and the command
+.I still runs
+without a snapshot.
+.SS Switching on and off
+.B "snap off"
+and
+.B "snap on"
+change the setting for the rest of the session;
+.B INTENTSHELL_AUTO_SNAP=0
+starts the shell with it off.
+The prompt shows a \[u21BA] badge while it is on.
+.SH UNDO AND TRANSACTIONS
+.TP
+.B undo
+Roll back the most recent automatic transaction that is not yet undone.
+.TP
+.BI undo " id"
+Roll back the named transaction (an automatic one or a snapshot).
+.TP
+.B tx
+List the 30 newest transactions: ID, kind (Auto or Snapshot), state (active or
+undone), age, number of recorded paths and the command line.
+.TP
+.BI "tx show " id
+Show one transaction and every path it recorded.
+.PP
+Rolling back writes saved contents and permissions back, recreates deleted
+files, directories and symbolic links, and
+.I removes
+paths that did not exist before the command, together with anything now inside
+them.
+Afterwards the transaction is marked undone.
+Changes to paths that the transaction did not record are left alone.
+.PP
+.RS
+.nf
+$ rm report.txt
+$ undo
+Undid tx\-0003 (rm report.txt) \- 1 restored, 0 removed
+.fi
+.RE
+.SH MANUAL SNAPSHOTS
+.TP
+.BR "snap save" " [\fIlabel\fR ...]"
+Record the current directory tree under a new identifier such as
+.BR snap\-0004 .
+The directories
+.IR .git ,
+.IR target ,
+.I node_modules
+and
+.I .intentshell
+are skipped, and the size limit applies.
+.TP
+.BR "snap list" " [" \-\-json "]"
+List manual snapshots.
+.TP
+.BI "snap restore " id
+Write every recorded file back and recreate recorded directories.
+Files that were created after the snapshot are not deleted.
+.TP
+.BI "snap drop " id
+Forget a snapshot.
+.TP
+.B snap status
+Show the on/off state, the number of transactions, and the number and size of
+stored blobs.
+.PP
+Transaction numbers are shared between automatic transactions and snapshots, so
+the next identifier after
+.B tx\-0003
+is
+.BR snap\-0004 .
+.SH THE SNAPSHOT STORE
+The store lives in
+.IR $INTENTSHELL_HOME/store/ :
+.TP
+.I blobs/ab/abcdef...
+File contents, named by their SHA-256 digest and sharded by the first two hex
+digits.
+Identical contents are stored once, across all transactions.
+.TP
+.I tx/ID.json
+One JSON record per transaction: identifier, time, kind, label, directory,
+command and a list of paths with their kind, mode, size, digest and link target.
+.PP
+The store is not cleaned up automatically, and
+.B "snap drop"
+removes only the record, not the blobs.
+To reclaim the space, remove the
+.I store
+directory; this also discards all undo history.
+The store sits on the same disk as the files it protects, so it is a safety net
+for mistakes and not a backup.
+.SH SEE ALSO
+.BR ish (1),
+.BR ish\-builtins (7),
+.BR ish\-intent (7),
+.BR ish\-config (5)

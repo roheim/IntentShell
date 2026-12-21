@@ -1,0 +1,106 @@
+# Building from source
+
+## Requirements
+
+- Rust and Cargo **1.78 or newer** (the lock file is format v4). Install from
+  <https://rustup.rs>.
+- A C linker (`cc`). The only dependencies are `libc`, `serde` and
+  `serde_json`.
+- `ish` is Unix-only (macOS, Linux). There is no Windows build.
+- Docker, to build RPM and DEB packages from any host. `git`, because the
+  packaging builds from `git archive HEAD`.
+
+## Compile and run
+
+```console
+$ git clone https://github.com/roheim/IntentShell
+$ cd IntentShell
+$ cargo build --release
+$ ./target/release/ish
+```
+
+The binary is `target/release/ish`. `cargo install --path .` puts it in
+`~/.cargo/bin`. Neither step installs the man pages; copy `man/*.1`, `man/*.5`
+and `man/*.7` into the matching `man1`, `man5` and `man7` directories of your
+`MANPATH`, for example under `/usr/local/share/man`.
+
+Useful commands:
+
+```console
+$ cargo run -- -c "files --json"      # run a command string
+$ cargo run -- script.ish             # run a script
+$ cargo run -- --explain "rm -rf dist"
+$ cargo run -- --dry-run "rm *.log"
+$ cargo test                          # unit and integration tests
+$ INTENTSHELL_HOME=$(mktemp -d) target/release/ish tests/features.ish
+```
+
+`tests/features.ish` is the end-to-end feature test, written in `ish` itself. It
+needs `INTENTSHELL_HOME` pointing at a scratch directory. It cannot cover the
+interactive line editor (needs a terminal) or live language-model providers
+(need a network).
+
+## Everything at once: build.sh
+
+```console
+$ ./build.sh                       # macOS tarball, Fedora/RHEL/SLES RPMs, one .deb
+$ ./build.sh macos --universal     # arm64 + x86_64 binary
+$ ./build.sh fedora rhel           # just some targets
+$ ./build.sh --list                # what can run on this machine
+```
+
+| Target | Output | Built where |
+|---|---|---|
+| `macos` | `dist/macos/ish-<version>-macos-<arch>.tar.gz` | natively on a Mac with Rust |
+| `fedora` | `dist/rpm/fedora/rpms/` | Fedora 44 container |
+| `rhel` | `dist/rpm/rhel/rpms/` | AlmaLinux 9 container |
+| `sles` | `dist/rpm/sles/rpms/` | openSUSE Leap 15.6 container |
+| `deb` | `dist/deb/compat/debs/` | Ubuntu 22.04 container; installs on Debian 12+, Ubuntu 22.04+, Mint 21+ |
+| `debian`, `ubuntu` | `dist/deb/<target>/debs/` | distro-native builds, opt-in |
+
+Targets that cannot run on the current machine are skipped when you ask for
+"all", and fail when you name them. RPM and DEB builds package `git archive
+HEAD`, so **commit first**; uncommitted changes are not included.
+
+## RPM packages
+
+```console
+$ packaging/rpm/build-rpm.sh --target fedora     # or rhel, sles, host
+$ sudo dnf install dist/rpm/fedora/rpms/intentshell-*.x86_64.rpm
+```
+
+One spec file, `packaging/rpm/intentshell.spec`, serves all RPM distributions.
+Inside the container the script installs `rpm-build cargo rust gcc`, vendors the
+crates with `cargo vendor --locked` (so the build is offline), and runs
+`rpmbuild -ba`. `cargo test` runs in `%check`. Override the images with
+`ISH_RPM_IMAGE_FEDORA`, `ISH_RPM_IMAGE_RHEL` and `ISH_RPM_IMAGE_SLES`. The
+package installs `/usr/bin/ish`, the man pages, `LICENSE` and `README.md`, and
+registers the shell in `/etc/shells`. Details: `packaging/rpm/README.md`.
+
+## DEB packages
+
+```console
+$ packaging/deb/build-deb.sh --target compat     # or ubuntu, debian, host
+$ sudo apt install ./dist/deb/compat/debs/intentshell_*_amd64.deb
+```
+
+`packaging/deb/debian/` is a normal debhelper directory. Man pages are listed in
+`debian/manpages` and installed by `dh_installman`. Details:
+`packaging/deb/README.md`.
+
+## Continuous integration
+
+`packaging/rpm/github-workflow.yml.example`,
+`packaging/deb/github-workflow.yml.example` and
+`docs/github-workflow.yml.example` are ready-made GitHub Actions workflows. Copy
+them to `.github/workflows/` to enable them.
+
+## Releasing
+
+1. Bump `version` in `Cargo.toml`.
+2. Update `Version:` and `%changelog` in `packaging/rpm/intentshell.spec`, and
+   add an entry on top of `packaging/deb/debian/changelog`.
+3. Update the version in the `.TH` line of each man page and in
+   `docs/book.toml`'s text if it appears there. `docs/check-docs.sh` checks the
+   man pages.
+4. Commit, then `./build.sh`.

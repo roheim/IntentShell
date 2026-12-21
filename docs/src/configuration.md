@@ -1,0 +1,117 @@
+# Configuration
+
+`ish` has no configuration language of its own. You configure it with:
+
+1. **Environment variables**, read once when the shell starts.
+2. **Startup files**, which are ordinary `ish` scripts.
+3. **Builtins** such as `snap` and `ai`, which change a setting for the running
+   shell.
+
+To make a builtin-based setting permanent, put the command in a startup file.
+
+## Startup files
+
+Before the first command of every run (`ish`, `ish -c`, `ish script`, piped
+input), `ish` runs these files in order, if they exist:
+
+1. `~/.intentshellrc`
+2. `$INTENTSHELL_HOME/config.intentshell` (by default
+   `~/.intentshell/config.intentshell`)
+
+They are not read for `--explain` and `--dry-run`. A missing file is ignored.
+An error inside one is reported but does not stop the shell.
+
+Because startup files also run before scripts and `ish -c`, anything they print
+shows up in the output of those too. Silence noisy builtins with
+`> /dev/null`:
+
+```ish
+# ~/.intentshell/config.intentshell
+
+# Use a local model for the intent bar
+ai provider ollama > /dev/null
+ai model qwen2.5-coder:7b > /dev/null
+
+# Aliases
+alias gs='git status -sb'
+alias ..='cd ..'
+
+# Helper functions
+fn mkcd(dir)
+  mkdir -p $dir && cd $dir
+end
+
+# Uncomment to start every session without automatic snapshots
+# snap off > /dev/null
+```
+
+> **Environment variables set in a startup file are too late for `INTENTSHELL_*`
+> settings.** The shell reads them before it runs the file, so
+> `export INTENTSHELL_AUTO_SNAP=0` there does nothing. Use the matching
+> builtin (`snap off`, `ai provider`, `ai model`, `ai auto`) or set the variable
+> in the environment you start `ish` from. In the other direction, a builtin in
+> a startup file wins over the variable: `ai provider ollama` overrides
+> `INTENTSHELL_LLM_PROVIDER=offline`.
+
+## Environment variables
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `INTENTSHELL_HOME` | Directory for history, snapshots and `config.intentshell`. Created if missing. | `~/.intentshell` |
+| `INTENTSHELL_AUTO_SNAP` | Automatic pre-change snapshots. `0`, `false` and `off` (any case) turn them off; anything else leaves them on. | on |
+| `INTENTSHELL_SNAP_MAX_MB` | Largest total size of the files saved by one transaction or snapshot, in MB. Non-numbers are ignored. | `50` |
+| `INTENTSHELL_AUTO_INTENT` | Plan unknown natural-language input automatically. Only `0` and `false` (any case) turn it off. | on |
+| `INTENTSHELL_LLM_PROVIDER` | `auto`, `openai`, `anthropic`, `ollama` or `offline`. | `auto` |
+| `INTENTSHELL_LLM_MODEL` | Model name for the active provider. Empty means the provider's default. | provider default |
+| `INTENTSHELL_LLM_URL` | Full URL of an OpenAI-compatible chat completions endpoint. | unset |
+| `OPENAI_API_KEY` | API key for OpenAI (also sent to `INTENTSHELL_LLM_URL`, if set). | unset |
+| `ANTHROPIC_API_KEY` | API key for the Anthropic Messages API. | unset |
+| `OLLAMA_HOST` | Base URL of an Ollama server. | `http://127.0.0.1:11434` when the `ollama` provider is chosen |
+| `NO_COLOR` | If set, never use colors. Colors are also off when output is not a terminal. | unset |
+
+`HOME` (for `~`, the default state directory and `.intentshellrc`) and `PATH`
+are read as usual.
+
+> **Keys and custom URLs.** With `INTENTSHELL_LLM_URL` set, the `auto` provider
+> uses it first and sends `OPENAI_API_KEY` to it as a bearer token. Only point
+> it at a server you trust with that key.
+
+## Settings changed by builtins
+
+| Command | Effect | Environment equivalent |
+|---|---|---|
+| `snap on` / `snap off` | Automatic snapshots on or off | `INTENTSHELL_AUTO_SNAP` |
+| `ai provider NAME` | Intent provider (any name is accepted; unknown names behave like `auto`) | `INTENTSHELL_LLM_PROVIDER` |
+| `ai model NAME` | Model name | `INTENTSHELL_LLM_MODEL` |
+| `ai auto on` / `ai auto off` | Automatic detection of natural language | `INTENTSHELL_AUTO_INTENT` |
+| `alias`, `unalias`, `export`, `set` | Aliases and variables | |
+
+There is no builtin for the snapshot size limit or the custom endpoint URL.
+
+## The state directory
+
+Everything `ish` keeps lives in `$INTENTSHELL_HOME`:
+
+```text
+~/.intentshell/
+├── config.intentshell        startup script
+├── history                   one JSON object per line
+└── store/
+    ├── blobs/ab/abcdef…      saved file contents, named by SHA-256
+    └── tx/tx-0001.json       one record per transaction or snapshot
+```
+
+A history line looks like this:
+
+```json
+{"timestamp":1797873003,"command":"ls -la","cwd":"/home/me","exit_code":0}
+```
+
+Nothing in the directory is removed automatically. See
+[Snapshots and undo](snapshots.md#the-store) for how to reclaim space.
+
+To run with a throw-away state directory, for example in tests:
+
+```console
+$ INTENTSHELL_HOME=$(mktemp -d) ish tests/features.ish
+```

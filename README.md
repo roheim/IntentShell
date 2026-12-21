@@ -10,7 +10,7 @@ IntentShell combines seamless POSIX/Unix command passthrough with a built-in saf
 
 - **Dual-Mode Intent Bar (`? <goal>` + auto-detect)**
   - Run normal commands directly (`ls -la`, `git status`, `cat app.log | grep ERR | wc -l`).
-  - Prefix with `?` (or type plain English like `find rust files larger than 10kb`) to plan a command, see its risk level and explanation, dry-run it, edit it, or execute it.
+  - Prefix with `?` (or type plain English whose first word is not an existing command, e.g. `show disk usage`) to plan a command, see its risk level and explanation, dry-run it, edit it, or execute it.
   - Works **100% offline** out of the box with a deterministic cross-platform planner for file search, disk usage, ports, git, archives, processes, line counts, and more.
   - Optional live LLM support via `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_HOST`, or custom OpenAI-compatible `INTENTSHELL_LLM_URL`.
 
@@ -60,6 +60,15 @@ cargo build --release
 
 ### CLI Usage
 
+```bash
+ish                           # Start interactive shell
+ish -c "files --json"         # Execute a command string
+ish script.ish                # Execute an IntentShell script
+ish --explain "rm -rf dist"   # Explain a command without running it
+ish --dry-run "rm *.log"      # Preview impact without touching disk
+ish --version                 # Show version
+```
+
 ### Build all targets
 
 ```bash
@@ -69,7 +78,7 @@ cargo build --release
 ./build.sh fedora rhel      # just some targets; ./build.sh --list shows what is available
 ```
 
-Artifacts go to `dist/`. macOS builds natively and needs Rust; the RPM and deb targets need Docker and a committed tree.
+Artifacts go to `dist/`. The macOS tarball contains `ish`, the license, the README and `man/man{1,5,7}/`; copy the pages into a directory on your `MANPATH` (for example `/usr/local/share/man`) to use `man ish`. macOS builds natively and needs Rust; the RPM and deb targets need Docker and a committed tree.
 
 ### Install from RPM (Fedora 44, RHEL-family, SUSE)
 
@@ -78,7 +87,7 @@ packaging/rpm/build-rpm.sh --target fedora   # or rhel, sles
 sudo dnf install dist/rpm/fedora/rpms/intentshell-*.x86_64.rpm   # zypper in on SUSE
 ```
 
-See [`packaging/rpm/README.md`](packaging/rpm/README.md) for details.
+The RPM also installs the man pages (`man ish`). See [`packaging/rpm/README.md`](packaging/rpm/README.md) for details.
 
 ### Install from .deb (Debian, Ubuntu, Linux Mint)
 
@@ -87,17 +96,14 @@ See [`packaging/rpm/README.md`](packaging/rpm/README.md) for details.
 sudo apt install ./dist/deb/compat/debs/intentshell_*_amd64.deb
 ```
 
-One package covers Debian 12+, Ubuntu 22.04+, Linux Mint 21+ and LMDE. See
+One package covers Debian 12+, Ubuntu 22.04+, Linux Mint 21+ and LMDE, and installs the man pages. See
 [`packaging/deb/README.md`](packaging/deb/README.md) for details.
 
-```bash
-ish                           # Start interactive shell
-ish -c "files --json"         # Execute a command string
-ish script.ish                # Execute an IntentShell script
-ish --explain "rm -rf dist"   # Explain a command without running it
-ish --dry-run "rm *.log"      # Preview impact without touching disk
-ish --version                 # Show version
-```
+### Documentation
+
+- **Web docs** (mdBook sources in [`docs/`](docs/src/SUMMARY.md)): install, getting started, the language, builtins, configuration, safety and snapshots, and building from source. Build them with `mdbook build docs` (output in `docs/book/`) or read the Markdown directly.
+- **Man pages** (in [`man/`](man/)): `ish(1)`, `ish-config(5)`, and `ish-language(7)`, `ish-builtins(7)`, `ish-safety(7)`, `ish-intent(7)`, `ish-repl(7)`. The RPM, the .deb and the macOS tarball install them; to read one straight from a checkout, run `man ./man/ish.1`.
+- `docs/check-docs.sh` checks that the docs still match the code (builtins, environment variables, version, packaging).
 
 ### Environment Variables
 

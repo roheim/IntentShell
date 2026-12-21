@@ -61,6 +61,13 @@ cargo build --release --locked --offline
 
 %install
 install -Dpm0755 target/release/ish %{buildroot}%{_bindir}/ish
+install -Dpm0644 man/ish.1 %{buildroot}%{_mandir}/man1/ish.1
+install -Dpm0644 man/ish-config.5 %{buildroot}%{_mandir}/man5/ish-config.5
+install -Dpm0644 man/ish-builtins.7 %{buildroot}%{_mandir}/man7/ish-builtins.7
+install -Dpm0644 man/ish-intent.7 %{buildroot}%{_mandir}/man7/ish-intent.7
+install -Dpm0644 man/ish-language.7 %{buildroot}%{_mandir}/man7/ish-language.7
+install -Dpm0644 man/ish-repl.7 %{buildroot}%{_mandir}/man7/ish-repl.7
+install -Dpm0644 man/ish-safety.7 %{buildroot}%{_mandir}/man7/ish-safety.7
 
 %check
 %if %{with check}
@@ -88,6 +95,9 @@ fi
 %license LICENSE
 %doc README.md
 %{_bindir}/ish
+%{_mandir}/man1/ish.1*
+%{_mandir}/man5/ish-config.5*
+%{_mandir}/man7/ish-*.7*
 
 %changelog
 * Mon Dec 21 2026 roheim <297956+roheim@users.noreply.github.com> - 0.2.0-1

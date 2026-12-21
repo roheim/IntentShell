@@ -1,0 +1,34 @@
+# Summary
+
+[Introduction](introduction.md)
+
+# Using IntentShell
+
+- [Installation](install.md)
+- [Getting started](getting-started.md)
+- [The interactive shell](repl.md)
+- [Configuration](configuration.md)
+
+# Language reference
+
+- [Language overview](language/overview.md)
+  - [Variables and expansion](language/expansion.md)
+  - [Arithmetic](language/arithmetic.md)
+  - [Pipelines, lists and redirection](language/pipelines.md)
+  - [Control flow and functions](language/control-flow.md)
+  - [Scripts](language/scripts.md)
+- [Builtin commands](builtins.md)
+- [Structured tables and JSON](tables.md)
+- [Differences from POSIX sh](limitations.md)
+
+# Safety and intent
+
+- [Risk levels, explain and dry run](safety.md)
+- [Snapshots and undo](snapshots.md)
+- [The intent bar](intent.md)
+
+# Project
+
+- [Building from source](building.md)
+- [Man pages](man-pages.md)
+- [Maintaining this documentation](maintaining.md)

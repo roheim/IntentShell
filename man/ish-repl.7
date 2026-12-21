@@ -1,0 +1,246 @@
+.\" IntentShell manual page: the interactive shell.
+.TH ISH-REPL 7 "2026-12-21" "IntentShell 0.2.0" "Miscellaneous Information Manual"
+.SH NAME
+ish-repl \- the interactive IntentShell shell
+.SH DESCRIPTION
+When standard input is a terminal and no script or command is given,
+.BR ish (1)
+starts the interactive shell.
+It prints a banner with the version, the active intent provider and the state
+of automatic snapshots, then reads one command line at a time with its own line
+editor.
+No external library such as readline is used.
+.SH PROMPT
+.RS
+.nf
+~/code/project \[u2387] main \[u21BA] \[u276F]
+.fi
+.RE
+.PP
+The prompt shows, from left to right:
+the working directory with
+.B ~
+for the home directory;
+the current Git branch, found by looking for a
+.I .git
+directory in the working directory or its parents;
+a \[u21BA] badge while automatic snapshots are on;
+and a chevron, which is preceded by the exit status of the previous command
+when it was not 0.
+.PP
+Input that is not finished (an open quote, a trailing
+.BR | ,
+.B &&
+or
+.BR || ,
+or an unclosed block) continues on the next line with a
+.B \&...
+prompt.
+Interrupting with
+.B Ctrl+C
+discards the pending lines.
+.PP
+Background jobs that have finished are announced before the next prompt.
+.PP
+.B ish
+ignores
+.B SIGINT
+itself, so
+.B Ctrl+C
+at the prompt only cancels the line; programs that it starts receive the
+signal normally.
+.SH KEY BINDINGS
+.TP
+.B Enter
+Run the line.
+.TP
+.BR Ctrl+C
+Cancel the current line.
+.TP
+.B Ctrl+D
+Exit when the line is empty; otherwise delete the character under the cursor.
+.TP
+.BR Ctrl+A ", " Home
+Move to the start of the line.
+.TP
+.BR Ctrl+E ", " End
+Move to the end of the line.
+.TP
+.BR Ctrl+B ", " Left
+Move one character left.
+.TP
+.BR Ctrl+F ", " Right
+Move one character right.
+At the end of the line, accept the history suggestion (see below).
+.TP
+.BR Alt+B ", " Ctrl+Left
+Move one word left.
+.TP
+.BR Alt+F ", " Ctrl+Right
+Move one word right.
+.TP
+.BR Backspace
+Delete the character before the cursor.
+.TP
+.B Delete
+Delete the character under the cursor.
+.TP
+.B Ctrl+W
+Delete the word before the cursor.
+.TP
+.B Ctrl+K
+Delete from the cursor to the end of the line.
+.TP
+.B Ctrl+U
+Delete from the cursor to the start of the line.
+.TP
+.B Ctrl+L
+Clear the screen.
+.TP
+.B Tab
+Complete.
+.TP
+.BR Up ", " Down
+Walk through history entries that start with what you have typed so far.
+.TP
+.B Ctrl+R
+Open the history search.
+.TP
+.BR Ctrl+X ", " Alt+E
+Explain the current line without running it (see
+.BR ish\-safety (7)).
+.SH HISTORY
+Each command that you run is added to
+.I $INTENTSHELL_HOME/history
+as one JSON line with the time, the command, the directory and the exit
+status.
+A command identical to the one before it only updates that entry.
+The last 5000 entries are kept in memory; the file itself is only ever
+appended to.
+Scripts and
+.B "ish \-c"
+do not write to the history.
+.PP
+The history can be inspected with
+.BR history ,
+which lists the last 40 entries, or the 40 best fuzzy matches for a word;
+.B "history \-\-json"
+gives the same as JSON, and
+.B "history clear"
+empties it.
+.SS Suggestions
+While you type, the most recent history entry that starts with the current text
+is offered as a dimmed suggestion after the cursor.
+.B Right
+or
+.B Ctrl+F
+at the end of the line accepts it.
+.SS Up and Down
+.B Up
+searches history for entries that start with the text typed so far (empty text
+matches everything), most recent first, without duplicates.
+.B Down
+moves back toward the newer entries and finally restores what you typed.
+.SS History search
+.B Ctrl+R
+opens a list of the best matches.
+Characters you type are matched fuzzily against all earlier commands: exact
+matches first, then commands that start with the text or contain it, and
+finally commands that contain the letters in order, so
+.B gcm
+finds
+.BR "git commit \-m ..." .
+Press
+.B Ctrl+R
+again to move down the list,
+.B Enter
+to put the selected command on the line (it is not run until you press
+.B Enter
+again), and
+.BR Esc ,
+.B Ctrl+C
+or
+.B Ctrl+G
+to cancel.
+.SH COMPLETION
+.B Tab
+completes the word before the cursor.
+If there is exactly one candidate it is inserted; if there are several, their
+common prefix is inserted, and if that adds nothing to what you typed, the
+first 24 candidates are listed.
+.TP
+First word
+Builtins, aliases, shell functions, and executables found in
+.BR $PATH .
+If few commands match, files in the current directory are offered too.
+.TP
+Subcommands
+For the second word of
+.BR git ,
+.BR cargo ,
+.BR docker ,
+.BR snap ,
+.BR ai ,
+.BR tx ,
+.B history
+and
+.BR intentshell ,
+a built-in list of subcommands.
+.TP
+Paths
+Everywhere else, file and directory names, including after
+.B ~/
+or a directory name.
+Directories end in
+.BR / .
+Hidden files appear only when the word starts with a dot.
+.SH SYNTAX HIGHLIGHTING
+The line is colored as you type, which doubles as a check before pressing
+.BR Enter :
+.TP
+Magenta
+Control words (\fBif\fR, \fBfor\fR, \fBfn\fR, ...), and a whole line that is
+an intent (\fB?\fR ...) or reads like plain English.
+.TP
+Bold red
+.BR sudo ,
+.BR rm ,
+.BR dd ,
+.BR mkfs ,
+.BR shutdown ,
+.BR reboot ;
+and
+.B rm \-rf
+style flags.
+.TP
+Bold green
+Builtins.
+.TP
+Bright cyan
+Programs found in
+.BR $PATH .
+.TP
+Plain red
+A command word that is not found.
+.TP
+Yellow
+Quoted strings and operators (\fB| ; & > <\fR).
+.TP
+Cyan
+Variables and assignments.
+.TP
+Blue
+Options such as
+.BR \-l .
+.TP
+Gray
+Comments.
+.PP
+Colors are used only when standard output is a terminal and the
+.B NO_COLOR
+environment variable is not set.
+.SH SEE ALSO
+.BR ish (1),
+.BR ish\-safety (7),
+.BR ish\-intent (7),
+.BR ish\-config (5)

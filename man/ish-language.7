@@ -1,0 +1,640 @@
+.\" IntentShell manual page: the command language.
+.TH ISH-LANGUAGE 7 "2026-12-21" "IntentShell 0.2.0" "Miscellaneous Information Manual"
+.SH NAME
+ish-language \- the IntentShell command language
+.SH DESCRIPTION
+This page describes the syntax and semantics of the language understood by
+.BR ish (1),
+both interactively and in script files (conventionally named
+.IR *.ish ).
+Input is split into tokens, parsed into statements, and run one statement at a
+time, so a script may define a function and use it on the next line.
+.PP
+The language borrows the look of POSIX
+.BR sh (1)
+but is deliberately smaller and more regular.
+The main differences are listed in
+.BR "DIFFERENCES FROM POSIX SH" .
+.SH LEXICAL STRUCTURE
+.SS Statements and comments
+Statements are separated by newlines or semicolons.
+A word that starts with
+.B #
+begins a comment that runs to the end of the line; a
+.B #
+inside a word, as in
+.BR a#b ,
+is an ordinary character.
+A backslash followed by a newline joins two lines.
+.PP
+Interactively, input continues on the next line while a quote or
+.B $(
+is open, a line ends in
+.BR | ,
+.B &&
+or
+.BR || ,
+or an
+.BR if ,
+.BR for ,
+.B while
+or
+.B fn
+block has not yet been closed with
+.BR end .
+.SS Quoting
+.TP
+.B \e
+A backslash quotes the next character.
+.TP
+.BI ' ... '
+Single quotes keep everything literally.
+.TP
+.BI \(dq ... \(dq
+Double quotes keep spacing and still expand
+.BR $VAR ,
+.BR ${VAR} ,
+.B $(...)
+and
+.BR $((...)) .
+Inside them a backslash escapes only
+.BR \(dq ,
+.BR \e ,
+.B $
+and a backquote; before any other character it is kept as written.
+.PP
+.B ish
+performs
+.I "no word splitting"
+and no field splitting: a variable or command substitution always yields
+exactly one word, however many spaces it contains.
+Quoting therefore matters for keeping text out of glob expansion, not for
+protecting spaces.
+.SS Reserved words
+.RS
+.nf
+if then elif else end fi
+for in do done while
+fn return break continue !
+.fi
+.RE
+.PP
+Reserved words are recognized in command position, and also where they close
+the block being parsed.
+Because of the latter, avoid passing a bare
+.BR end ,
+.BR else ,
+.BR elif ,
+.BR fi ,
+.B do
+or
+.B done
+as an argument to a command inside a block; quote it (\c
+.BR \(aqend\(aq )
+if you need the word.
+.SH SIMPLE COMMANDS
+A simple command is optional assignments, a command word, arguments and
+redirections.
+.PP
+.RS
+.nf
+NAME=value command arg ...
+.fi
+.RE
+.PP
+A line that consists only of assignments sets shell variables:
+.PP
+.RS
+.nf
+greeting="hello world"
+count=$((count + 1))
+.fi
+.RE
+.PP
+Assignments in front of a command are placed in the environment of that
+command only.
+A variable is exported to child processes only if it is exported with
+.B export
+or already exists in the environment.
+.SS Command lookup
+The first word of a simple command is resolved in this order:
+.IP 1. 3
+An
+.B alias
+of that name.
+Only the first word is replaced, and an alias whose text begins with its own
+name is not expanded again.
+.IP 2. 3
+A shell function defined with
+.BR fn .
+Functions shadow builtins and programs of the same name.
+.IP 3. 3
+A builtin (see
+.BR ish\-builtins (7)).
+.IP 4. 3
+An external program: the word itself if it contains a
+.BR / ,
+otherwise the first executable file of that name found in
+.BR $PATH .
+.IP 5. 3
+If automatic intent is on and the line looks like English, it is planned as an
+intent (see
+.BR ish\-intent (7)).
+.IP 6. 3
+Otherwise
+.B ish
+reports
+.B "command not found"
+and returns status 127.
+.PP
+A command that is found but cannot be started returns 126.
+A command killed by a signal returns 128 plus the signal number.
+.SH EXPANSIONS
+Tilde, parameter, command-substitution and arithmetic expansion are performed
+from left to right within each word; globbing is then applied to the result.
+.SS Tilde
+A word that starts with
+.B ~
+or
+.B ~/
+is expanded to the value of
+.BR $HOME .
+The
+.BI ~ user
+form is not supported.
+.SS Parameters
+.TP
+.BI $ NAME ", " ${ NAME }
+The value of a variable.
+Names consist of letters, digits and underscores and do not start with a digit.
+An unset variable expands to nothing.
+.TP
+.BI ${ NAME :\-\c
+.IB default }
+The value of the variable, or
+.I default
+if it is unset
+.I or empty.
+.TP
+.B $?
+Exit status of the last command.
+.TP
+.B $$
+Process ID of the shell.
+.TP
+.B $#
+Number of positional parameters.
+.TP
+.BR $@ ", " $*
+All positional parameters joined by single spaces, as one word.
+.TP
+.BR $0 ", " $1 ", " $2 ", ..."
+The script name (or the name given to
+.BR "ish \-c" ),
+and the positional parameters of the script or of the running function.
+.TP
+.B $PWD
+The current working directory.
+.PP
+A variable is looked up first among the special parameters above, then among
+the shell's own variables, and finally in the environment.
+.PP
+Other forms such as
+.BR ${#NAME} ,
+.BR ${NAME#pattern}
+and
+.B ${NAME/x/y}
+are not supported.
+.SS Command substitution
+.BI $( command )
+runs
+.I command
+and is replaced by its standard output with trailing newlines removed.
+Substitutions nest and may contain pipelines and quotes.
+Backquotes are not special.
+.SS Arithmetic
+.BI $(( expression ))
+is replaced by the value of an integer expression.
+See
+.BR ARITHMETIC .
+.SS Globbing
+A word containing an unquoted
+.BR * ,
+.B ?
+or
+.B [
+is a pattern and is replaced by the sorted list of matching paths.
+Pattern characters that come from a variable or from quoted text are not
+special.
+.TP
+.B *
+Matches any run of characters within one path component.
+.TP
+.B ?
+Matches one character.
+.TP
+.B [abc] [a\-z] [!abc]
+Matches one character from a set or range; a leading
+.B !
+or
+.B ^
+negates the set.
+.TP
+.B **
+As a path component, matches zero or more directories, so
+.B **/*.txt
+finds text files at any depth (to a depth of 12).
+.PP
+Names that start with
+.B .
+are matched only by a component that itself starts with a
+.BR . ,
+and
+.B **
+never descends into hidden directories.
+A pattern that matches nothing is left unchanged.
+There is no brace expansion.
+.SH ARITHMETIC
+Arithmetic uses signed 64-bit integers that wrap on overflow.
+Numbers are decimal or hexadecimal (\c
+.BR 0x1F ).
+A bare name or a
+.BI $ name
+is replaced by the variable's value; an unset or non-numeric variable counts
+as 0, and
+.B $?
+is allowed.
+Whitespace is ignored.
+.PP
+Operators, from lowest to highest precedence:
+.PP
+.RS
+.nf
+?:                    conditional (right to left)
+||                    logical or
+&&                    logical and
+|                     bitwise or
+^                     bitwise xor
+&                     bitwise and
+==  !=                equality
+<  <=  >  >=          comparison
+<<  >>                shifts
++  \-                  addition, subtraction
+*  /  %               multiplication, division, remainder
+\-  +  !  ~            unary minus, plus, logical not, bitwise not
+( )                   grouping
+.fi
+.RE
+.PP
+Comparisons and logical operators yield 1 or 0.
+Division or remainder by zero prints
+.RB \(lq "intentshell: arithmetic: division by zero" \(rq
+and the expression evaluates to 0.
+Any other syntax error is reported the same way.
+.PP
+There are no assignment operators (\c
+.BR += ),
+increments or exponentiation; assign the result instead:
+.PP
+.RS
+.nf
+i=$((i + 1))
+.fi
+.RE
+.SH PIPELINES AND LISTS
+.TP
+.IB cmd1 " | " cmd2
+Connects standard output of
+.I cmd1
+to standard input of
+.IR cmd2 .
+Builtins can take part on either side of a pipe.
+The status is that of the last command; earlier stages are ignored.
+A newline is allowed after
+.BR | .
+.TP
+.B !
+At the start of a pipeline, negates its status (0 becomes 1, anything else
+becomes 0).
+.TP
+.IB a " && " b
+Run
+.I b
+only if
+.I a
+succeeded (status 0).
+.TP
+.IB a " || " b
+Run
+.I b
+only if
+.I a
+failed.
+.PP
+.B &&
+and
+.B ||
+have equal precedence and are evaluated from left to right.
+A newline is allowed after either.
+.TP
+.IB a " ; " b
+.TQ
+.IB a "<newline>" b
+Run
+.I a
+and then
+.IR b .
+.TP
+.IB command " &"
+Start a single external command in the background and print
+.RB \(lq "[id] pid  command" \(rq .
+Use
+.BR jobs ,
+.B fg
+and
+.B bg
+(see
+.BR ish\-builtins (7)).
+Builtins, functions, pipelines and lists cannot be run in the background;
+they run in the foreground.
+.SH REDIRECTION
+.TP
+.BI > " file"
+Write standard output to
+.IR file ,
+creating or truncating it.
+.TP
+.BI >> " file"
+Append standard output to
+.IR file .
+.TP
+.BI < " file"
+Read standard input from
+.IR file .
+.TP
+.BI 2> " file", " 2>>" " file"
+Write or append standard error.
+.TP
+.BI &> " file", " &>>" " file"
+Write or append both standard output and standard error.
+.TP
+.B 2>&1
+Send standard error to the shell's own standard output.
+This differs from POSIX: it does not follow a
+.B >
+or
+.B |
+on the same command, so
+.B "cmd > file 2>&1"
+leaves error output on the terminal.
+Use
+.B &>
+to capture both streams in a file.
+Inside
+.B $(...)
+the shell's standard output is the substitution, so
+.B 2>&1
+works there as expected.
+.PP
+Redirections work on builtins as well.
+Other file descriptor numbers, here-documents and here-strings are not
+supported.
+The target word is expanded like any other, but is not globbed.
+.PP
+Writing redirections (\c
+.BR > ,
+.BR >> ,
+.BR &> ,
+.BR &>> )
+take part in automatic snapshots: see
+.BR ish\-safety (7).
+.SH COMPOUND COMMANDS
+In every form below a
+.I list
+is one or more statements separated by newlines or semicolons.
+A condition is a command list; it is true when its status is 0.
+.SS if
+.RS
+.nf
+if \fIcondition\fR then
+  \fIlist\fR
+elif \fIcondition\fR then
+  \fIlist\fR
+else
+  \fIlist\fR
+end
+.fi
+.RE
+.PP
+Any number of
+.B elif
+branches, and the
+.B else
+branch, are optional.
+The block is closed by
+.BR end ;
+.B fi
+is accepted as a synonym.
+The word
+.B then
+is optional but customary.
+The whole statement fits on one line:
+.PP
+.RS
+.nf
+if test \-f Cargo.toml then echo rust end
+.fi
+.RE
+.SS for
+.RS
+.nf
+for \fIname\fR in \fIword ...\fR do
+  \fIlist\fR
+end
+.fi
+.RE
+.PP
+The words are expanded (including globs and command substitutions) and the
+body runs once for each resulting word with
+.I name
+set to it.
+The variable keeps its last value after the loop.
+.B done
+may be used instead of
+.BR end .
+There is no form without
+.BR in .
+.SS while
+.RS
+.nf
+while \fIcondition\fR do
+  \fIlist\fR
+end
+.fi
+.RE
+.PP
+Runs the body for as long as the condition succeeds.
+A loop that would run more than one million times is stopped with an error.
+.SS break and continue
+.B break
+leaves the innermost
+.B for
+or
+.B while
+loop;
+.B continue
+skips to its next iteration.
+Outside a loop they are ignored.
+.SS Functions
+.RS
+.nf
+fn \fIname\fR(\fIparam\fR, \fIparam\fR)
+  \fIlist\fR
+end
+.fi
+.RE
+.PP
+Defines a function.
+The parentheses are required if there are parameters and separate them with
+commas.
+A function is called like any command.
+On a call:
+.IP \(bu 3
+the named parameters are set to the first arguments (missing ones are empty);
+.IP \(bu 3
+the positional parameters
+.BR $1 ,
+.BR $2 ,
+.BR $# ,
+.B $@
+are set to all the arguments, and
+.B shift
+affects only the function's copy;
+.IP \(bu 3
+assignments in front of the call are visible inside the function; and
+.IP \(bu 3
+every variable change made inside the function is discarded when it returns.
+To hand a result back, print it and capture it with
+.BR $(...) ,
+or return a status.
+.PP
+Exported variables, the working directory and files are not rolled back.
+.PP
+.B return
+.RI [ n ]
+leaves the function with status
+.I n
+(default: the status of the previous command).
+Functions may call themselves recursively.
+.SS exit
+.B exit
+.RI [ n ]
+ends the shell or script with status
+.I n
+(default: the status of the previous command).
+.SH INTENT QUERIES
+A line that begins with
+.B ?
+followed by whitespace, or that is just
+.BR ? ,
+is not parsed as shell syntax: the rest of the line is a natural-language
+goal that is planned into a command.
+See
+.BR ish\-intent (7).
+.SH DIFFERENCES FROM POSIX SH
+.IP \(bu 3
+Blocks end with
+.BR end ;
+there is no
+.BR case ,
+.BR until ,
+subshell
+.BR ( ... )
+or brace group.
+.IP \(bu 3
+No word splitting: use quoting for glob safety, not for spaces.
+.IP \(bu 3
+No here-documents,
+.BR [[ ,
+backquote substitution,
+.BR eval ,
+.BR local ,
+.BR wait ,
+.BR trap ,
+or parameter-expansion operators other than
+.BR :\- .
+.IP \(bu 3
+Function variables are always local to the call.
+.IP \(bu 3
+Arithmetic has no assignment operators.
+.IP \(bu 3
+.B printf
+understands only
+.BR %s .
+.PP
+These differences make scripts written for
+.BR sh (1)
+or
+.BR bash (1)
+unportable to
+.BR ish ;
+run them with their own interpreter via a
+.B #!
+line instead.
+.SH EXAMPLES
+Count to three, skipping 2:
+.PP
+.RS
+.nf
+for n in 1 2 3 do
+  if test $n \-eq 2 then
+    continue
+  end
+  echo $n
+end
+.fi
+.RE
+.PP
+A function with a result and a status:
+.PP
+.RS
+.nf
+fn is_even(n)
+  test $((n % 2)) \-eq 0
+end
+
+fn fact(n)
+  if test $n \-le 1 then
+    echo 1
+  else
+    prev=$(fact $((n \- 1)))
+    echo $((n * prev))
+  end
+end
+
+is_even 4 && echo "4 is even"
+echo "5! = $(fact 5)"
+.fi
+.RE
+.PP
+Retry a command:
+.PP
+.RS
+.nf
+tries=0
+while ! curl \-fsS https://example.com > /dev/null do
+  tries=$((tries + 1))
+  if test $tries \-ge 3 then
+    break
+  end
+  sleep 1
+end
+.fi
+.RE
+.SH SEE ALSO
+.BR ish (1),
+.BR ish\-builtins (7),
+.BR ish\-safety (7),
+.BR ish\-intent (7),
+.BR ish\-repl (7),
+.BR ish\-config (5)

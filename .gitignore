@@ -28,3 +28,6 @@ rustc-ice-*.txt
 
 # RPM build output
 /dist/
+
+# mdBook output
+/docs/book/

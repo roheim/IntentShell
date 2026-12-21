@@ -1,0 +1,314 @@
+.\" IntentShell manual page: the intent bar and the planners.
+.TH ISH-INTENT 7 "2026-12-21" "IntentShell 0.2.0" "Miscellaneous Information Manual"
+.SH NAME
+ish-intent \- natural-language command planning in IntentShell
+.SH DESCRIPTION
+The intent bar turns a goal written in plain English into a concrete shell
+command.
+The command is shown together with its risk level and an explanation, and it
+is run only after you agree.
+.PP
+Planning works out of the box without a network connection: a deterministic
+\(lqoffline planner\(rq covers common tasks.
+An optional language-model provider can handle anything else.
+.SH USING THE INTENT BAR
+.TP
+.BI ? " goal"
+Plan
+.IR goal .
+The question mark must be followed by a space (or be the whole line).
+.TP
+.BI "ai ask " goal
+The same, as a builtin.
+.TP
+.I "plain English"
+If the first word of a line is not a command, an alias, a function or a
+builtin, and the line looks like a request, it is planned as an intent
+automatically.
+See
+.BR "Automatic detection" .
+.PP
+The plan is printed like this:
+.PP
+.RS
+.nf
+\&? find rust files larger than 10kb
+
+Intent Plan [offline]  SAFE
+  $ find . \-type f \-not \-path \(aq*/.git/*\(aq \-name \(aq*.rs\(aq \-size +10k
+  Searches recursively for files matching your criteria.
+  alt: files
+  [Enter] run  [d] dry\-run  [e] edit  [?] explain  [q] cancel >
+.fi
+.RE
+.PP
+The header shows the source of the plan (\fBoffline\fR, \fBopenai\fR,
+\fBanthropic\fR, \fBollama\fR or \fBcustom\fR), the risk level and, for
+commands that automatic snapshots cover, a note that the command is undoable.
+Reasons for a CAUTION or DANGEROUS rating are listed beneath the explanation.
+.SS Choices in the interactive shell
+.TP
+.B Enter
+Run the command.
+Not accepted for DANGEROUS commands.
+.TP
+.BR y ", " yes ", " run
+Run the command.
+Required for DANGEROUS commands, whose prompt says
+.BR "[y] run (dangerous!)" .
+.TP
+.BR d ", " dry ", " dryrun
+Show a dry run of the command (see
+.BR ish\-safety (7))
+and ask again.
+.TP
+.BR ? ", " explain
+Show an explanation of the command and ask again.
+.TP
+.BR e ", " edit
+Type a replacement command line, then ask again with the new risk level.
+.TP
+.BR q ", " n ", " no ", " cancel
+Do nothing.
+.PP
+A command that is run goes through the normal evaluator, so automatic
+snapshots apply to it, and
+.B undo
+can roll it back.
+.SS Non-interactive use
+In scripts, with
+.BR "ish \-c" ,
+and for piped input, the plan is printed with the note
+.RB \(lq "(non-interactive mode: not executing automatically)" \(rq
+and nothing is run.
+.SH OFFLINE PLANNER
+The offline planner matches keywords in the request.
+The first matching rule wins:
+.TP 3
+1.
+.B undo
+for requests containing
+.IR undo ,
+.I revert last
+or
+.IR rollback .
+.TP
+2.
+Ports: \(lqport 3000\(rq or \(lq:3000\(rq in the request, plus
+\(lqkill\(rq, \(lqstop\(rq, \(lqfree\(rq or \(lqclose\(rq, gives
+.BR "lsof \-ti :PORT | xargs kill" ;
+otherwise
+.B lsof \-i :PORT
+(on Linux
+.BR "ss \-tulpn | grep :PORT || lsof \-i :PORT" ).
+.TP
+3.
+\(lqlistening ports\(rq, \(lqopen ports\(rq and similar:
+.B ss \-tulpn
+on Linux,
+.B "lsof \-iTCP \-sTCP:LISTEN \-n \-P"
+on macOS.
+.TP
+4.
+\(lqlargest\(rq, \(lqbiggest\(rq, \(lqdisk usage\(rq: the largest folders or
+files below the current directory with
+.BR du .
+.TP
+5.
+\(lqfree space\(rq, \(lqdisk space\(rq:
+.BR "df \-h" .
+.TP
+6.
+Git: the last
+.I N
+commits (\(lqgit log\(rq), status, branches, a soft reset of the last
+commit, diff.
+.TP
+7.
+Counting lines of code or files, optionally for a language
+(\(lqcount lines of rust code\(rq).
+.TP
+8.
+Finding files by extension or language, size
+(\(lqlarger than 10kb\(rq), age (\(lqtoday\(rq, \(lqthis week\(rq) or
+\(lqempty\(rq.
+Requests to delete are turned into a
+.B \-print
+preview.
+.TP
+9.
+Searching for text in files (\(lqsearch for TODO\(rq) with
+.BR "grep \-rn" .
+.TP
+10.
+Processes: the heaviest by memory or CPU, or the
+.B procs
+table.
+.TP
+11.
+Archives: extracting a named archive, or compressing a directory with
+.BR "tar \-czvf" .
+.TP
+12.
+Your public IP (queries a web service), operating system version.
+.TP
+13.
+Listing the files here (\(lqwhat is here\(rq, \(lqfiles here\(rq) with
+\fBfiles\fR.
+.TP
+14.
+Taking a snapshot (\fBsnap save checkpoint\fR).
+.PP
+If nothing matches, the planner reports that it could not map the request and
+suggests configuring a language-model provider.
+.PP
+The planner understands extensions for common languages (Rust, Python,
+JavaScript, TypeScript, Go, JSON, YAML, TOML, Markdown, logs, text, HTML, CSS,
+shell, C, C++, Swift, SQL, CSV) and sizes with the unit attached to the number
+(\fB10kb\fR, \fB500m\fR, \fB2g\fR, \fB100b\fR) after a word such as
+\(lqlarger\(rq, \(lqbigger\(rq, \(lqover\(rq, \(lqsmaller\(rq or
+\(lqunder\(rq.
+.SH LANGUAGE-MODEL PROVIDERS
+When a provider is available the planner asks it first and uses its answer; if
+the call fails or returns something unusable, the offline planner is used
+instead.
+The provider is asked for one safe command as JSON with
+.BR command ,
+.B explanation
+and
+.B alternatives
+fields.
+Whatever it returns is subject to the same risk assessment as any command and
+is never run without confirmation.
+.PP
+The request sent to the provider consists of the goal you typed, the name of the
+operating system (macOS or Linux) and your current directory (with the home
+directory abbreviated to
+.BR ~ ).
+File contents, command output, and environment variables are not sent.
+.PP
+Requests are made with
+.BR curl (1),
+which must be installed, with a 12 second timeout.
+.PP
+The provider is chosen by the
+.B INTENTSHELL_LLM_PROVIDER
+variable or the
+.B "ai provider"
+builtin:
+.TP
+.B auto
+(default) The first of these that is configured:
+a custom endpoint
+.RB ( INTENTSHELL_LLM_URL ),
+OpenAI
+.RB ( OPENAI_API_KEY ),
+Anthropic
+.RB ( ANTHROPIC_API_KEY ),
+Ollama
+.RB ( OLLAMA_HOST ).
+Otherwise the offline planner.
+.TP
+.B openai
+OpenAI chat completions, or an OpenAI-compatible server at
+.BR INTENTSHELL_LLM_URL .
+Default model
+.BR gpt\-4o\-mini .
+Needs
+.B OPENAI_API_KEY
+(or a custom URL).
+.TP
+.B anthropic
+The Anthropic Messages API.
+Needs
+.BR ANTHROPIC_API_KEY .
+Default model
+.BR claude\-3\-5\-haiku\-latest .
+.TP
+.B ollama
+A local Ollama server at
+.B OLLAMA_HOST
+(default
+.BR http://127.0.0.1:11434 ).
+Default model
+.BR qwen2.5\-coder:7b .
+.TP
+.B offline
+Never use the network.
+.PP
+If the chosen provider has no key,
+.B "ai status"
+reports that the offline planner is being used.
+Set another model with
+.B INTENTSHELL_LLM_MODEL
+or
+.BR "ai model NAME" ;
+the defaults above are those built into this release and may be out of date
+for the provider.
+.PP
+.B "ai status"
+shows the active provider and whether automatic detection is on.
+.SH AUTOMATIC DETECTION
+A line that is not a command is planned automatically when all of these hold:
+.IP \(bu 3
+.B INTENTSHELL_AUTO_INTENT
+is not off (change it with
+.BR "ai auto on|off" );
+.IP \(bu 3
+the first word is not an alias, a function, a builtin or an executable in
+.BR $PATH ;
+.IP \(bu 3
+the line has no redirection and no assignment;
+.IP \(bu 3
+the line has at least two words and contains none of
+.BR | ,
+.BR > ,
+.BR < ,
+.BR ; ,
+.B &&
+or
+.BR = ;
+.IP \(bu 3
+the first word is one of: find, search, show, list, get, check, count, how,
+what, where, which, who, kill, stop, delete, remove, clean, create, make,
+compress, archive, extract, unzip, untar, rename, move, copy, sort, disk, free,
+port, ports, largest, biggest, newest, oldest, recent, undo, revert, size, open,
+listen, listening, git, branch, branches, compare, diff, watch, tail, follow,
+download, fetch, tell, help, explain, run, build, test, my, all.
+.PP
+Many of these words are also real programs.
+.B "find rust files"
+runs
+.BR find (1)
+and fails, because
+.B find
+exists; only
+.B "show largest folders"
+or similar, where the first word is not a program, is planned.
+Prefix the line with
+.B ?
+when in doubt.
+.PP
+If the line does not look like a request, the usual
+.B "command not found"
+error with a hint to use
+.B ?
+is printed and the status is 127.
+.SH EXAMPLES
+.RS
+.nf
+? show last 5 git commits
+? what is running on port 3000
+? count lines of rust code
+? find python files modified today
+? extract backup.tar.gz
+? search for TODO
+dryrun ? show largest folders
+ai provider ollama
+ai model llama3.1
+.fi
+.RE
+.SH SEE ALSO
+.BR ish (1),
+.BR ish\-safety (7),
+.BR ish\-config (5)
