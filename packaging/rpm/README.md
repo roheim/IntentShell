@@ -4,7 +4,7 @@ One spec file, `intentshell.spec`, covers:
 
 | Family | Targets | Container used by `--target` |
 |---|---|---|
-| Fedora | current Fedora releases | `fedora` → `registry.fedoraproject.org/fedora:latest` |
+| Fedora | Fedora 44 (pinned; other releases via `ISH_RPM_IMAGE_FEDORA`) | `fedora` → `registry.fedoraproject.org/fedora:44` |
 | RHEL-family | RHEL, Rocky, AlmaLinux, CentOS Stream 9+ | `rhel` → `almalinux:9` |
 | SUSE | SLES 15 SP6+, openSUSE Leap 15.6, Tumbleweed | `sles` → `opensuse/leap:15.6` |
 
@@ -51,7 +51,7 @@ with `--without check` to skip it.
 ## Other ways to build
 
 - **mock**: `rpmbuild -bs` the spec with the two sources, then
-  `mock -r fedora-rawhide-x86_64 intentshell-*.src.rpm` (or `epel-9-x86_64`,
+  `mock -r fedora-44-x86_64 intentshell-*.src.rpm` (or `epel-9-x86_64`,
   `opensuse-leap-15.6-x86_64`).
 - **COPR / OBS**: upload the SRPM produced above.
-- **CI**: `github-workflow.yml.example` is a ready-made GitHub Actions workflow (copy it to `.github/workflows/rpm.yml`) that builds the three targets and uploads the RPMs.
+- **CI**: `github-workflow.yml.example` is a ready-made GitHub Actions workflow (copy it to `.github/workflows/rpm.yml`) that builds the three targets (Fedora 44, AlmaLinux 9, openSUSE Leap 15.6) and uploads the RPMs.

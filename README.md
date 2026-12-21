@@ -70,7 +70,7 @@ cargo build --release
 
 Artifacts go to `dist/`. macOS builds natively and needs Rust; the RPM targets need Docker and a committed tree.
 
-### Install from RPM (Fedora, RHEL-family, SUSE)
+### Install from RPM (Fedora 44, RHEL-family, SUSE)
 
 ```bash
 packaging/rpm/build-rpm.sh --target fedora   # or rhel, sles

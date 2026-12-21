@@ -13,7 +13,8 @@ SPEC_REL=packaging/rpm/intentshell.spec
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 OUT=${OUT:-$ROOT/dist/rpm}
 
-IMAGE_FEDORA=${ISH_RPM_IMAGE_FEDORA:-registry.fedoraproject.org/fedora:latest}
+# Pinned to Fedora 44; override with ISH_RPM_IMAGE_FEDORA for another release.
+IMAGE_FEDORA=${ISH_RPM_IMAGE_FEDORA:-registry.fedoraproject.org/fedora:44}
 IMAGE_RHEL=${ISH_RPM_IMAGE_RHEL:-docker.io/library/almalinux:9}
 IMAGE_SLES=${ISH_RPM_IMAGE_SLES:-docker.io/opensuse/leap:15.6}
 

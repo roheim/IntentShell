@@ -5,7 +5,7 @@
 #
 # Targets (default: all of them):
 #   macos    native release build on a Mac -> dist/macos/ish-<version>-macos-<arch>.tar.gz
-#   fedora   RPMs built in a Docker Fedora container -> dist/rpm/fedora/rpms/
+#   fedora   RPMs built in a Docker Fedora 44 container -> dist/rpm/fedora/rpms/
 #   rhel     RPMs built in an AlmaLinux 9 container -> dist/rpm/rhel/rpms/
 #   sles     RPMs built in an openSUSE Leap 15.6 container -> dist/rpm/sles/rpms/
 #

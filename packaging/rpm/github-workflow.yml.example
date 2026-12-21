@@ -19,6 +19,7 @@ jobs:
         target: [fedora, rhel, sles]
     steps:
       - uses: actions/checkout@v4
+      # The fedora target builds in registry.fedoraproject.org/fedora:44 (see build-rpm.sh).
       - name: Build RPMs (${{ matrix.target }})
         run: packaging/rpm/build-rpm.sh --target ${{ matrix.target }}
       - uses: actions/upload-artifact@v4
