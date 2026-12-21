@@ -67,6 +67,13 @@ fn expand_word_parts(shell: &mut Shell, parts: &[WordPart], allow_tilde: bool) -
                     _ => out.push_str(default_val),
                 }
             }
+            WordPart::Arith(expr) => match crate::arith::eval(shell, expr) {
+                Ok(n) => out.push_str(&n.to_string()),
+                Err(e) => {
+                    eprintln!("intentshell: arithmetic: {e}");
+                    out.push('0');
+                }
+            },
             WordPart::CmdSubst(cmd) => {
                 let captured = crate::exec::capture_command_output(shell, cmd);
                 out.push_str(captured.trim_end_matches(&['\n', '\r'][..]));

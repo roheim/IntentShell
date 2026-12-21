@@ -1,4 +1,5 @@
 pub mod ansi;
+pub mod arith;
 pub mod ast;
 pub mod builtins;
 pub mod complete;

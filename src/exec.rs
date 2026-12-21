@@ -10,7 +10,7 @@ use crate::builtins::{is_builtin, run_builtin};
 use crate::expand::{expand_word_single, expand_words};
 use crate::intent::{handle_intent_interactive, looks_like_natural_language};
 use crate::parser::parse_script;
-use crate::shell::{Job, Shell};
+use crate::shell::{Job, LoopSignal, Shell};
 use crate::snapshot::{extract_mutated_paths, TxKind};
 
 pub fn eval_script(shell: &mut Shell, input: &str) -> i32 {
@@ -32,6 +32,8 @@ pub fn eval_script(shell: &mut Shell, input: &str) -> i32 {
     for stmt in &script.statements {
         status = exec_statement(shell, stmt);
         shell.last_status = status;
+        // A stray `break`/`continue` outside any loop is ignored.
+        shell.loop_signal = None;
         if shell.should_exit.is_some() || shell.return_signal.is_some() {
             break;
         }
@@ -113,6 +115,9 @@ pub fn exec_statement(shell: &mut Shell, stmt: &Statement) -> i32 {
                 if shell.should_exit.is_some() || shell.return_signal.is_some() {
                     break;
                 }
+                if loop_should_break(shell) {
+                    break;
+                }
             }
             status
         }
@@ -122,6 +127,9 @@ pub fn exec_statement(shell: &mut Shell, stmt: &Statement) -> i32 {
             while exec_list(shell, condition) == 0 {
                 status = exec_block(shell, body);
                 if shell.should_exit.is_some() || shell.return_signal.is_some() {
+                    break;
+                }
+                if loop_should_break(shell) {
                     break;
                 }
                 guard += 1;
@@ -150,7 +158,20 @@ pub fn exec_statement(shell: &mut Shell, stmt: &Statement) -> i32 {
             shell.return_signal = Some(code);
             code
         }
+        StmtKind::Break => {
+            shell.loop_signal = Some(LoopSignal::Break);
+            0
+        }
+        StmtKind::Continue => {
+            shell.loop_signal = Some(LoopSignal::Continue);
+            0
+        }
     }
+}
+
+/// Consumes a pending `break`/`continue`; returns true if the loop must stop.
+fn loop_should_break(shell: &mut Shell) -> bool {
+    matches!(shell.loop_signal.take(), Some(LoopSignal::Break))
 }
 
 fn exec_block(shell: &mut Shell, stmts: &[Statement]) -> i32 {
@@ -158,7 +179,7 @@ fn exec_block(shell: &mut Shell, stmts: &[Statement]) -> i32 {
     for s in stmts {
         status = exec_statement(shell, s);
         shell.last_status = status;
-        if shell.should_exit.is_some() || shell.return_signal.is_some() {
+        if shell.should_exit.is_some() || shell.return_signal.is_some() || shell.loop_signal.is_some() {
             break;
         }
     }
@@ -249,6 +270,7 @@ fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
             shell.vars.insert(k.clone(), v.clone());
         }
         let mut status = exec_block(shell, &fdef.body);
+        shell.loop_signal = None;
         if let Some(ret) = shell.return_signal.take() {
             status = ret;
         }
