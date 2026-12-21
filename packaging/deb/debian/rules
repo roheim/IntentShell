@@ -1,0 +1,26 @@
+#!/usr/bin/make -f
+# Build with vendored crates (vendor/ is created by build-deb.sh) so the
+# build needs no network access. CARGO selects a versioned toolchain if set.
+export CARGO_HOME := $(CURDIR)/.cargo-home
+CARGO ?= cargo
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	$(CARGO) build --release --locked --offline
+
+override_dh_auto_test:
+ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
+	INTENTSHELL_HOME=$(CURDIR)/.ish-test-home $(CARGO) test --release --locked --offline
+endif
+
+override_dh_auto_install:
+	install -Dpm0755 target/release/ish debian/intentshell/usr/bin/ish
+
+override_dh_auto_clean:
+	rm -rf target .cargo-home .ish-test-home
+
+# Rust binaries carry their own debug info handling; skip the dbgsym package.
+override_dh_strip:
+	dh_strip --no-automatic-dbgsym

@@ -1,0 +1,16 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ]; then
+    # Register ish as a valid login shell (chsh requires it in /etc/shells).
+    if command -v add-shell >/dev/null 2>&1; then
+        add-shell /usr/bin/ish
+    else
+        [ -f /etc/shells ] || : > /etc/shells
+        grep -qxF /usr/bin/ish /etc/shells || echo /usr/bin/ish >> /etc/shells
+    fi
+fi
+
+#DEBHELPER#
+
+exit 0
