@@ -16,7 +16,7 @@ const BUILTINS: &[&str] = &[
     "type", "which", "source", ".", "exit", "true", "false", "test", "[",
     "jobs", "fg", "bg", "read", "shift",
     // IntentShell-native commands
-    "explain", "dryrun", "plan", "snap", "undo", "tx", "ai", "history", "help", "intentshell",
+    "explain", "dryrun", "plan", "snap", "undo", "tx", "ai", "history", "theme", "help", "intentshell",
     // Structured table builtins
     "files", "procs", "disk", "env",
 ];
@@ -116,6 +116,7 @@ pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
         "tx" => cmd_tx(shell, args),
         "ai" => cmd_ai(shell, args),
         "history" => cmd_history(shell, args),
+        "theme" => cmd_theme(args),
         "files" => cmd_files(args),
         "procs" => cmd_procs(args),
         "disk" => cmd_disk(args),
@@ -936,6 +937,103 @@ fn cmd_intentshell(shell: &Shell, args: &[String]) -> i32 {
     }
 }
 
+fn cmd_theme(args: &[String]) -> i32 {
+    use crate::theme;
+    let json = args.iter().any(|a| a == "--json");
+    let rest: Vec<&str> = args.iter().filter(|a| *a != "--json").map(|s| s.as_str()).collect();
+    let tc = theme::truecolor();
+    match rest.as_slice() {
+        [] | ["list"] | ["ls"] => {
+            let active = theme::active().name;
+            if json {
+                let items: Vec<_> = theme::all()
+                    .iter()
+                    .map(|t| {
+                        serde_json::json!({
+                            "name": t.name,
+                            "description": t.description,
+                            "dark": t.dark,
+                            "active": t.name == active,
+                        })
+                    })
+                    .collect();
+                outln!("{}", serde_json::to_string_pretty(&items).unwrap_or_default());
+                return 0;
+            }
+            let mut tbl = Table::new(vec!["", "Theme", "Description", "Palette"]);
+            for t in theme::all() {
+                let palette = if crate::ansi::color_enabled() {
+                    theme::swatch(t, tc)
+                } else {
+                    String::new()
+                };
+                tbl.add_row(vec![
+                    if t.name == active { "*".to_string() } else { String::new() },
+                    t.name.to_string(),
+                    t.description.to_string(),
+                    palette,
+                ]);
+            }
+            out!("{}", tbl.render());
+            outln!("Switch with `theme NAME`; set INTENTSHELL_THEME or put `theme NAME` in config.intentshell to keep it.");
+            0
+        }
+        ["show"] | ["current"] => {
+            let t = theme::active();
+            if json {
+                outln!("{}", serde_json::json!({"name": t.name, "description": t.description, "dark": t.dark}));
+            } else {
+                outln!("{}", t.name);
+            }
+            0
+        }
+        ["preview", name] => match theme::find(name) {
+            Some(t) => {
+                theme_preview(t, tc);
+                0
+            }
+            None => theme_unknown(name),
+        },
+        ["set", name] | [name] => {
+            if theme::set_active(name) {
+                outln!("Theme set to {}.", theme::active().name);
+                theme_preview(theme::active(), tc);
+                0
+            } else {
+                theme_unknown(name)
+            }
+        }
+        _ => {
+            errln!("theme: usage: theme [list | show | preview NAME | NAME] [--json]");
+            2
+        }
+    }
+}
+
+fn theme_unknown(name: &str) -> i32 {
+    let names: Vec<&str> = crate::theme::all().iter().map(|t| t.name).collect();
+    errln!("theme: unknown theme '{name}' (available: {})", names.join(", "));
+    1
+}
+
+fn theme_preview(t: &crate::theme::Theme, tc: bool) {
+    if !crate::ansi::color_enabled() {
+        return;
+    }
+    let sample = format!(
+        "{BOLD}{CYAN}~/src{RESET} {YELLOW}\u{23c7} main{RESET} {BOLD}{CYAN}\u{276f}{RESET} {GREEN}ls{RESET} {BRIGHT_BLUE}-la{RESET} {GREEN}./dist{RESET} {BOLD}{YELLOW}|{RESET} {BRIGHT_CYAN}grep{RESET} foo   {GREEN}SAFE{RESET} {YELLOW}CAUTION{RESET} {BRIGHT_RED}DANGEROUS{RESET}",
+        BOLD = crate::ansi::BOLD,
+        RESET = crate::ansi::RESET,
+        CYAN = CYAN,
+        YELLOW = YELLOW,
+        GREEN = GREEN,
+        BRIGHT_BLUE = crate::ansi::BRIGHT_BLUE,
+        BRIGHT_CYAN = BRIGHT_CYAN,
+        BRIGHT_RED = crate::ansi::BRIGHT_RED,
+    );
+    outln!("  {}", crate::theme::apply_to(t, &sample, tc));
+}
+
 fn cmd_help() -> i32 {
     outln!("{}", paint("IntentShell — Intent-Aware, Snapshot-Safe Shell", &format!("{BOLD}{BRIGHT_MAGENTA}")));
     outln!("{}", paint("────────────────────────────────────────────────────────", DIM));
@@ -947,6 +1045,7 @@ fn cmd_help() -> i32 {
     outln!("  {} [show <id>]      Inspect recorded filesystem transactions (--json)", paint("tx", BRIGHT_GREEN));
     outln!("  {} <subcmd>         AI planner: status, provider, model, auto, ask", paint("ai", BRIGHT_MAGENTA));
     outln!("  {} [query]     Search command history (--json, clear)", paint("history", CYAN));
+    outln!("  {} [name]        List or switch color themes (list, preview NAME, --json)", paint("theme", CYAN));
     outln!("  {} [-a] [--json] Structured directory listing (aliased as `ll`)", paint("files", CYAN));
     outln!("  {} [filter]      Structured process table (--json)", paint("procs", CYAN));
     outln!("  {} [--json]       Structured disk space overview", paint("disk", CYAN));

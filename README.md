@@ -34,6 +34,12 @@ IntentShell combines seamless POSIX/Unix command passthrough with a built-in saf
   - `tx [show <id>] [--json]`
   - `snap list [--json]`
   - `history [query] [--json]`
+  - `theme [list] [--json]`
+
+- **Color Themes (`theme`)**
+  - Ten built-in themes: `default` (your terminal's own colors), `dracula`, `nord`, `solarized-dark`, `solarized-light`, `gruvbox`, `monokai`, `tokyo-night`, `catppuccin`, `one-dark`.
+  - `theme` lists them, `theme NAME` switches, `theme preview NAME` shows a sample. Make it permanent with `INTENTSHELL_THEME=nord` or a `theme nord` line in `~/.intentshell/config.intentshell`.
+  - Themes recolor the prompt, syntax highlighting, risk labels, explain output and tables; `NO_COLOR` still disables everything. Uses 24-bit color when `COLORTERM=truecolor`, else the 256-color palette.
 
 - **Modern Interactive REPL (pure `libc` termios on macOS & Linux)**
   - Live syntax highlighting with risk coloring and intent detection
@@ -157,6 +163,7 @@ Built in an `archlinux` container with `makepkg`; installs the man pages and reg
 | `INTENTSHELL_LLM_PROVIDER` | `auto`, `openai`, `anthropic`, `ollama`, or `offline` | `auto` |
 | `INTENTSHELL_LLM_MODEL` | Override model name for the active LLM provider | provider default |
 | `INTENTSHELL_LLM_URL` | Custom OpenAI-compatible chat completions endpoint | unset |
+| `INTENTSHELL_THEME` | Color theme name (see `theme list`) | `default` |
 | `NO_COLOR` | Disable ANSI colors | unset |
 
 ### REPL Keybindings

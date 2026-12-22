@@ -6,7 +6,12 @@ use crate::builtins::is_builtin;
 use crate::intent::looks_like_natural_language;
 use crate::shell::Shell;
 
+/// Highlight `line` with ANSI colors, translated to the active theme.
 pub fn highlight_line(line: &str) -> String {
+    crate::theme::apply(&highlight_standard(line))
+}
+
+fn highlight_standard(line: &str) -> String {
     if !color_enabled() || line.is_empty() {
         return line.to_string();
     }
