@@ -4,6 +4,7 @@
 //!
 //! 1. `~/.intentshellrc` — legacy, every run
 //! 2. `$INTENTSHELL_HOME/config.intentshell` — settings, every run
+//!    Modules turned on with `module enable` load right after this one.
 //! 3. `~/.ish_profile` — login shells only (`--login`), interactive only
 //! 4. the interactive rc — interactive shells only: `--rcfile FILE` if given,
 //!    otherwise the first existing of `~/.ishrc` and
@@ -135,6 +136,12 @@ pub fn load_from(shell: &mut Shell, opts: &RcOptions, home: Option<&Path>, confi
             }
         };
         report.push(RcEntry { path, kind, status });
+        if kind == "config" && skip.is_none() {
+            // Modules sit between the settings file and the interactive rc files.
+            shell.rc_report = std::mem::take(&mut report);
+            crate::modules::autoload(shell);
+            report = std::mem::take(&mut shell.rc_report);
+        }
     }
 
     // Startup files must not leak their exit status into `$?`.

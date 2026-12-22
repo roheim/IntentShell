@@ -20,6 +20,8 @@ Before the first command, `ish` runs these files in this order, if they exist:
 | 3 | `~/.ish_profile` | interactive login shells |
 | 4 | `~/.ishrc`, or if that does not exist `$XDG_CONFIG_HOME/ish/ishrc` (by default `~/.config/ish/ishrc`) | interactive shells |
 
+Modules turned on with `module enable` load between steps 2 and 3 (see [Modules](modules.md)).
+
 A later file wins, so `~/.ishrc` can override anything set earlier. "Every run"
 means the interactive shell, `ish -c`, `ish script` and piped input. A login
 shell is one started with `--login` / `-l`, or by `login` or a terminal that
@@ -91,6 +93,8 @@ end
 | `ANTHROPIC_API_KEY` | API key for the Anthropic Messages API. | unset |
 | `OLLAMA_HOST` | Base URL of an Ollama server. | `http://127.0.0.1:11434` when the `ollama` provider is chosen |
 | `INTENTSHELL_THEME` | Color theme: `default`, `dracula`, `nord`, `solarized-dark`, `solarized-light`, `gruvbox`, `monokai`, `tokyo-night`, `catppuccin` or `one-dark`. Unknown names are ignored. | `default` |
+| `INTENTSHELL_MODULE_PATH` | Extra directories to search for [modules](modules.md), after `$INTENTSHELL_HOME/modules`. Colon-separated (semicolon on Windows). | unset |
+| `INTENTSHELL_MODULES` | Set to `0`, `false` or `off` to skip auto-loading enabled modules for this run. | on |
 | `NO_COLOR` | If set, never use colors. Colors are also off when output is not a terminal. | unset |
 
 `HOME` (for `~`, the default state directory and the startup files; `USERPROFILE`

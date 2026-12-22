@@ -21,6 +21,8 @@ const BUILTINS: &[&str] = &[
     "files", "procs", "disk", "env",
     // Startup files
     "rc",
+    // Extensions
+    "module", "hook", "info",
 ];
 
 pub fn all_builtins() -> &'static [&'static str] {
@@ -115,6 +117,9 @@ pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
         }
         "snap" => cmd_snap(shell, args),
         "rc" => cmd_rc(shell, args),
+        "module" => crate::modules::cmd(shell, args),
+        "hook" => crate::hooks::cmd(shell, args),
+        "info" => crate::info::cmd(shell, args),
         "undo" => cmd_undo(shell, args),
         "tx" => cmd_tx(shell, args),
         "ai" => cmd_ai(shell, args),
@@ -153,7 +158,9 @@ fn cmd_cd(shell: &mut Shell, args: &[String]) -> i32 {
     let current = shell.cwd();
     match env::set_current_dir(&target) {
         Ok(()) => {
-            shell.prev_dir = Some(current);
+            shell.prev_dir = Some(current.clone());
+            let hook_args = [current.display().to_string(), shell.cwd().display().to_string()];
+            crate::hooks::run(shell, "chdir", &hook_args);
             0
         }
         Err(e) => {
@@ -1061,6 +1068,9 @@ fn cmd_help() -> i32 {
     outln!("  {} <subcmd>       Snapshots: save [label], list, restore <id>, drop <id>, on/off", paint("snap", BRIGHT_GREEN));
     outln!("  {} [show <id>]      Inspect recorded filesystem transactions (--json)", paint("tx", BRIGHT_GREEN));
     outln!("  {} [--json]            Startup files considered, and whether they loaded", paint("rc", CYAN));
+    outln!("  {} <subcmd>        Modules: list, load, unload, enable, new, ...", paint("module", CYAN));
+    outln!("  {} <subcmd>          Hooks the core fires: list, events, add, rm, run", paint("hook", CYAN));
+    outln!("  {} [name[.key]]      System info: os, cpu, memory, load, uptime, procs, disk (--json)", paint("info", CYAN));
     outln!("  {} <subcmd>         AI planner: status, provider, model, auto, ask", paint("ai", BRIGHT_MAGENTA));
     outln!("  {} [query]     Search command history (--json, clear)", paint("history", CYAN));
     outln!("  {} [name]        List or switch color themes (list, preview NAME, --json)", paint("theme", CYAN));

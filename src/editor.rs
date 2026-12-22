@@ -507,6 +507,11 @@ pub fn format_prompt(shell: &Shell) -> String {
         .git_branch()
         .map(|b| format!(" {}", paint(&format!("⎇ {b}"), YELLOW)))
         .unwrap_or_default();
+    let extra = match shell.get_var("PROMPT_EXTRA") {
+        Some(e) if !e.is_empty() => format!(" {}", paint(&e, DIM)),
+        _ => String::new(),
+    };
+    let branch = format!("{branch}{extra}");
     let status_dot = if shell.last_status == 0 {
         paint("❯", &format!("{BOLD}{CYAN}"))
     } else {

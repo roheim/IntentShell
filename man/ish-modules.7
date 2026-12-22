@@ -1,0 +1,199 @@
+.\" IntentShell manual page: modules, hooks and system info.
+.TH ISH-MODULES 7 "2026-12-22" "IntentShell 0.4.0" "Miscellaneous Information Manual"
+.SH NAME
+ish-modules \- modules, hooks and system information in IntentShell
+.SH DESCRIPTION
+Three builtins extend the shell without changing its source.
+.BR module
+loads modules, which are
+.B ish
+scripts.
+.BR hook
+attaches commands to events the shell fires.
+.BR info
+reads system facts such as CPU, memory and uptime, from built-in providers and
+from providers that modules register.
+.SH MODULES
+A module is an ordinary
+.B ish
+script, either
+.IR NAME .ish
+or
+.IR NAME /module.ish ,
+found in
+.I $INTENTSHELL_HOME/modules
+or in a directory listed in
+.BR INTENTSHELL_MODULE_PATH .
+The first directory with the name wins.
+Leading comments
+.RB ( "# description: ..." " and " "# version: ..." )
+are shown by
+.BR "module list" .
+.PP
+While the file runs,
+.B $MODULE_NAME
+and
+.B $MODULE_DIR
+are set; they are removed afterwards.
+.PP
+.B module unload
+removes the functions and aliases the module defined, and the hooks and info
+providers it registered.
+Variables it set remain.
+.PP
+.B module enable
+records the name in
+.IR $INTENTSHELL_HOME/modules.enabled .
+Enabled modules load at startup, after
+.I config.intentshell
+and before
+.IR ~/.ishrc ,
+unless
+.B \-\-norc
+is given or
+.B INTENTSHELL_MODULES
+is
+.BR 0 .
+.SH SAFETY
+A module is code that runs in the shell with the user's privileges, with the
+same trust as
+.IR ~/.ishrc .
+It is not sandboxed.
+The design limits the exposure:
+modules are interpreted
+.B ish
+scripts, never native libraries;
+nothing is downloaded;
+names resolve only inside the module directories, never in the current
+directory (an explicit path is required for a file elsewhere);
+nothing loads at startup unless it was enabled;
+names may contain only letters, digits and
+.BR \- _ . ;
+and on Unix a module file writable by group or others is refused at startup and
+warned about when loaded by hand.
+Commands a module runs still pass through automatic snapshots and risk
+assessment.
+.SH HOOKS
+A hook is a function or command run with the event's arguments as
+.BR $1 ,
+.BR $2 ,
+and so on, with
+.B $HOOK_EVENT
+set.
+Hooks for an event run in the order added.
+A failing hook prints a warning and does not stop the others; a hook cannot
+trigger hooks; and
+.B $?
+is unchanged afterwards.
+.PP
+Functions work on a copy of the variables, so a hook publishes a value with
+.BR export .
+When the exported variable
+.B PROMPT_EXTRA
+is not empty, it is shown in the prompt after the git branch.
+.PP
+The core events are:
+.TP
+.B startup
+After the startup files and modules loaded, in every run.
+.TP
+.B prompt
+Before each interactive prompt.
+.TP
+.B preexec
+Before an interactive command line runs.
+.B $1
+is the line.
+.TP
+.B postexec
+After it ran.
+.B $1
+is the line and
+.B $2
+its exit status.
+.TP
+.B chdir
+After a successful
+.BR cd .
+.B $1
+is the old directory and
+.B $2
+the new one.
+.TP
+.B exit
+When the shell is about to exit.
+.B $1
+is the exit status.
+.PP
+.BR prompt ,
+.B preexec
+and
+.B postexec
+fire only in the interactive shell.
+Custom events must be namespaced with a colon, as in
+.BR mymod:refreshed ,
+so that a misspelled core event is an error.
+.SH INFO PROVIDERS
+.B info
+prints a table of facts, or JSON with
+.BR \-\-json .
+.B info NAME.KEY
+prints one bare value for use in scripts.
+Keys ending in
+.B _bytes
+are byte counts (shown human-readable in tables, raw otherwise) and keys ending
+in
+.B _pct
+are percentages without the percent sign.
+.TP
+.B os
+family, arch, hostname, name, kernel
+.TP
+.B cpu
+count, model, load_pct
+.TP
+.B memory
+total_bytes, available_bytes, used_bytes, used_pct, swap_total_bytes,
+swap_used_bytes
+.TP
+.B load
+load1, load5, load15 (Linux and macOS)
+.TP
+.B uptime
+seconds, human
+.TP
+.B procs
+count, top_cpu_command, top_cpu_pid, top_cpu_pct
+.TP
+.B disk
+mount, filesystem, size, used, avail, use_pct, count (the root file system)
+.PP
+Data comes from
+.I /proc
+on Linux, from
+.BR sysctl (8)
+and
+.BR vm_stat (1)
+on macOS, and from PowerShell on Windows.
+A fact a platform cannot supply is omitted.
+.PP
+A module adds a provider with
+.BR "info register" ,
+naming a function that prints
+.B key=value
+lines.
+Built-in providers cannot be replaced.
+.SH EXAMPLE
+.nf
+# ~/.intentshell/modules/sysbar/module.ish
+# description: Show load and memory in the prompt
+fn sysbar_update()
+  export PROMPT_EXTRA="load $(info load.load1) mem $(info memory.used_pct)%"
+end
+hook add prompt sysbar_update
+.fi
+.SH SEE ALSO
+.BR ish (1),
+.BR ish\-builtins (7),
+.BR ish\-config (5),
+.BR ish\-repl (7)

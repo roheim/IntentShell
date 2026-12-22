@@ -41,6 +41,11 @@ IntentShell combines seamless POSIX/Unix command passthrough with a built-in saf
   - `theme` lists them, `theme NAME` switches, `theme preview NAME` shows a sample. Make it permanent with `INTENTSHELL_THEME=nord` or a `theme nord` line in `~/.intentshell/config.intentshell`.
   - Themes recolor the prompt, syntax highlighting, risk labels, explain output and tables; `NO_COLOR` still disables everything. Uses 24-bit color when `COLORTERM=truecolor`, else the 256-color palette.
 
+- **Modules, Hooks and System Info (`module`, `hook`, `info`)**
+  - Modules are plain `ish` scripts in `~/.intentshell/modules/`: `module new NAME`, `module load NAME`, `module enable NAME` (load at startup), `module unload NAME`. They run with your privileges like `~/.ishrc`; nothing is downloaded, nothing loads unless enabled. See the safety notes in the docs.
+  - Hooks let modules react to the core: `hook add chdir my_fn` (events: `startup`, `prompt`, `preexec`, `postexec`, `chdir`, `exit`).
+  - `info` reads system facts (`os`, `cpu`, `memory`, `load`, `uptime`, `procs`, `disk`) as a table, `--json`, or one bare value (`info memory.used_pct`); modules add providers with `info register`.
+
 - **Modern Interactive REPL (pure `libc` termios on macOS & Linux)**
   - Live syntax highlighting with risk coloring and intent detection
   - Inline ghost autosuggestions from history (`Right` / `Ctrl+F` to accept)
@@ -149,7 +154,7 @@ Built in an `archlinux` container with `makepkg`; installs the man pages and reg
 ### Documentation
 
 - **Web docs** (mdBook sources in [`docs/`](docs/src/SUMMARY.md)): install, getting started, the language, builtins, configuration, safety and snapshots, and building from source. Build them with `mdbook build docs` (output in `docs/book/`) or read the Markdown directly.
-- **Man pages** (in [`man/`](man/)): `ish(1)`, `ish-config(5)`, and `ish-language(7)`, `ish-builtins(7)`, `ish-safety(7)`, `ish-intent(7)`, `ish-repl(7)`. The RPM, the .deb, the Arch package and the macOS tarball install them; to read one straight from a checkout, run `man ./man/ish.1`.
+- **Man pages** (in [`man/`](man/)): `ish(1)`, `ish-config(5)`, and `ish-language(7)`, `ish-builtins(7)`, `ish-safety(7)`, `ish-intent(7)`, `ish-repl(7)`, `ish-modules(7)`. The RPM, the .deb, the Arch package and the macOS tarball install them; to read one straight from a checkout, run `man ./man/ish.1`.
 - `docs/check-docs.sh` checks that the docs still match the code (builtins, environment variables, version, packaging).
 
 ### Startup files
@@ -174,6 +179,8 @@ Built in an `archlinux` container with `makepkg`; installs the man pages and reg
 | `INTENTSHELL_LLM_MODEL` | Override model name for the active LLM provider | provider default |
 | `INTENTSHELL_LLM_URL` | Custom OpenAI-compatible chat completions endpoint | unset |
 | `INTENTSHELL_THEME` | Color theme name (see `theme list`) | `default` |
+| `INTENTSHELL_MODULE_PATH` | Extra directories searched for modules | unset |
+| `INTENTSHELL_MODULES` | `0`/`off` skips auto-loading enabled modules | `1` (ON) |
 | `NO_COLOR` | Disable ANSI colors | unset |
 
 ### REPL Keybindings

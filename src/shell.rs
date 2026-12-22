@@ -91,6 +91,16 @@ pub struct Shell {
     pub script_name: String,
     /// Startup files considered by the last `load_rc` (shown by the `rc` builtin).
     pub rc_report: Vec<crate::rc::RcEntry>,
+    /// Hooks by event name (see `crate::hooks`).
+    pub hooks: HashMap<String, Vec<crate::hooks::HookEntry>>,
+    /// Module-registered `info` providers (see `crate::info`).
+    pub providers: HashMap<String, crate::info::ProviderEntry>,
+    /// Modules loaded in this shell, in load order.
+    pub modules: Vec<crate::modules::ModuleState>,
+    /// The module being loaded right now; things registered meanwhile belong to it.
+    pub current_module: Option<String>,
+    /// True while hooks run, so hooks cannot trigger hooks.
+    pub in_hook: bool,
 }
 
 impl Shell {
@@ -126,6 +136,11 @@ impl Shell {
             prev_dir: None,
             script_name: "intentshell".to_string(),
             rc_report: Vec::new(),
+            hooks: HashMap::new(),
+            providers: HashMap::new(),
+            modules: Vec::new(),
+            current_module: None,
+            in_hook: false,
         };
 
         // Friendly default aliases
@@ -143,6 +158,7 @@ impl Shell {
 
     pub fn load_rc_with(&mut self, opts: &crate::rc::RcOptions) {
         crate::rc::load(self, opts);
+        crate::hooks::run(self, "startup", &[]);
     }
 
     pub fn cwd(&self) -> PathBuf {

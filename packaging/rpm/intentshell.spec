@@ -66,6 +66,7 @@ install -Dpm0644 man/ish-config.5 %{buildroot}%{_mandir}/man5/ish-config.5
 install -Dpm0644 man/ish-builtins.7 %{buildroot}%{_mandir}/man7/ish-builtins.7
 install -Dpm0644 man/ish-intent.7 %{buildroot}%{_mandir}/man7/ish-intent.7
 install -Dpm0644 man/ish-language.7 %{buildroot}%{_mandir}/man7/ish-language.7
+install -Dpm0644 man/ish-modules.7 %{buildroot}%{_mandir}/man7/ish-modules.7
 install -Dpm0644 man/ish-repl.7 %{buildroot}%{_mandir}/man7/ish-repl.7
 install -Dpm0644 man/ish-safety.7 %{buildroot}%{_mandir}/man7/ish-safety.7
 

@@ -343,6 +343,41 @@ in the startup file.
 .B help
 Print a command summary.
 .TP
+.BR module " [" list | load " \fINAME\fR|\fIPATH\fR | " unload " \fINAME\fR | " reload " \fINAME\fR | " enable " \fINAME\fR | " disable " \fINAME\fR | " info " \fINAME\fR | " new " \fINAME\fR | " path ] [" \-\-json ]
+Install and load modules: scripts that add functions, hooks and info providers.
+.B enable
+loads a module at every startup.
+See
+.BR ish\-modules (7).
+.TP
+.BR hook " [" list | events | add " \fIEVENT COMMAND\fR | " rm " \fIEVENT COMMAND\fR | " run " \fIEVENT\fR [\fIARG\fR...]] [" \-\-json ]
+Attach commands to events the core fires:
+.BR startup ,
+.BR prompt ,
+.BR preexec ,
+.BR postexec ,
+.B chdir
+and
+.BR exit .
+See
+.BR ish\-modules (7).
+.TP
+.BR info " [\fINAME\fR | \fINAME.KEY\fR | " all " | " register " \fINAME COMMAND\fR | " unregister " \fINAME\fR] [" \-\-json ]
+Show system facts from the providers
+.BR os ,
+.BR cpu ,
+.BR memory ,
+.BR load ,
+.BR uptime ,
+.B procs
+and
+.BR disk ,
+and any a module registered.
+.B info memory.used_pct
+prints a single bare value.
+See
+.BR ish\-modules (7).
+.TP
 .BR intentshell " [" version "]"
 Print diagnostics: version, platform, home directory, snapshot state and
 store size, intent provider, and history size.

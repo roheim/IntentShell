@@ -1,0 +1,214 @@
+# Modules, hooks and system info
+
+Three builtins let you extend `ish` without changing its source:
+
+- `module` installs and loads **modules**, which are `ish` scripts.
+- `hook` attaches commands to **events** the shell fires: before each prompt,
+  after `cd`, and so on.
+- `info` reads **system facts** (CPU, memory, load, uptime, processes, disk, OS)
+  from built-in providers, and from providers that modules add.
+
+A module combines the three: it defines functions, hooks them to events, and can
+publish its own `info` provider.
+
+## Modules
+
+A module is an ordinary `ish` script. Put it in `~/.intentshell/modules/`
+(`$INTENTSHELL_HOME/modules`) as either:
+
+```text
+modules/
+  hello.ish              # a single file
+  sysbar/module.ish      # or a directory, so it can ship other files
+```
+
+or in any directory listed in `INTENTSHELL_MODULE_PATH` (colon-separated, or
+semicolon-separated on Windows). The first directory that has the name wins.
+
+```console
+$ module new sysbar        # writes a commented template
+$ module list              # installed modules and whether each is enabled/loaded
+$ module load sysbar       # run it in this shell now
+$ module info sysbar       # file, functions, aliases, hooks and providers it added
+$ module unload sysbar     # take all of that out again
+$ module reload sysbar     # unload + load, after editing the file
+$ module enable sysbar     # load it at every startup
+$ module disable sysbar
+$ module load ./scratch.ish   # an explicit path also works
+```
+
+A leading comment block can describe the module; `module list` shows it:
+
+```ish
+# description: Show load and memory in the prompt
+# version: 0.2.0
+```
+
+While the file runs, `$MODULE_NAME` and `$MODULE_DIR` (the directory it lives in)
+are set; they are removed afterwards, so a function that needs the directory
+later should copy it first: `DIR="$MODULE_DIR"`.
+
+### What unloading removes
+
+`module unload` removes the functions and aliases the module defined, the hooks
+it registered, and the `info` providers it registered. Plain variables and
+exported environment variables it set stay, like any other shell state.
+
+### Loading at startup
+
+`module enable NAME` records the name in `$INTENTSHELL_HOME/modules.enabled`.
+Enabled modules load on every run, right after `config.intentshell` and before
+`~/.ishrc`, so your rc file can use them and override them. `--norc` skips them,
+as it skips the other startup files, and `INTENTSHELL_MODULES=0` turns module
+auto-loading off for a single run. The `rc` builtin lists them with kind
+`module`. You can also just write `module load NAME` in `~/.ishrc`.
+
+### How modules are loaded, and what that means for safety
+
+A module is **code that runs inside your shell with your privileges**, exactly
+like `~/.ishrc`. Install only modules you would be willing to put in your rc
+file. The design keeps the trust surface small:
+
+- Modules are `ish` scripts, evaluated by the same interpreter as everything
+  else. There is **no native plugin loading** (no `dlopen`, no shared
+  libraries), so a module cannot run anything the shell language could not.
+- **No fetching.** `ish` never downloads a module. You copy files into the
+  module directory yourself.
+- **No implicit search of the current directory.** Names resolve only inside
+  the module directories; a file in your working directory is loaded only if
+  you give its path explicitly.
+- **Nothing auto-loads unless you enabled it.** Copying a file into `modules/`
+  does not run it.
+- On Unix, a module file that is writable by group or others is **refused at
+  startup** and produces a warning when loaded by hand, because someone else
+  could change what runs.
+- Module names are limited to letters, digits, `-`, `_` and `.`, so a name can
+  not climb out of the module directory.
+- Commands a module runs go through the normal executor, so automatic
+  snapshots, `undo` and the usual risk assessment still apply.
+
+This is a convention, not a sandbox: a module can do anything a script can. If
+you do not trust a module's author, read it first (`module info NAME` shows the
+file).
+
+## Hooks
+
+```console
+$ hook events                     # the events the core fires
+$ hook add chdir my_on_cd         # run my_on_cd after every cd
+$ hook list                       # what is registered, and by which module
+$ hook rm chdir my_on_cd
+$ hook run custom:refresh a b     # fire an event by hand
+```
+
+A hook is a function (or any command). The shell runs it with the event's
+arguments as `$1`, `$2`, ... and sets `$HOOK_EVENT`. Hooks for one event run in
+the order they were added; adding the same command twice does nothing.
+
+| Event | Fires | Arguments |
+|---|---|---|
+| `startup` | after the startup files and modules loaded, in every run | none |
+| `prompt` | before each interactive prompt | none |
+| `preexec` | before an interactive command line runs | `$1` the line |
+| `postexec` | after it ran | `$1` the line, `$2` its exit status |
+| `chdir` | after `cd` succeeded | `$1` old directory, `$2` new directory |
+| `exit` | when the shell is about to exit | `$1` the exit status |
+
+`preexec`, `postexec` and `prompt` fire only in the interactive shell. Modules
+can define their own events, which must be namespaced with a colon
+(`mymod:refreshed`) so that a typo in a core event name is an error instead of a
+hook that never fires.
+
+Hooks are safe to leave installed. A hook that fails prints a warning and the
+rest still run, a hook cannot trigger other hooks, and `$?` is the same after a
+hook as before it.
+
+Functions get their own copy of the shell's variables, so a plain assignment
+inside a hook is lost when it returns. To publish a value, use `export`. For
+example, `PROMPT_EXTRA`, when set and not empty, is shown in the prompt after
+the git branch:
+
+```ish
+fn load_prompt()
+  export PROMPT_EXTRA="load $(info load.load1)"
+end
+hook add prompt load_prompt
+```
+
+Hooks that print will print into your terminal, between the prompt and your
+input; keep `prompt` hooks quiet.
+
+## System info
+
+```console
+$ info                    # list providers
+$ info memory             # a table of facts
+$ info memory --json      # the same as JSON (numbers stay numbers)
+$ info memory.used_pct    # one bare value, for scripts: 23.4
+$ info all --json         # every provider
+```
+
+| Provider | Keys |
+|---|---|
+| `os` | `family`, `arch`, `hostname`, `name`, `kernel` |
+| `cpu` | `count`, `model`, `load_pct` |
+| `memory` | `total_bytes`, `available_bytes`, `used_bytes`, `used_pct`, `swap_total_bytes`, `swap_used_bytes` |
+| `load` | `load1`, `load5`, `load15` (Linux and macOS) |
+| `uptime` | `seconds`, `human` |
+| `procs` | `count`, `top_cpu_command`, `top_cpu_pid`, `top_cpu_pct` |
+| `disk` | `mount`, `filesystem`, `size`, `used`, `avail`, `use_pct`, `count` (the root file system) |
+
+Keys ending in `_bytes` are byte counts, shown in the table as `15.7 GB` but
+returned raw by `info NAME.KEY` and `--json`. Keys ending in `_pct` are
+percentages without the `%`. `procs` and `disk` are the data behind the
+`procs` and `disk` tables; use those for the full listing.
+
+Where the data comes from: `/proc` on Linux; `sysctl` and `vm_stat` on macOS;
+PowerShell (`Get-CimInstance`) on Windows. A fact the platform cannot supply is
+omitted, and `load` reports an error on Windows. Windows swap figures are not
+reported.
+
+### Adding a provider
+
+A provider is a function that prints `key=value` lines. Register it by name:
+
+```ish
+fn battery_facts()
+  echo "percent=87"
+  echo "state=charging"
+end
+info register battery battery_facts
+```
+
+```console
+$ info battery.percent
+87
+```
+
+Provider names are lowercase letters, digits, `-` and `_`, and cannot replace a
+built-in. `info unregister NAME` removes one; unloading its module does too.
+The function runs each time the provider is queried, so keep it quick.
+
+## A complete example
+
+```ish
+# ~/.intentshell/modules/sysbar/module.ish
+# description: Show load and free memory in the prompt
+# version: 0.1.0
+
+fn sysbar_update()
+  load=$(info load.load1)
+  mem=$(info memory.used_pct)
+  export PROMPT_EXTRA="load $load mem $mem%"
+end
+
+hook add prompt sysbar_update
+```
+
+```console
+$ module enable sysbar
+```
+
+From the next start, the prompt reads like `~/src ⎇ main load 0.21 mem 23.4% ❯`.
+`module unload sysbar` removes the hook (the last `PROMPT_EXTRA` value stays
+until you `unset PROMPT_EXTRA`).

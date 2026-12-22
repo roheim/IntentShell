@@ -53,7 +53,10 @@ fn main() {
                         shell.positional_args = args[4..].to_vec();
                     }
                     let code = eval_script(&mut shell, cmd);
-                    std::process::exit(shell.should_exit.unwrap_or(code));
+                    {
+            let code = shell.should_exit.unwrap_or(code);
+            finish(&mut shell, code);
+        }
                 } else {
                     eprintln!("intentshell: -c requires a command string");
                     std::process::exit(2);
@@ -67,7 +70,10 @@ fn main() {
                 match fs::read_to_string(script_path) {
                     Ok(content) => {
                         let code = eval_script(&mut shell, &content);
-                        std::process::exit(shell.should_exit.unwrap_or(code));
+                        {
+            let code = shell.should_exit.unwrap_or(code);
+            finish(&mut shell, code);
+        }
                     }
                     Err(e) => {
                         eprintln!("intentshell: {script_path}: {e}");
@@ -85,7 +91,10 @@ fn main() {
         let mut input = String::new();
         let _ = io::stdin().read_to_string(&mut input);
         let code = eval_script(&mut shell, &input);
-        std::process::exit(shell.should_exit.unwrap_or(code));
+        {
+            let code = shell.should_exit.unwrap_or(code);
+            finish(&mut shell, code);
+        }
     }
 
     // Interactive REPL
@@ -102,6 +111,7 @@ fn main() {
         }
 
         let prompt = if buffer.is_empty() {
+            intentshell::hooks::run(&mut shell, "prompt", &[]);
             format_prompt(&shell)
         } else {
             paint("··· ❯ ", DIM)
@@ -125,12 +135,14 @@ fn main() {
                 }
 
                 let cwd_str = shell.cwd().to_string_lossy().to_string();
+                intentshell::hooks::run(&mut shell, "preexec", &[trimmed.to_string()]);
                 let code = eval_script(&mut shell, trimmed);
+                intentshell::hooks::run(&mut shell, "postexec", &[trimmed.to_string(), code.to_string()]);
                 shell.last_command = trimmed.to_string();
                 shell.history.push(trimmed, &cwd_str, code);
 
                 if let Some(exit_code) = shell.should_exit {
-                    std::process::exit(exit_code);
+                    finish(&mut shell, exit_code);
                 }
             }
             ReadResult::Interrupted => {
@@ -138,10 +150,19 @@ fn main() {
             }
             ReadResult::Eof => {
                 println!("{}", paint("bye ✦", DIM));
+                let status = shell.last_status.to_string();
+                intentshell::hooks::run(&mut shell, "exit", &[status]);
                 break;
             }
         }
     }
+}
+
+/// Fire the `exit` hooks, then leave with `code`.
+fn finish(shell: &mut Shell, code: i32) -> ! {
+    shell.should_exit = None;
+    intentshell::hooks::run(shell, "exit", &[code.to_string()]);
+    std::process::exit(code);
 }
 
 /// Pull the startup-file flags (`--norc`, `--rcfile FILE`, `--login`/`-l`) off

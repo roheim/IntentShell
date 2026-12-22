@@ -536,3 +536,249 @@ fn rc_flags_and_builtin_via_binary() {
 
     let _ = fs::remove_dir_all(&home);
 }
+
+// ---- modules, hooks and info providers ------------------------------------
+
+fn module_shell(tag: &str) -> (Shell, std::path::PathBuf) {
+    let home = make_temp_dir(tag);
+    let mut shell = Shell::new(false);
+    shell.intentshell_home = home.clone();
+    (shell, home)
+}
+
+fn write_module(home: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
+    let dir = home.join("modules").join(name);
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("module.ish");
+    fs::write(&file, body).unwrap();
+    file
+}
+
+fn out(shell: &mut Shell, script: &str) -> String {
+    intentshell::exec::capture_command_output(shell, script)
+}
+
+#[test]
+fn module_load_registers_and_unload_removes_everything() {
+    use intentshell::exec::eval_script;
+    let (mut shell, home) = module_shell("mod-load");
+    write_module(
+        &home,
+        "demo",
+        "# description: A demo\n# version: 1.2.3\nNAME_AT_LOAD=\"$MODULE_NAME\"\nfn demo_hi() echo hi end\nalias dh=demo_hi\nfn demo_stats() echo answer=42 end\ninfo register demo demo_stats\nhook add custom:ping demo_hi\n",
+    );
+    assert_eq!(eval_script(&mut shell, "module load demo"), 0);
+    assert_eq!(out(&mut shell, "demo_hi").trim(), "hi");
+    assert_eq!(shell.get_var("NAME_AT_LOAD").as_deref(), Some("demo"));
+    assert_eq!(out(&mut shell, "info demo.answer").trim(), "42");
+    assert_eq!(out(&mut shell, "hook run custom:ping").trim(), "hi");
+    // MODULE_DIR / MODULE_NAME only exist while the module file runs.
+    assert!(shell.get_var("MODULE_DIR").is_none());
+    let m = &shell.modules[0];
+    assert_eq!(m.functions, vec!["demo_hi", "demo_stats"]);
+    assert_eq!(m.aliases, vec!["dh"]);
+
+    // Loading twice is a no-op; reload runs it again.
+    assert_eq!(eval_script(&mut shell, "module load demo"), 0);
+    assert_eq!(shell.modules.len(), 1);
+    assert_eq!(eval_script(&mut shell, "module reload demo"), 0);
+    assert_eq!(shell.modules.len(), 1);
+
+    assert_eq!(eval_script(&mut shell, "module unload demo"), 0);
+    assert!(shell.functions.get("demo_hi").is_none());
+    assert!(shell.aliases.get("dh").is_none());
+    assert!(shell.hooks.is_empty());
+    assert!(shell.providers.is_empty());
+    assert_eq!(eval_script(&mut shell, "module unload demo"), 1);
+}
+
+#[test]
+fn module_names_and_paths_are_validated() {
+    use intentshell::exec::eval_script;
+    let (mut shell, home) = module_shell("mod-names");
+    assert!(!intentshell::modules::valid_name("../evil"));
+    assert!(!intentshell::modules::valid_name(".hidden"));
+    assert!(!intentshell::modules::valid_name("a/b"));
+    assert!(intentshell::modules::valid_name("my-mod_1.2"));
+    assert_eq!(eval_script(&mut shell, "module load ../etc"), 1);
+    assert_eq!(eval_script(&mut shell, "module load nothere"), 1);
+    // A module is only found in the module directories, never in the cwd.
+    fs::write(std::env::current_dir().unwrap().join("stray-mod.ish"), "echo x\n").ok();
+    assert_eq!(eval_script(&mut shell, "module load stray-mod"), 1);
+    let _ = fs::remove_file(std::env::current_dir().unwrap().join("stray-mod.ish"));
+    // An explicit path works, and the name comes from the file.
+    let f = home.join("solo.ish");
+    fs::write(&f, "fn solo_f() echo solo end\n").unwrap();
+    assert_eq!(eval_script(&mut shell, &format!("module load {}", f.display())), 0);
+    assert_eq!(shell.modules[0].name, "solo");
+    assert_eq!(eval_script(&mut shell, "module new bad/name"), 1);
+}
+
+#[test]
+fn enabled_modules_autoload_between_config_and_ishrc() {
+    use intentshell::rc::RcOptions;
+    let home = rc_fixture("mod-autoload");
+    let state = home.join("state");
+    write_module(&state, "early", "ORDER=\"$ORDER module\"\n");
+    fs::write(state.join("modules.enabled"), "early\nmissing\n").unwrap();
+    assert_eq!(rc_order(&home, true, RcOptions::default()), "legacy config module ishrc");
+    // --norc skips modules too.
+    let norc = RcOptions { norc: true, ..Default::default() };
+    assert_eq!(rc_order(&home, true, norc), "");
+
+    let mut shell = Shell::new(true);
+    shell.intentshell_home = state.clone();
+    intentshell::rc::load_from(&mut shell, &RcOptions::default(), Some(&home), Some(&home.join(".config")));
+    let kinds: Vec<(&str, String)> = shell.rc_report.iter().filter(|e| e.kind == "module").map(|e| (e.kind, e.status.label())).collect();
+    assert_eq!(kinds, vec![("module", "loaded".to_string()), ("module", "not found".to_string())]);
+}
+
+#[cfg(unix)]
+#[test]
+fn world_writable_modules_are_not_autoloaded() {
+    use std::os::unix::fs::PermissionsExt;
+    let (mut shell, home) = module_shell("mod-perms");
+    let f = write_module(&home, "loose", "fn loose_f() echo x end\n");
+    fs::set_permissions(&f, fs::Permissions::from_mode(0o666)).unwrap();
+    assert!(intentshell::modules::load(&mut shell, "loose", true).is_err());
+    assert!(shell.functions.get("loose_f").is_none());
+    // An explicit load still works (with a warning).
+    assert!(intentshell::modules::load(&mut shell, "loose", false).is_ok());
+    assert!(shell.functions.get("loose_f").is_some());
+}
+
+#[test]
+fn enable_and_disable_persist_to_modules_enabled() {
+    use intentshell::exec::eval_script;
+    let (mut shell, home) = module_shell("mod-enable");
+    write_module(&home, "a", "true\n");
+    write_module(&home, "b", "true\n");
+    assert_eq!(eval_script(&mut shell, "module enable a"), 0);
+    assert_eq!(eval_script(&mut shell, "module enable b"), 0);
+    assert_eq!(eval_script(&mut shell, "module enable a"), 0);
+    assert_eq!(intentshell::modules::enabled(&shell), vec!["b", "a"]);
+    assert_eq!(eval_script(&mut shell, "module disable b"), 0);
+    assert_eq!(intentshell::modules::enabled(&shell), vec!["a"]);
+    assert_eq!(eval_script(&mut shell, "module enable ghost"), 1);
+}
+
+#[test]
+fn module_new_scaffold_loads_cleanly() {
+    use intentshell::exec::eval_script;
+    let (mut shell, _home) = module_shell("mod-new");
+    assert_eq!(eval_script(&mut shell, "module new my-mod"), 0);
+    assert_eq!(eval_script(&mut shell, "module new my-mod"), 1);
+    assert_eq!(eval_script(&mut shell, "module load my-mod"), 0);
+    assert_eq!(out(&mut shell, "info my_mod.answer").trim(), "42");
+    let meta = intentshell::modules::metadata("# description: x y\n# version: 2\nfoo\n");
+    assert_eq!((meta.description.as_str(), meta.version.as_str()), ("x y", "2"));
+    assert_eq!(eval_script(&mut shell, "module list --json"), 0);
+    assert_eq!(eval_script(&mut shell, "module info my-mod --json"), 0);
+}
+
+#[test]
+fn hooks_run_in_order_with_arguments_and_survive_failures() {
+    use intentshell::exec::eval_script;
+    let (mut shell, _home) = module_shell("hooks");
+    eval_script(&mut shell, "fn h1(a, b) export HK_LOG=\"$HK_LOG h1:$a:$b:$HOOK_EVENT\" end");
+    eval_script(&mut shell, "fn bad() false end");
+    eval_script(&mut shell, "fn h2(a) export HK_LOG=\"$HK_LOG h2:$a\" end");
+    for c in ["hook add preexec h1", "hook add preexec bad", "hook add preexec h2", "hook add preexec h1"] {
+        assert_eq!(eval_script(&mut shell, c), 0);
+    }
+    assert_eq!(shell.hooks["preexec"].len(), 3, "duplicate registration is ignored");
+    shell.last_status = 7;
+    let failed = intentshell::hooks::run(&mut shell, "preexec", &["it's here".to_string(), "x".to_string()]);
+    assert_eq!(failed, 1);
+    assert_eq!(shell.get_var("HK_LOG").unwrap().trim(), "h1:it's here:x:preexec h2:it's here");
+    assert_eq!(shell.last_status, 7, "hooks must not clobber $?");
+    assert!(shell.get_var("HOOK_EVENT").is_none());
+
+    assert_eq!(eval_script(&mut shell, "hook rm preexec bad"), 0);
+    assert_eq!(eval_script(&mut shell, "hook rm preexec bad"), 1);
+    assert_eq!(eval_script(&mut shell, "hook add nosuchevent h1"), 1);
+    assert_eq!(eval_script(&mut shell, "hook add mymod:ready h1"), 0);
+    assert!(intentshell::hooks::valid_event("chdir") && !intentshell::hooks::valid_event("a:") && !intentshell::hooks::valid_event("x"));
+    assert_eq!(eval_script(&mut shell, "hook list --json"), 0);
+    assert_eq!(eval_script(&mut shell, "hook events"), 0);
+}
+
+#[test]
+fn hooks_do_not_recurse() {
+    use intentshell::exec::eval_script;
+    let (mut shell, _home) = module_shell("hooks-recurse");
+    eval_script(&mut shell, "N=0");
+    eval_script(&mut shell, "fn bump() N=$((N + 1)) end");
+    eval_script(&mut shell, "hook add custom:again bump");
+    // While one hook runs, firing another event is a no-op.
+    shell.in_hook = true;
+    assert_eq!(intentshell::hooks::run(&mut shell, "custom:again", &[]), 0, "no hooks run while a hook runs");
+    shell.in_hook = false;
+    assert_eq!(shell.get_var("N").unwrap(), "0");
+}
+
+#[test]
+fn chdir_hook_fires_on_cd() {
+    use intentshell::exec::eval_script;
+    let (mut shell, home) = module_shell("hooks-cd");
+    let target = home.join("sub");
+    fs::create_dir_all(&target).unwrap();
+    let start = std::env::current_dir().unwrap();
+    eval_script(&mut shell, "fn seen(old, new) export HK_SEEN=$new end");
+    eval_script(&mut shell, "hook add chdir seen");
+    assert_eq!(eval_script(&mut shell, &format!("cd {}", target.display())), 0);
+    let seen = shell.get_var("HK_SEEN").unwrap();
+    std::env::set_current_dir(&start).unwrap();
+    assert!(seen.ends_with("sub"), "{seen}");
+    assert_eq!(eval_script(&mut shell, "cd /definitely/not/here"), 1);
+    assert_eq!(shell.get_var("HK_SEEN").unwrap(), seen, "a failed cd fires nothing");
+}
+
+#[test]
+fn startup_hook_fires_after_rc() {
+    let (mut shell, home) = module_shell("hooks-startup");
+    write_module(&home, "boot", "fn boot_f() export HK_BOOTED=yes end\nhook add startup boot_f\n");
+    fs::write(home.join("modules.enabled"), "boot\n").unwrap();
+    shell.load_rc_with(&intentshell::rc::RcOptions { norc: false, rcfile: None, login: false });
+    assert_eq!(shell.get_var("HK_BOOTED").as_deref(), Some("yes"));
+}
+
+#[test]
+fn builtin_info_providers_return_sane_facts() {
+    let mut shell = Shell::new(false);
+    for name in ["os", "cpu", "memory", "uptime"] {
+        let facts = intentshell::info::collect(&mut shell, name).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(!facts.is_empty(), "{name}");
+    }
+    let cpus: usize = intentshell::info::get(&mut shell, "cpu.count").unwrap().parse().unwrap();
+    assert!(cpus >= 1);
+    let total: u64 = intentshell::info::get(&mut shell, "memory.total_bytes").unwrap().parse().unwrap();
+    let used: u64 = intentshell::info::get(&mut shell, "memory.used_bytes").unwrap().parse().unwrap();
+    assert!(total > 0 && used <= total);
+    assert!(intentshell::info::get(&mut shell, "memory.nope").is_err());
+    assert!(intentshell::info::get(&mut shell, "nope.x").is_err());
+    assert!(intentshell::info::get(&mut shell, "nodot").is_err());
+    assert_eq!(out(&mut shell, "info cpu.count").trim(), cpus.to_string());
+    for name in ["procs", "disk", "load"] {
+        let _ = intentshell::info::collect(&mut shell, name); // may legitimately fail in sandboxes
+    }
+    assert!(intentshell::builtins::is_builtin("info") && intentshell::builtins::is_builtin("hook") && intentshell::builtins::is_builtin("module"));
+}
+
+#[test]
+fn custom_providers_cannot_shadow_builtins() {
+    use intentshell::exec::eval_script;
+    let mut shell = Shell::new(false);
+    eval_script(&mut shell, "fn p() echo a=1\n echo b=two end");
+    assert_eq!(eval_script(&mut shell, "info register memory p"), 1);
+    assert_eq!(eval_script(&mut shell, "info register Bad p"), 1);
+    assert_eq!(eval_script(&mut shell, "info register mine p"), 0);
+    let json = out(&mut shell, "info mine --json");
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(v["a"], 1);
+    assert_eq!(v["b"], "two");
+    assert_eq!(eval_script(&mut shell, "info unregister mine"), 0);
+    assert_eq!(eval_script(&mut shell, "info mine"), 1);
+    assert_eq!(eval_script(&mut shell, "info"), 0);
+    assert_eq!(eval_script(&mut shell, "info a b c"), 2);
+}

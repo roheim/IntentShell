@@ -3,5 +3,6 @@ man/ish-config.5
 man/ish-builtins.7
 man/ish-intent.7
 man/ish-language.7
+man/ish-modules.7
 man/ish-repl.7
 man/ish-safety.7

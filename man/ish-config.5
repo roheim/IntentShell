@@ -36,6 +36,12 @@ Every run.
 defaults to
 .IR $HOME/.intentshell .
 .TP
+.I $INTENTSHELL_HOME/modules.enabled
+Modules turned on with
+.BR "module enable" ;
+they load right after
+.IR config.intentshell .
+.TP
 .I $HOME/.ish_profile
 Interactive login shells only.
 .TP
@@ -202,6 +208,20 @@ Base URL of an Ollama server, such as
 Setting it makes
 .B auto
 select Ollama when no other provider is configured.
+.TP
+.B INTENTSHELL_MODULE_PATH
+Extra directories searched for modules, after
+.IR $INTENTSHELL_HOME/modules .
+Separated by colons, or semicolons on Windows.
+See
+.BR ish\-modules (7).
+.TP
+.B INTENTSHELL_MODULES
+.BR 0 ,
+.B false
+or
+.B off
+skips auto-loading of enabled modules for this run.
 .TP
 .B INTENTSHELL_THEME
 Color theme:
