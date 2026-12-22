@@ -1,6 +1,5 @@
 use std::env;
-use std::io::{self, BufRead, Write};
-use std::process::{Command, Stdio};
+use std::io::{self, BufRead};
 
 use serde::Deserialize;
 
@@ -788,28 +787,11 @@ fn plan_via_llm(shell: &Shell, provider: &str, query: &str) -> Result<IntentPlan
         }
     };
 
-    let mut cmd = Command::new("curl");
-    cmd.args(["-sS", "--max-time", "12", "-X", "POST", &url, "-H", "Content-Type: application/json"]);
-    for h in auth_header {
-        cmd.args(["-H", &h]);
-    }
-    cmd.args(["--data-binary", "@-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    let mut child = cmd.spawn().map_err(|e| format!("failed to invoke curl: {e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let payload = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
-        let _ = stdin.write_all(&payload);
-    }
-    let output = child.wait_with_output().map_err(|e| e.to_string())?;
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).to_string());
-    }
+    let payload = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
+    let stdout = crate::http::post_json(&url, &auth_header, &payload, 12)?;
 
     let resp: serde_json::Value =
-        serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
+        serde_json::from_slice(&stdout).map_err(|e| e.to_string())?;
     let text = resp
         .pointer("/choices/0/message/content")
         .or_else(|| resp.pointer("/content/0/text"))

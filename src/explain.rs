@@ -96,16 +96,27 @@ fn explain_stage(stage: &str, out: &mut String) {
         }
     }
     let _ = sudo;
-    let bin = tokens[idx].rsplit('/').next().unwrap_or(&tokens[idx]);
+    let bin = crate::winvocab::base_name(&tokens[idx]);
     let args = &tokens[idx + 1..];
 
-    let summary = describe_binary(bin, args);
+    let canon = crate::winvocab::canonicalize(&tokens[idx], args);
+    let summary = match &canon {
+        Some(c) => crate::winvocab::describe(&c.original).unwrap_or_else(|| describe_binary(c.bin, &c.args)),
+        None => crate::winvocab::describe(&bin.to_ascii_lowercase()).unwrap_or_else(|| describe_binary(bin, args)),
+    };
     out.push_str(&format!(
         "  {} {} — {}\n",
         paint("•", CYAN),
         paint(bin, &format!("{BOLD}{GREEN}")),
         summary
     ));
+    if let Some(c) = &canon {
+        out.push_str(&format!(
+            "      {} {}\n",
+            paint("≈ Unix equivalent:", DIM),
+            paint(&format!("{} {}", c.bin, c.args.join(" ")).trim().to_string(), DIM)
+        ));
+    }
 
     // Describe notable flags and redirections
     let mut i = 0;

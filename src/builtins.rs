@@ -1,7 +1,6 @@
 use std::env;
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
 
 use crate::ansi::{paint, BOLD, BRIGHT_CYAN, BRIGHT_GREEN, BRIGHT_MAGENTA, CYAN, DIM, GREEN, RED, YELLOW};
 use crate::dryrun::dryrun_command;
@@ -832,33 +831,30 @@ fn cmd_files(args: &[String]) -> i32 {
 fn cmd_procs(args: &[String]) -> i32 {
     let json = args.iter().any(|a| a == "--json");
     let filter = args.iter().find(|a| !a.starts_with('-')).map(|s| s.to_lowercase());
-    let output = Command::new("ps")
-        .args(["-axo", "pid,pcpu,pmem,comm"])
-        .output();
-    let Ok(out) = output else {
-        errln!("intentshell: procs: failed to run ps");
-        return 1;
-    };
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut rows: Vec<(f64, String, String, String, String)> = Vec::new();
-    for line in text.lines().skip(1) {
-        let mut parts = line.split_whitespace();
-        let (Some(pid), Some(cpu), Some(mem)) = (parts.next(), parts.next(), parts.next()) else {
-            continue;
-        };
-        let cmd = parts.collect::<Vec<_>>().join(" ");
-        if let Some(ref f) = filter {
-            if !cmd.to_lowercase().contains(f) && !pid.contains(f) {
-                continue;
-            }
+    let procs = match crate::sysinfo::processes() {
+        Ok(p) => p,
+        Err(e) => {
+            errln!("intentshell: procs: {e}");
+            return 1;
         }
-        let cpu_f: f64 = cpu.parse().unwrap_or(0.0);
-        rows.push((cpu_f, pid.to_string(), format!("{cpu}%"), format!("{mem}%"), cmd));
-    }
-    rows.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    };
+    let mut rows: Vec<_> = procs
+        .into_iter()
+        .filter(|p| match &filter {
+            Some(f) => p.command.to_lowercase().contains(f) || p.pid.contains(f),
+            None => true,
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        b.cpu
+            .unwrap_or(0.0)
+            .partial_cmp(&a.cpu.unwrap_or(0.0))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     let mut tbl = Table::new(vec!["PID", "CPU", "MEM", "Command"]);
-    for (_, pid, cpu, mem, cmd) in rows.into_iter().take(25) {
-        tbl.add_row(vec![pid, cpu, mem, cmd]);
+    for p in rows.into_iter().take(25) {
+        let cpu = p.cpu.map(|c| format!("{c}%")).unwrap_or_else(|| "-".to_string());
+        tbl.add_row(vec![p.pid, cpu, p.mem.unwrap_or_else(|| "-".to_string()), p.command]);
     }
     if json {
         outln!("{}", serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default());
@@ -870,27 +866,16 @@ fn cmd_procs(args: &[String]) -> i32 {
 
 fn cmd_disk(args: &[String]) -> i32 {
     let json = args.iter().any(|a| a == "--json");
-    let output = Command::new("df").args(["-h"]).output();
-    let Ok(out) = output else {
-        errln!("intentshell: disk: failed to run df");
-        return 1;
-    };
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut tbl = Table::new(vec!["Filesystem", "Size", "Used", "Avail", "Use%", "Mounted"]);
-    for line in text.lines().skip(1) {
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() >= 6 {
-            let mount = parts[parts.len() - 1];
-            let use_pct = parts.iter().find(|p| p.ends_with('%')).copied().unwrap_or("-");
-            tbl.add_row(vec![
-                parts[0].to_string(),
-                parts[1].to_string(),
-                parts[2].to_string(),
-                parts[3].to_string(),
-                use_pct.to_string(),
-                mount.to_string(),
-            ]);
+    let disks = match crate::sysinfo::disks() {
+        Ok(d) => d,
+        Err(e) => {
+            errln!("intentshell: disk: {e}");
+            return 1;
         }
+    };
+    let mut tbl = Table::new(vec!["Filesystem", "Size", "Used", "Avail", "Use%", "Mounted"]);
+    for d in disks {
+        tbl.add_row(vec![d.filesystem, d.size, d.used, d.avail, d.use_pct, d.mount]);
     }
     if json {
         outln!("{}", serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default());
