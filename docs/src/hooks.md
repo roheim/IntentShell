@@ -96,7 +96,9 @@ end
 ```
 
 Anyone can then `hook add bar:refreshed their_fn`. Use your module's name as
-the namespace.
+the namespace. The bundled modules do this: `modules/apache/module.ish` fires
+`apache:changed ACTION DOMAIN` and `apache:service ACTION STATUS` (see
+[Apache HTTPD module](apache.md)).
 
 ## Ownership and modules
 
