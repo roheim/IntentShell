@@ -77,6 +77,8 @@ esac"#
             .env("APACHE_CERTBOT", format!("{r}/bin/certbot"))
             .env("APACHE_CURL", format!("{r}/bin/curl"))
             .env("EDITOR", format!("{r}/bin/editor"))
+            .env("APACHE_PORT", "59991")
+            .env("APACHE_PORT_TLS", "59992")
             .output()
             .unwrap();
         let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -325,4 +327,38 @@ fn unloading_removes_the_module_functions() {
     let f = Fixture::new("unload");
     let (out, _) = f.run("apache help\nmodule unload apache\napache help");
     assert!(out.contains("command not found: apache"), "{out}");
+}
+
+#[test]
+fn shorthand_flags_show_backups_and_restore() {
+    let f = Fixture::new("short");
+    let (out, st) = f.run(
+        "apache add a.com --static /srv/a --www\napache add b.com --proxy http://127.0.0.1:9\napache add c.com --redirect https://x.org\napache show a.com",
+    );
+    assert_eq!(st, 0, "{out}");
+    assert!(out.contains("DocumentRoot /srv/a"), "{out}");
+    assert!(fs::read_to_string(f.path("etc/sites-available/b.com.conf")).unwrap().contains("ProxyPass / http://127.0.0.1:9/"));
+    assert!(fs::read_to_string(f.path("etc/sites-available/c.com.conf")).unwrap().contains("https://x.org/"));
+    // remove, then bring it back from the backup
+    f.run("apache rm a.com --yes");
+    assert!(!f.path("etc/sites-available/a.com.conf").exists());
+    let (out, _) = f.run("apache backups a.com");
+    assert!(out.contains("a.com.") && out.contains(".removed"), "{out}");
+    let (out, st) = f.run("apache restore latest a.com");
+    assert_eq!(st, 0, "{out}");
+    assert!(f.path("etc/sites-enabled/a.com.conf").exists());
+    let (out, st) = f.run("apache restore nonsense");
+    assert_ne!(st, 0);
+    assert!(out.contains("no such backup"), "{out}");
+}
+
+#[test]
+fn health_strict_turns_warnings_into_a_status() {
+    let f = Fixture::new("strict");
+    f.run("apache start");
+    let (_, st) = f.run("apache health");
+    assert_eq!(st, 0, "warnings alone (nothing listens on the test ports) are not failures");
+    let (_, st) = f.run("apache health --strict");
+    assert_eq!(st, 1);
+    f.run("apache stop");
 }

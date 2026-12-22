@@ -40,9 +40,9 @@ On Homebrew, add `IncludeOptional conf.d/*.conf` to `httpd.conf` once.
 | `apache start`, `stop`, `restart`, `reload` | Control the service. `start`, `restart` and `reload` run `configtest` first and refuse on errors, so a bad config never takes the running server down. `--dry-run` shows the command. |
 | `apache status` | Running or stopped, version, config test result, enabled and total sites. |
 | `apache test` | `apachectl configtest`. |
-| `apache health` | Checks the service, config, ports 80/443, an HTTP probe of every enabled site, certificate expiry, critical lines in the error log, the 5xx rate, log disk usage, and workers (with `mod_status`). Prints `[ OK ]`, `[WARN]` or `[FAIL]`; exits 0, 1 (warnings) or 2 (failures). |
-| `apache sites` | List virtual hosts with state, type, TLS and target. |
-| `apache add DOMAIN [--template T] [--root DIR] [--to URL] [--www] [--tls] [--email ADDR] [--dry-run]` | Create, enable and reload a site. The config test runs first and the site is removed again if it fails. |
+| `apache health [--strict]` | Checks the service, config, ports 80/443, an HTTP probe of every enabled site, certificate expiry, critical lines in the error log, the 5xx rate, log disk usage, and workers (with `mod_status`). Prints `[ OK ]`, `[WARN]` or `[FAIL]`; exits 2 on a failure, and 1 on warnings only with `--strict`. |
+| `apache sites` (or `list`) | List virtual hosts with state, type, TLS and target. |
+| `apache add DOMAIN [--static [DIR] \| --proxy URL \| --redirect URL] [--www] [--ssl --email ADDR] [--dry-run]` | Create, enable and reload a site. The config test runs first and the site is removed again if it fails. |
 | `apache edit DOMAIN [--no-reload]` | Open the file in `$EDITOR` (default `vi`). The old version is backed up, and restored if the new one fails the config test; the rejected edit is kept next to the backup. |
 | `apache rm DOMAIN [--yes] [--dry-run]` | Back up and delete a site. The document root is never touched. Asks unless `--yes`. |
 | `apache enable DOMAIN`, `apache disable DOMAIN` | Switch a site on or off without deleting it. Rolled back if the config test fails. |
@@ -50,10 +50,12 @@ On Homebrew, add `IncludeOptional conf.d/*.conf` to `httpd.conf` once.
 | `apache cert get DOMAIN --email ADDR [--staging] [--dry-run]` | Obtain a certificate with `certbot --apache`. |
 | `apache cert renew [--dry-run]` | `certbot renew`, then test and reload. With `--dry-run`, certbot's own simulation. |
 | `apache logs [DOMAIN] [access\|error] [-n N] [-f]` | Tail the main or a site's log. |
-| `apache logs summary [DOMAIN] [-n LINES]` | Counts of 2xx/3xx/4xx/5xx and the top failing URLs. |
+| `apache logs [DOMAIN] --summary [-n LINES]` (or `logs summary`) | Counts of 2xx/3xx/4xx/5xx and the top failing URLs. |
+| `apache show DOMAIN` | Print a site's config file. |
+| `apache backups [DOMAIN]`, `apache restore ID\|latest [DOMAIN]` | List saved configs (made by `edit`, `rm`), or put one back; checked and rolled back like any change. |
 | `apache templates [show NAME [DOMAIN]]` | List or preview the templates. |
 
-Templates for `apache add`: `static` (default, serves a document root, default
+Templates for `apache add` (also spelled `--template NAME`, `--root DIR`, `--to URL`; `--tls` is a synonym of `--ssl`): `static` (default, serves a document root, default
 `/var/www/DOMAIN/public`), `proxy` (reverse proxy, `--to` defaults to
 `http://127.0.0.1:3000`, enables `mod_proxy` on Debian) and `redirect`
 (permanent redirect, needs `--to`). Domain names are validated before anything
@@ -87,10 +89,12 @@ hook add apache:cert-expiring warn_cert
 | `APACHE_PIDFILE` | PID file used to tell whether Apache runs when not using systemd. |
 | `APACHE_LE_DIR` | Let's Encrypt `live` directory, default `/etc/letsencrypt/live`. |
 | `APACHE_CERTBOT`, `APACHE_CURL` | Programs to use instead of `certbot` and `curl`. |
+| `APACHE_PORT`, `APACHE_PORT_TLS` | Ports `health` expects Apache to listen on; default 80 and 443. |
 | `APACHE_CERT_EMAIL` | Default email for `cert get`. |
 | `APACHE_CERT_WARN_DAYS` | Warn when a certificate has fewer days left; default 21. |
 
 Backups are kept in `$INTENTSHELL_HOME/apache/backups`.
 
-Not included yet: security header and TLS version checks, load balancing
-(`mod_proxy_balancer`) and rate limiting or IP blocking.
+Not included yet: security header and TLS version audits, load balancing
+(`mod_proxy_balancer`), rate limiting and IP blocking, and automatic `sudo`
+(run `ish` as root instead). The separate nginx module offers some of these.

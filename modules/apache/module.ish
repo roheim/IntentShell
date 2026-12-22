@@ -369,14 +369,19 @@ fn _apache_ensure_proxy_modules()
 end
 
 fn apache_cmd_add(domain, a2, a3, a4, a5, a6, a7, a8)
-  if ! _apache_valid_domain "$domain" then echo "usage: apache add DOMAIN [--template static|proxy|redirect] [--root DIR] [--to URL] [--www] [--tls] [--email ADDR] [--dry-run]"; return 2 end
+  if ! _apache_valid_domain "$domain" then echo "usage: apache add DOMAIN [--static [DIR] | --proxy URL | --redirect URL] [--www] [--ssl --email ADDR] [--dry-run]"; return 2 end
   dry=0; tpl=static; root=""; to=""; www=0; tls=0; email=""
   shift
   while test $# -gt 0 do
     a=$1
     if test "$a" = --dry-run then dry=1
     elif test "$a" = --www then www=1
-    elif test "$a" = --tls then tls=1
+    elif test "$a" = --tls || test "$a" = --ssl then tls=1
+    elif test "$a" = --static then
+      tpl=static
+      if test -n "$2" && ! echo "$2" | grep -q '^-' then shift; root=$1 end
+    elif test "$a" = --proxy then shift; tpl=proxy; to=$1
+    elif test "$a" = --redirect then shift; tpl=redirect; to=$1
     elif test "$a" = --template then shift; tpl=$1
     elif test "$a" = --root then shift; root=$1
     elif test "$a" = --to then shift; to=$1
@@ -495,6 +500,50 @@ fn apache_cmd_toggle(action, domain, a3)
   end
   echo "apache: ${action}d $domain"
   hook run apache:changed $action $domain
+end
+
+fn apache_cmd_show(domain)
+  conf=$(_apache_conf $domain)
+  if test -z "$conf" then echo "apache: no such site: $domain"; return 1 end
+  echo "# $conf"
+  cat "$conf"
+end
+
+fn apache_cmd_backups(domain)
+  bak=$(_apache_bakdir)
+  n=0
+  for f in $bak/*.conf do
+    if test -f "$f" then
+      b=$(basename "$f" .conf)
+      if test -z "$domain" || echo "$b" | grep -q "^$domain\."; then echo "$b"; n=1 end
+    end
+  end
+  if test "$n" = 0 then echo "apache: no backups yet"; end
+end
+
+# apache restore BACKUP|latest [DOMAIN]: put a backed-up config back (checked, rolled back on failure).
+fn apache_cmd_restore(id, domain)
+  bak=$(_apache_bakdir)
+  if test "$id" = latest then
+    if test -z "$domain" then echo "usage: apache restore latest DOMAIN"; return 2 end
+    id=$(basename "$(ls -1t $bak/$domain.*.conf 2>/dev/null | head -1)" .conf)
+  end
+  if test -z "$id" || ! test -f "$bak/$id.conf" then echo "apache: no such backup: $id (see: apache backups)"; return 1 end
+  d=$(echo "$id" | sed -E 's/\.[0-9]{8}-[0-9]{6}.*$//')
+  if test -z "$d" then echo "apache: cannot tell the domain of backup $id"; return 1 end
+  conf=$APACHE_AVAIL/$d.conf
+  old=""
+  if test -f "$conf" then old=$(mktemp); cp "$conf" "$old" end
+  cp "$bak/$id.conf" "$conf"
+  _apache_enable $d
+  if ! _apache_apply then
+    echo "apache: configuration test failed; undoing the restore of $d"
+    if test -n "$old" then cp "$old" "$conf"; rm -f "$old" else _apache_disable $d; rm -f "$conf" end
+    return 1
+  end
+  if test -n "$old" then rm -f "$old" end
+  echo "apache: restored $d from $id"
+  hook run apache:changed restore $d
 end
 
 fn _apache_site_row(d, f)
@@ -646,7 +695,7 @@ fn apache_cmd_logs(a1, a2, a3, a4, a5, a6)
   domain=""; kind=access; n=50; follow=0; summary=0
   while test $# -gt 0 do
     a=$1
-    if test "$a" = summary then summary=1
+    if test "$a" = summary || test "$a" = --summary then summary=1
     elif test "$a" = access || test "$a" = error then kind=$a
     elif test "$a" = -n || test "$a" = --lines then shift; n=$1
     elif test "$a" = -f || test "$a" = --follow then follow=1
@@ -684,8 +733,9 @@ fn _apache_h_ports()
   if which ss >/dev/null 2>&1 then l=$(ss -ltn 2>/dev/null)
   elif which lsof >/dev/null 2>&1 then l=$(lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null)
   else _apache_h_ok "port check skipped (no ss or lsof)"; return 0 end
-  if echo "$l" | grep -qE '[:.]80( |$)' then _apache_h_ok "listening on port 80" else _apache_h_warn "nothing listening on port 80" end
-  if echo "$l" | grep -qE '[:.]443( |$)' then _apache_h_ok "listening on port 443" else _apache_h_warn "nothing listening on port 443 (fine without TLS sites)" end
+  for port in ${APACHE_PORT:-80} ${APACHE_PORT_TLS:-443} do
+    if echo "$l" | grep -qE "[:.]$port( |\$)" then _apache_h_ok "listening on port $port" else _apache_h_warn "nothing listening on port $port" end
+  end
 end
 
 fn _apache_h_probe(d, f)
@@ -750,7 +800,7 @@ fn _apache_h_workers()
   if test -n "$m" then _apache_h_ok "MPM: $m" end
 end
 
-fn apache_cmd_health()
+fn apache_cmd_health(a1)
   out=$(mktemp)
   echo -n "" > "$out"
   for chk in _apache_h_service _apache_h_config _apache_h_ports do
@@ -766,7 +816,7 @@ fn apache_cmd_health()
   rm -f "$out"
   echo "health: $nok ok, $nw warnings, $nf failures"
   if test "$nf" -gt 0 then return 2 end
-  if test "$nw" -gt 0 then return 1 end
+  if test "$nw" -gt 0 && test "$a1" = --strict then return 1 end
   return 0
 end
 
@@ -790,15 +840,18 @@ fn apache_help()
   echo "  apache start|stop|restart|reload [--dry-run]   control the service (config is tested first)"
   echo "  apache status                                  state, version, config and site counts"
   echo "  apache test                                    configtest"
-  echo "  apache health                                  checks: service, config, ports, sites, certs, logs, disk"
+  echo "  apache health [--strict]                       checks: service, config, ports, sites, certs, logs, disk"
   echo "  apache sites                                   list virtual hosts"
-  echo "  apache add DOMAIN [--template static|proxy|redirect] [--root DIR] [--to URL] [--www] [--tls] [--email A] [--dry-run]"
+  echo "  apache add DOMAIN [--static [DIR] | --proxy URL | --redirect URL] [--www] [--ssl --email A] [--dry-run]"
+  echo "      (same as --template static|proxy|redirect with --root DIR / --to URL; --tls is a synonym of --ssl)"
+  echo "  apache show DOMAIN                             print a site's config"
+  echo "  apache backups [DOMAIN] | restore ID|latest [DOMAIN]   list or restore saved configs"
   echo "  apache edit DOMAIN [--no-reload]               edit in \$EDITOR; rolled back if the config test fails"
   echo "  apache rm DOMAIN [--yes] [--dry-run]           remove (backed up)"
   echo "  apache enable|disable DOMAIN [--dry-run]       switch a site on or off without deleting it"
   echo "  apache cert [status]|get DOMAIN|renew          Let's Encrypt via certbot; warns before expiry"
   echo "  apache logs [DOMAIN] [access|error] [-n N] [-f]   tail logs"
-  echo "  apache logs summary [DOMAIN] [-n LINES]        2xx/3xx/4xx/5xx counts and top failing URLs"
+  echo "  apache logs [DOMAIN] --summary [-n LINES]      2xx/3xx/4xx/5xx counts and top failing URLs"
   echo "  apache templates [show NAME [DOMAIN]]          list or preview templates"
   echo "  info apache                                    facts for scripts and prompts"
 end
@@ -809,10 +862,13 @@ fn apache(sub, a1, a2, a3, a4, a5, a6, a7)
   if test "$sub" = start || test "$sub" = stop || test "$sub" = restart || test "$sub" = reload then apache_cmd_service $sub $a1 $a2
   elif test "$sub" = status then apache_cmd_status
   elif test "$sub" = test || test "$sub" = configtest then apache_cmd_test
-  elif test "$sub" = health then apache_cmd_health
+  elif test "$sub" = health then apache_cmd_health $a1
   elif test "$sub" = sites || test "$sub" = list then apache_cmd_sites
   elif test "$sub" = add then apache_cmd_add $a1 $a2 $a3 $a4 $a5 $a6 $a7
   elif test "$sub" = edit then apache_cmd_edit $a1 $a2 $a3
+  elif test "$sub" = show then apache_cmd_show $a1
+  elif test "$sub" = backups then apache_cmd_backups $a1
+  elif test "$sub" = restore then apache_cmd_restore $a1 $a2
   elif test "$sub" = rm || test "$sub" = remove then apache_cmd_rm $a1 $a2 $a3
   elif test "$sub" = enable || test "$sub" = disable then apache_cmd_toggle $sub $a1 $a2
   elif test "$sub" = cert then apache_cmd_cert $a1 $a2 $a3 $a4 $a5 $a6
