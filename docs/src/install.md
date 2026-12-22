@@ -27,8 +27,8 @@ holds `ish.exe`, the licence and the README (the CI workflow publishes the same
 zip as a build artifact). Unzip it somewhere and add that folder to `PATH`.
 
 ```powershell
-Expand-Archive ish-0.3.0-windows-x86_64.zip -DestinationPath $env:LOCALAPPDATA\ish
-[Environment]::SetEnvironmentVariable("Path", "$env:Path;$env:LOCALAPPDATA\ish\ish-0.3.0-windows-x86_64", "User")
+Expand-Archive ish-0.4.0-windows-x86_64.zip -DestinationPath $env:LOCALAPPDATA\ish
+[Environment]::SetEnvironmentVariable("Path", "$env:Path;$env:LOCALAPPDATA\ish\ish-0.4.0-windows-x86_64", "User")
 ```
 
 Differences from Linux and macOS: Unix tools such as `ls` and `grep` are not
@@ -44,7 +44,7 @@ and `reg delete`. You can also run the Linux package inside WSL2.
 binary, the licence, the README and the man pages.
 
 ```console
-$ tar -xzf ish-0.3.0-macos-arm64.tar.gz
+$ tar -xzf ish-0.4.0-macos-arm64.tar.gz
 $ sudo install -m 0755 ish /usr/local/bin/ish
 $ sudo install -d /usr/local/share/man/man1 /usr/local/share/man/man5 /usr/local/share/man/man7
 $ sudo install -m 0644 man/man1/*.1 /usr/local/share/man/man1/
@@ -67,10 +67,10 @@ One spec file covers all three families. After building (see
 
 ```console
 # Fedora, RHEL, Rocky, AlmaLinux, CentOS Stream
-$ sudo dnf install dist/rpm/fedora/rpms/intentshell-*.x86_64.rpm
+$ sudo dnf install dist/rpm/fedora-44/rpms/intentshell-*.x86_64.rpm
 
 # SLES, openSUSE
-$ sudo zypper install dist/rpm/sles/rpms/intentshell-*.x86_64.rpm
+$ sudo zypper install dist/rpm/sles-15.6/rpms/intentshell-*.x86_64.rpm
 ```
 
 The package installs `/usr/bin/ish`, the man pages, the licence and the README,
@@ -122,7 +122,7 @@ safer start: most terminal emulators let you set the command to run.
 
 ```console
 $ ish --version
-intentshell 0.3.0
+intentshell 0.4.0
 $ ish -c 'echo hello from $0'
 hello from intentshell
 $ man ish

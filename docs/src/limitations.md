@@ -3,7 +3,7 @@
 `ish` looks like `sh` and `bash` for everyday command lines, but it is a
 different, smaller language. This page lists what differs, so that you can
 tell a deliberate design choice from a gap. Everything here is true of version
-0.3.0.
+0.4.0.
 
 ## Deliberate differences
 

@@ -1,3 +1,10 @@
+intentshell (0.4.0-1) unstable; urgency=medium
+
+  * Update to 0.4.0: Arch Linux packaging, distro/release selector for
+    build-rpm.sh, push.sh release helper.
+
+ -- roheim <297956+roheim@users.noreply.github.com>  Tue, 22 Dec 2026 13:00:00 +0000
+
 intentshell (0.3.0-1) unstable; urgency=medium
 
   * Update to 0.3.0: Windows port.

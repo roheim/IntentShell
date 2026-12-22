@@ -5,9 +5,9 @@
 #
 # Targets (default: all of them):
 #   macos    native release build on a Mac via ./build-macos.sh -> dist/macos/ish-<version>-macos-<arch>.tar.gz
-#   fedora   RPMs built in a Docker Fedora 44 container -> dist/rpm/fedora/rpms/
-#   rhel     RPMs built in an AlmaLinux 9 container -> dist/rpm/rhel/rpms/
-#   sles     RPMs built in an openSUSE Leap 15.6 container -> dist/rpm/sles/rpms/
+#   fedora   RPMs built in a Docker Fedora 44 container -> dist/rpm/fedora-44/rpms/
+#   rhel     RPMs built in an AlmaLinux 9 container -> dist/rpm/rhel-9/rpms/
+#   sles     RPMs built in an openSUSE Leap 15.6 container -> dist/rpm/sles-15.6/rpms/
 #   deb      one .deb for Debian 12+, Ubuntu 22.04+ and Linux Mint 21+ (built on Ubuntu 22.04
 #            in Docker) -> dist/deb/compat/debs/
 #   debian   .deb built on Debian 13 (only needed if you want a distro-native build)
@@ -79,7 +79,8 @@ build_rpm() {
         printf '%swarning:%s uncommitted changes are NOT included (RPMs use git archive HEAD)\n' "$Y" "$N"
     fi
     OUT=$DIST/rpm "$ROOT/packaging/rpm/build-rpm.sh" --target "$1" || return 1
-    ARTIFACT="$DIST/rpm/$1/rpms/"
+    case $1 in fedora) _rel=44 ;; rhel) _rel=9 ;; sles) _rel=15.6 ;; esac
+    ARTIFACT="$DIST/rpm/$1-$_rel/rpms/"
 }
 
 build_deb() {

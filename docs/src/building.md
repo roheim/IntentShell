@@ -52,9 +52,9 @@ $ ./build.sh --list                # what can run on this machine
 | Target | Output | Built where |
 |---|---|---|
 | `macos` | `dist/macos/ish-<version>-macos-<arch>.tar.gz` | natively on a Mac with Rust |
-| `fedora` | `dist/rpm/fedora/rpms/` | Fedora 44 container |
-| `rhel` | `dist/rpm/rhel/rpms/` | AlmaLinux 9 container |
-| `sles` | `dist/rpm/sles/rpms/` | openSUSE Leap 15.6 container |
+| `fedora` | `dist/rpm/fedora-44/rpms/` | Fedora 44 container |
+| `rhel` | `dist/rpm/rhel-9/rpms/` | AlmaLinux 9 container |
+| `sles` | `dist/rpm/sles-15.6/rpms/` | openSUSE Leap 15.6 container |
 | `deb` | `dist/deb/compat/debs/` | Ubuntu 22.04 container; installs on Debian 12+, Ubuntu 22.04+, Mint 21+ |
 | `debian`, `ubuntu` | `dist/deb/<target>/debs/` | distro-native builds, opt-in |
 | `arch` | `dist/arch/pkgs/` | archlinux container (`makepkg`); for Arch, Manjaro, EndeavourOS |
@@ -66,9 +66,18 @@ HEAD`, so **commit first**; uncommitted changes are not included.
 ## RPM packages
 
 ```console
-$ packaging/rpm/build-rpm.sh --target fedora     # or rhel, sles, host
-$ sudo dnf install dist/rpm/fedora/rpms/intentshell-*.x86_64.rpm
+$ packaging/rpm/build-rpm.sh fedora              # or rhel, sles, host
+$ packaging/rpm/build-rpm.sh rhel:8 rhel:9       # several releases in one go
+$ packaging/rpm/build-rpm.sh sles:tumbleweed     # DISTRO:RELEASE picks the release
+$ packaging/rpm/build-rpm.sh                     # on a terminal: a menu
+$ packaging/rpm/build-rpm.sh --list              # distros, default releases, images
+$ sudo dnf install dist/rpm/fedora-44/rpms/intentshell-*.x86_64.rpm
 ```
+
+Defaults are `fedora:44`, `rhel:9` (AlmaLinux) and `sles:15.6` (openSUSE Leap);
+`all` builds each default. `--target DISTRO[:RELEASE]` still works, and
+`--no-check` skips `cargo test` in `%check`. Output goes to
+`dist/rpm/<distro>-<release>/rpms/`.
 
 One spec file, `packaging/rpm/intentshell.spec`, serves all RPM distributions.
 Inside the container the script installs `rpm-build cargo rust gcc`, vendors the
@@ -108,6 +117,19 @@ runs as an unprivileged user in the container. Override the image with
 `docs/github-workflow.yml.example` are ready-made GitHub Actions workflows. Copy
 them to `.github/workflows/` to enable them.
 
+## Publishing: push.sh
+
+Sandboxed Claude sessions can push `claude/*` branches but not `master` or tags.
+`push.sh` runs from your own checkout and does the rest: it merges pending
+`claude/*` branches into `master`, tags `v<Cargo version>`, and pushes after
+asking you. It never force-pushes and never moves an existing tag.
+
+```console
+$ ./push.sh --dry-run --merge-all --tag   # preview, changes nothing
+$ ./push.sh --merge-all --tag             # merge, tag, confirm, push
+$ ./push.sh                               # just push master and new tags
+```
+
 ## Releasing
 
 1. Bump `version` in `Cargo.toml`.
@@ -117,4 +139,4 @@ them to `.github/workflows/` to enable them.
 3. Update the version in the `.TH` line of each man page and in
    `docs/book.toml`'s text if it appears there. `docs/check-docs.sh` checks the
    man pages.
-4. Commit, then `./build.sh`.
+4. Commit, then `./build.sh`, then `./push.sh --tag` to publish.

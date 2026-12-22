@@ -114,8 +114,8 @@ What differs: there are no Unix tools unless you install them (`ls`, `cat`, `gre
 ### Install from RPM (Fedora 44, RHEL-family, SUSE)
 
 ```bash
-packaging/rpm/build-rpm.sh --target fedora   # or rhel, sles
-sudo dnf install dist/rpm/fedora/rpms/intentshell-*.x86_64.rpm   # zypper in on SUSE
+packaging/rpm/build-rpm.sh fedora   # or rhel, sles, rhel:8, sles:tumbleweed, all (no argument: menu)
+sudo dnf install dist/rpm/fedora-44/rpms/intentshell-*.x86_64.rpm   # zypper in on SUSE
 ```
 
 The RPM also installs the man pages (`man ish`). See [`packaging/rpm/README.md`](packaging/rpm/README.md) for details.
