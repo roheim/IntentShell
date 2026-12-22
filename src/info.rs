@@ -1,16 +1,20 @@
 //! System information providers: the data behind the `info` builtin.
 //!
 //! A provider is a named source of `key=value` facts. Built-in providers
-//! (`os`, `cpu`, `memory`, `load`, `uptime`, `procs`, `disk`) read the
+//! (`os`, `cpu`, `memory`, `load`, `uptime`, `procs`, `disk`, plus
+//! `disks`, `cpuperf`, `diskio`, `network`, `thermal`, `battery`, `services`,
+//! `updates`, `logins`, `containers`, `gpu`) read the
 //! platform through `crate::sysinfo`. Modules can add their own with
 //! `info register NAME FUNCTION`: the function prints `key=value` lines and
 //! those become the provider's facts. Rust code can call [`get`] directly.
 //!
 //! Conventions: keys ending in `_bytes` are integer byte counts, keys ending
-//! in `_pct` are percentages.
+//! in `_pct` are percentages, `_per_sec` are rates measured over a short sample
+//! (`INTENTSHELL_INFO_SAMPLE_MS`, default 250), `_c` degrees Celsius.
 
 use crate::shell::Shell;
 use crate::sysinfo::{self, Kv};
+use crate::{sysextra, sysperf};
 use crate::table::{format_bytes, Table};
 
 pub const BUILTIN: &[(&str, &str)] = &[
@@ -21,6 +25,17 @@ pub const BUILTIN: &[(&str, &str)] = &[
     ("uptime", "time since boot"),
     ("procs", "process count and the busiest process"),
     ("disk", "usage of the root file system"),
+    ("disks", "space on every mounted file system, in bytes"),
+    ("cpuperf", "CPU utilisation in total and per core, clock speed"),
+    ("diskio", "disk throughput, IOPS, latency and busy time"),
+    ("network", "interfaces, addresses, traffic rates, listening ports"),
+    ("thermal", "temperatures and fan speeds"),
+    ("battery", "charge, state and health of the battery"),
+    ("services", "failed or stopped system services"),
+    ("updates", "pending package updates and reboot required"),
+    ("logins", "signed-in users and failed login attempts"),
+    ("containers", "running Docker or Podman containers and their usage"),
+    ("gpu", "GPU load and memory"),
 ];
 
 #[derive(Debug, Clone)]
@@ -49,6 +64,17 @@ pub fn collect(shell: &mut Shell, name: &str) -> Result<Kv, String> {
         "uptime" => sysinfo::uptime_facts(),
         "procs" => sysinfo::proc_facts(),
         "disk" => sysinfo::disk_facts(),
+        "disks" => sysperf::disks_facts(),
+        "cpuperf" => sysperf::cpuperf_facts(),
+        "diskio" => sysperf::diskio_facts(),
+        "network" => sysextra::network_facts(),
+        "thermal" => sysextra::thermal_facts(),
+        "battery" => sysextra::battery_facts(),
+        "services" => sysextra::services_facts(),
+        "updates" => sysextra::updates_facts(),
+        "logins" => sysextra::logins_facts(),
+        "containers" => sysextra::containers_facts(),
+        "gpu" => sysextra::gpu_facts(),
         _ => {
             let entry = shell.providers.get(name).cloned().ok_or_else(|| {
                 format!("unknown provider '{name}' (run `info` to list them)")
@@ -110,6 +136,11 @@ fn display_value(k: &str, v: &str) -> String {
     if k.ends_with("_bytes") {
         if let Ok(n) = v.parse::<u64>() {
             return format_bytes(n);
+        }
+    }
+    if k.ends_with("_bytes_per_sec") {
+        if let Ok(n) = v.parse::<u64>() {
+            return format!("{}/s", format_bytes(n));
         }
     }
     if k.ends_with("_pct") {

@@ -772,6 +772,9 @@ fn builtin_info_providers_return_sane_facts() {
     for name in ["procs", "disk", "load"] {
         let _ = intentshell::info::collect(&mut shell, name); // may legitimately fail in sandboxes
     }
+    for name in ["disks", "cpuperf", "diskio", "network", "thermal", "battery", "services", "updates", "logins", "containers", "gpu"] {
+        let _ = intentshell::info::collect(&mut shell, name); // depend on host tools and hardware; must not panic
+    }
     assert!(intentshell::builtins::is_builtin("info") && intentshell::builtins::is_builtin("hook") && intentshell::builtins::is_builtin("module"));
 }
 
@@ -852,4 +855,39 @@ fn user_modules_shadow_system_ones_and_system_config_loads_first() {
     assert_eq!(shell.get_var("SYSCFG").as_deref(), Some("1"));
     assert_eq!(shell.get_var("SYSONLY").as_deref(), Some("1"));
     assert_eq!(shell.get_var("WHICH").as_deref(), Some("user"));
+}
+
+#[test]
+fn info_performance_providers_are_listed_and_consistent() {
+    let mut shell = Shell::new(false);
+    std::env::set_var("INTENTSHELL_INFO_SAMPLE_MS", "50");
+    let listed = out(&mut shell, "info --json");
+    for name in ["disks", "cpuperf", "diskio", "network", "thermal", "battery", "services", "updates", "logins", "containers", "gpu"] {
+        assert!(listed.contains(&format!("\"{name}\"")), "{name} not listed");
+        assert!(intentshell::info::is_builtin(name));
+    }
+    // existing keys are unchanged
+    for key in ["cpu.count", "cpu.model", "disk.mount", "disk.size"] {
+        let _ = intentshell::info::get(&mut shell, key);
+    }
+    if let Ok(d) = intentshell::info::collect(&mut shell, "disks") {
+        let get = |k: &str| d.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        let total: u64 = get("total_bytes").unwrap().parse().unwrap();
+        let used: u64 = get("used_bytes").unwrap().parse().unwrap();
+        assert!(total > 0 && used <= total);
+        assert!(get("mount0_path").is_some());
+    }
+    if cfg!(target_os = "linux") {
+        let cpus: usize = intentshell::info::get(&mut shell, "cpu.count").unwrap().parse().unwrap();
+        let f = intentshell::info::collect(&mut shell, "cpuperf").unwrap();
+        let total: f64 = f.iter().find(|(k, _)| k == "util_pct").unwrap().1.parse().unwrap();
+        assert!((0.0..=100.0).contains(&total));
+        let cores = f.iter().filter(|(k, _)| k.starts_with("cpu") && k.ends_with("_pct")).count();
+        assert!(cores >= 1 && cores <= cpus.max(1) * 2, "per-core keys: {cores}");
+        assert!(intentshell::info::get(&mut shell, "diskio.read_iops").is_ok());
+        assert!(intentshell::info::get(&mut shell, "network.interfaces").is_ok());
+    }
+    // they are usable from scripts
+    assert_eq!(intentshell::exec::eval_script(&mut shell, "x=$(info cpuperf.util_pct)"), 0);
+    std::env::remove_var("INTENTSHELL_INFO_SAMPLE_MS");
 }

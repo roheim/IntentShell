@@ -105,6 +105,15 @@ Built-in providers live in `src/info.rs` (dispatch) and `src/sysinfo.rs`
 unit-tested without a real machine. Providers that only a module needs belong
 in that module (`info register`).
 
+Space and performance providers (`disks`, `cpuperf`, `diskio`) are in
+`src/sysperf.rs`; the others (`network`, `thermal`, `battery`, `services`,
+`updates`, `logins`, `containers`, `gpu`) in `src/sysextra.rs`. Rates are
+measured by reading a kernel counter twice, `sysperf::sample_ms()` apart. To
+add one: write pure parsers plus tests, add the collector, list it in
+`info::BUILTIN` and `info::collect`, and document its keys in
+`docs/src/modules.md` and `man/ish-modules.7`. Never rename or remove an
+existing key; add new ones.
+
 ### Write a module
 
 A module is an `ish` script: `NAME.ish` or `NAME/module.ish` in a module
