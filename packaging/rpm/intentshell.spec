@@ -15,7 +15,7 @@
 %bcond_without check
 
 Name:           intentshell
-Version:        0.2.0
+Version:        0.3.0
 Release:        1%{?dist}
 Summary:        Intent-aware, snapshot-safe, AI-native shell
 
@@ -100,6 +100,9 @@ fi
 %{_mandir}/man7/ish-*.7*
 
 %changelog
+* Tue Dec 22 2026 roheim <297956+roheim@users.noreply.github.com> - 0.3.0-1
+- Update to 0.3.0: Windows port
+
 * Mon Dec 21 2026 roheim <297956+roheim@users.noreply.github.com> - 0.2.0-1
 - Update to 0.2.0: scripting basics, .ish feature tests, RPM packaging, build.sh
 
