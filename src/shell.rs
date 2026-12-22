@@ -99,6 +99,12 @@ pub struct Shell {
     pub modules: Vec<crate::modules::ModuleState>,
     /// The module being loaded right now; things registered meanwhile belong to it.
     pub current_module: Option<String>,
+    /// Per-user module directories, most specific first (see `modules::standard_dirs`).
+    pub user_module_dirs: Vec<PathBuf>,
+    /// System-wide module directories.
+    pub system_module_dirs: Vec<PathBuf>,
+    /// System-wide config directory (`/etc/ish`, `%ProgramData%\\ish`).
+    pub system_dir: Option<PathBuf>,
     /// True while hooks run, so hooks cannot trigger hooks.
     pub in_hook: bool,
 }
@@ -141,7 +147,14 @@ impl Shell {
             modules: Vec::new(),
             current_module: None,
             in_hook: false,
+            user_module_dirs: Vec::new(),
+            system_module_dirs: Vec::new(),
+            system_dir: None,
         };
+        let (user, system, sys_cfg) = crate::modules::standard_dirs(crate::modules::Os::current(), &crate::modules::Env::from_env());
+        shell.user_module_dirs = user;
+        shell.system_module_dirs = system;
+        shell.system_dir = sys_cfg;
 
         // Friendly default aliases
         shell.aliases.insert("ll".to_string(), "files".to_string());

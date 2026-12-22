@@ -21,10 +21,34 @@ script, either
 or
 .IR NAME /module.ish ,
 found in
+in the first of these directories that has the name, so per-user modules
+shadow system-wide ones:
+.TP
+Linux
+.IR $XDG_DATA_HOME/ish/modules " (default " ~/.local/share/ish/modules ),
+then
+.IR /usr/local/share/ish/modules " and " /usr/lib/ish/modules .
+.TP
+macOS
+.IR ~/.local/share/ish/modules " (or " $XDG_DATA_HOME/ish/modules ),
+.IR ~/Library/Application\ Support/ish/modules ,
+then
+.IR /usr/local/share/ish/modules " and " "/Library/Application Support/ish/modules" .
+.TP
+Windows
+.IR %LOCALAPPDATA%\\ish\\modules ,
+then
+.IR %ProgramFiles%\\ish\\modules " and " %ProgramData%\\ish\\modules .
+.PP
 .I $INTENTSHELL_HOME/modules
-or in a directory listed in
-.BR INTENTSHELL_MODULE_PATH .
-The first directory with the name wins.
+and the directories in
+.B INTENTSHELL_MODULE_PATH
+are searched after the per-user directories and before the system-wide ones.
+.BR "module path"
+prints the list, and
+.B module new
+writes to the first per-user directory.
+.PP
 Leading comments
 .RB ( "# description: ..." " and " "# version: ..." )
 are shown by
@@ -44,7 +68,13 @@ Variables it set remain.
 .B module enable
 records the name in
 .IR $INTENTSHELL_HOME/modules.enabled .
-Enabled modules load at startup, after
+An administrator can list modules for every user, one per line, in
+.I /etc/ish/modules.enabled
+.RI ( %ProgramData%\\ish\\modules.enabled
+on Windows), and
+.I /etc/ish/config.intentshell
+runs first in every run.
+Enabled modules load at startup, system-wide ones first, after
 .I config.intentshell
 and before
 .IR ~/.ishrc ,
@@ -185,7 +215,7 @@ lines.
 Built-in providers cannot be replaced.
 .SH EXAMPLE
 .nf
-# ~/.intentshell/modules/sysbar/module.ish
+# ~/.local/share/ish/modules/sysbar/module.ish
 # description: Show load and memory in the prompt
 fn sysbar_update()
   export PROMPT_EXTRA="load $(info load.load1) mem $(info memory.used_pct)%"

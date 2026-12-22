@@ -1,8 +1,9 @@
 //! Modules: user-installed `ish` scripts that extend the shell.
 //!
 //! A module is a plain `ish` script, either `NAME.ish` or `NAME/module.ish`,
-//! found in `$INTENTSHELL_HOME/modules` or in a directory listed in
-//! `INTENTSHELL_MODULE_PATH`. Loading one evaluates it in the running shell,
+//! found in the per-user data directory, `$INTENTSHELL_HOME/modules`, a
+//! directory listed in `INTENTSHELL_MODULE_PATH`, or a system-wide directory
+//! (see [`standard_dirs`]). Loading one evaluates it in the running shell,
 //! exactly as `source` would. What it defines (functions, aliases, hooks, info
 //! providers) is tracked so `module unload` can take it all out again.
 //!
@@ -46,17 +47,123 @@ pub fn valid_name(name: &str) -> bool {
         && !name.contains("..")
 }
 
-/// `$INTENTSHELL_HOME/modules`, then each `INTENTSHELL_MODULE_PATH` entry.
-pub fn search_dirs(shell: &Shell) -> Vec<PathBuf> {
-    let mut dirs = vec![shell.intentshell_home.join("modules")];
-    if let Some(p) = env::var_os("INTENTSHELL_MODULE_PATH") {
-        for d in env::split_paths(&p) {
-            if !d.as_os_str().is_empty() && !dirs.contains(&d) {
-                dirs.push(d);
-            }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Os {
+    Linux,
+    MacOs,
+    Windows,
+}
+
+impl Os {
+    pub fn current() -> Os {
+        if cfg!(windows) {
+            Os::Windows
+        } else if cfg!(target_os = "macos") {
+            Os::MacOs
+        } else {
+            Os::Linux
         }
     }
+}
+
+/// Where the platform keeps things, gathered from the environment.
+#[derive(Debug, Clone, Default)]
+pub struct Env {
+    pub home: Option<PathBuf>,
+    pub xdg_data_home: Option<PathBuf>,
+    pub local_app_data: Option<PathBuf>,
+    pub program_files: Option<PathBuf>,
+    pub program_data: Option<PathBuf>,
+}
+
+impl Env {
+    pub fn from_env() -> Env {
+        let abs = |k: &str| env::var_os(k).map(PathBuf::from).filter(|p| p.is_absolute());
+        Env {
+            home: crate::sys::home_dir(),
+            xdg_data_home: abs("XDG_DATA_HOME"),
+            local_app_data: abs("LOCALAPPDATA"),
+            program_files: abs("ProgramFiles"),
+            program_data: abs("ProgramData"),
+        }
+    }
+}
+
+/// The standard per-user and system-wide module directories, most specific first,
+/// and the system configuration directory (`config.intentshell`, `modules.enabled`).
+///
+/// - Linux: `$XDG_DATA_HOME/ish/modules` (default `~/.local/share/ish/modules`);
+///   system `/usr/local/share/ish/modules`, `/usr/lib/ish/modules`; config `/etc/ish`.
+/// - macOS: `~/.local/share/ish/modules` and `~/Library/Application Support/ish/modules`;
+///   system `/usr/local/share/ish/modules`, `/Library/Application Support/ish/modules`;
+///   config `/etc/ish`.
+/// - Windows: `%LOCALAPPDATA%\ish\modules`; system `%ProgramFiles%\ish\modules`,
+///   `%ProgramData%\ish\modules`; config `%ProgramData%\ish`.
+pub fn standard_dirs(os: Os, e: &Env) -> (Vec<PathBuf>, Vec<PathBuf>, Option<PathBuf>) {
+    let mut user = Vec::new();
+    let mut system = Vec::new();
+    let sys_cfg;
+    match os {
+        Os::Windows => {
+            user.extend(e.local_app_data.iter().map(|d| d.join("ish").join("modules")));
+            system.extend(e.program_files.iter().map(|d| d.join("ish").join("modules")));
+            system.extend(e.program_data.iter().map(|d| d.join("ish").join("modules")));
+            sys_cfg = e.program_data.as_ref().map(|d| d.join("ish"));
+        }
+        _ => {
+            let data = e.xdg_data_home.clone().or_else(|| e.home.as_ref().map(|h| h.join(".local").join("share")));
+            user.extend(data.map(|d| d.join("ish").join("modules")));
+            if os == Os::MacOs {
+                if let Some(h) = &e.home {
+                    let mac = h.join("Library").join("Application Support").join("ish").join("modules");
+                    if !user.contains(&mac) {
+                        user.push(mac);
+                    }
+                    // The plain ~/.local/share location works on macOS too, even with XDG_DATA_HOME set.
+                    let plain = h.join(".local").join("share").join("ish").join("modules");
+                    if !user.contains(&plain) {
+                        user.insert(1.min(user.len()), plain);
+                    }
+                }
+                system.push(PathBuf::from("/usr/local/share/ish/modules"));
+                system.push(PathBuf::from("/Library/Application Support/ish/modules"));
+            } else {
+                system.push(PathBuf::from("/usr/local/share/ish/modules"));
+                system.push(PathBuf::from("/usr/lib/ish/modules"));
+            }
+            sys_cfg = Some(PathBuf::from("/etc/ish"));
+        }
+    }
+    (user, system, sys_cfg)
+}
+
+/// Search order: `$INTENTSHELL_HOME/modules` is checked after the per-user data
+/// directories, then `INTENTSHELL_MODULE_PATH`, then the system-wide directories.
+pub fn search_dirs(shell: &Shell) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut push = |d: PathBuf| {
+        if !d.as_os_str().is_empty() && !dirs.contains(&d) {
+            dirs.push(d);
+        }
+    };
+    for d in &shell.user_module_dirs {
+        push(d.clone());
+    }
+    push(shell.intentshell_home.join("modules"));
+    if let Some(p) = env::var_os("INTENTSHELL_MODULE_PATH") {
+        for d in env::split_paths(&p) {
+            push(d);
+        }
+    }
+    for d in &shell.system_module_dirs {
+        push(d.clone());
+    }
     dirs
+}
+
+/// The directory `module new` writes to: the first per-user directory.
+pub fn new_module_dir(shell: &Shell) -> PathBuf {
+    shell.user_module_dirs.first().cloned().unwrap_or_else(|| shell.intentshell_home.join("modules"))
 }
 
 fn entry_in(dir: &Path, name: &str) -> Option<PathBuf> {
@@ -119,13 +226,23 @@ fn enabled_file(shell: &Shell) -> PathBuf {
     shell.intentshell_home.join("modules.enabled")
 }
 
-pub fn enabled(shell: &Shell) -> Vec<String> {
-    fs::read_to_string(enabled_file(shell))
+fn read_names(path: &Path) -> Vec<String> {
+    fs::read_to_string(path)
         .unwrap_or_default()
         .lines()
         .map(|l| l.trim().to_string())
         .filter(|l| valid_name(l))
         .collect()
+}
+
+/// Modules enabled for this user (`$INTENTSHELL_HOME/modules.enabled`).
+pub fn enabled(shell: &Shell) -> Vec<String> {
+    read_names(&enabled_file(shell))
+}
+
+/// Modules enabled system-wide (`<system dir>/modules.enabled`, e.g. `/etc/ish`).
+pub fn system_enabled(shell: &Shell) -> Vec<String> {
+    shell.system_dir.as_ref().map(|d| read_names(&d.join("modules.enabled"))).unwrap_or_default()
 }
 
 pub fn set_enabled(shell: &Shell, name: &str, on: bool) -> std::io::Result<()> {
@@ -268,8 +385,14 @@ pub fn autoload(shell: &mut Shell) {
     if env::var("INTENTSHELL_MODULES").is_ok_and(|v| matches!(v.to_lowercase().as_str(), "0" | "false" | "off")) {
         return;
     }
-    for name in enabled(shell) {
-        let path = find(shell, &name).unwrap_or_else(|| shell.intentshell_home.join("modules").join(&name));
+    let mut names = system_enabled(shell);
+    for n in enabled(shell) {
+        if !names.contains(&n) {
+            names.push(n);
+        }
+    }
+    for name in names {
+        let path = find(shell, &name).unwrap_or_else(|| new_module_dir(shell).join(&name));
         let status = match load(shell, &name, true) {
             Ok(Loaded::Fresh(0)) => RcStatus::Loaded,
             Ok(Loaded::Fresh(c)) => RcStatus::Failed(c),
@@ -311,7 +434,7 @@ fn scaffold(shell: &Shell, name: &str) -> Result<PathBuf, String> {
         return Err(format!("module '{name}' already exists"));
     }
     let ident = name.replace('-', "_");
-    let dir = shell.intentshell_home.join("modules").join(name);
+    let dir = new_module_dir(shell).join(name);
     fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let file = dir.join("module.ish");
     let body = TEMPLATE.replace("NAME_", &format!("{ident}_")).replace("info register NAME ", &format!("info register {ident} ")).replace("`info NAME`", &format!("`info {ident}`")).replace("`module load NAME`", &format!("`module load {name}`")).replace("`module enable NAME`", &format!("`module enable {name}`"));

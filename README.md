@@ -42,7 +42,7 @@ IntentShell combines seamless POSIX/Unix command passthrough with a built-in saf
   - Themes recolor the prompt, syntax highlighting, risk labels, explain output and tables; `NO_COLOR` still disables everything. Uses 24-bit color when `COLORTERM=truecolor`, else the 256-color palette.
 
 - **Modules, Hooks and System Info (`module`, `hook`, `info`)**
-  - Modules are plain `ish` scripts in `~/.intentshell/modules/`: `module new NAME`, `module load NAME`, `module enable NAME` (load at startup), `module unload NAME`. They run with your privileges like `~/.ishrc`; nothing is downloaded, nothing loads unless enabled. See the safety notes in the docs.
+  - Modules are plain `ish` scripts kept in `~/.local/share/ish/modules/` (macOS also `~/Library/Application Support/ish/modules/`, Windows `%LOCALAPPDATA%\ish\modules\`) or system-wide in `/usr/local/share/ish/modules/` (`%ProgramFiles%\ish\modules\`): `module new NAME`, `module load NAME`, `module enable NAME` (load at startup), `module unload NAME`. They run with your privileges like `~/.ishrc`; nothing is downloaded, nothing loads unless enabled, per user (`module enable`, `module load` in your rc) or system-wide (`/etc/ish/modules.enabled`, `/etc/ish/config.intentshell`). See the safety notes in the docs.
   - Hooks let modules react to the core: `hook add chdir my_fn` (events: `startup`, `prompt`, `preexec`, `postexec`, `chdir`, `exit`).
   - `info` reads system facts (`os`, `cpu`, `memory`, `load`, `uptime`, `procs`, `disk`) as a table, `--json`, or one bare value (`info memory.used_pct`); modules add providers with `info register`.
 

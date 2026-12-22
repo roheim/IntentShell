@@ -42,6 +42,13 @@ Modules turned on with
 they load right after
 .IR config.intentshell .
 .TP
+.I /etc/ish/config.intentshell
+System-wide settings, run first in every run
+.RI ( %ProgramData%\\ish\\config.intentshell
+on Windows).
+.I /etc/ish/modules.enabled
+lists modules to load for every user.
+.TP
 .I $HOME/.ish_profile
 Interactive login shells only.
 .TP
@@ -210,8 +217,8 @@ Setting it makes
 select Ollama when no other provider is configured.
 .TP
 .B INTENTSHELL_MODULE_PATH
-Extra directories searched for modules, after
-.IR $INTENTSHELL_HOME/modules .
+Extra directories searched for modules, after the per-user
+module directories and before the system-wide ones.
 Separated by colons, or semicolons on Windows.
 See
 .BR ish\-modules (7).

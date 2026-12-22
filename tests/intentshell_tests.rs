@@ -481,6 +481,7 @@ fn rc_fixture(tag: &str) -> std::path::PathBuf {
 fn rc_order(home: &std::path::Path, interactive: bool, opts: intentshell::rc::RcOptions) -> String {
     let mut shell = Shell::new(interactive);
     shell.intentshell_home = home.join("state");
+    isolate(&mut shell, &home.join("state"));
     intentshell::rc::load_from(&mut shell, &opts, Some(home), Some(&home.join(".config")));
     shell.get_var("ORDER").unwrap_or_default().trim().to_string()
 }
@@ -539,10 +540,18 @@ fn rc_flags_and_builtin_via_binary() {
 
 // ---- modules, hooks and info providers ------------------------------------
 
+/// Point every module/system location into `home` so nothing on the real machine is read.
+fn isolate(shell: &mut Shell, home: &std::path::Path) {
+    shell.user_module_dirs = vec![home.join("modules")];
+    shell.system_module_dirs = Vec::new();
+    shell.system_dir = None;
+}
+
 fn module_shell(tag: &str) -> (Shell, std::path::PathBuf) {
     let home = make_temp_dir(tag);
     let mut shell = Shell::new(false);
     shell.intentshell_home = home.clone();
+    isolate(&mut shell, &home);
     (shell, home)
 }
 
@@ -628,6 +637,7 @@ fn enabled_modules_autoload_between_config_and_ishrc() {
 
     let mut shell = Shell::new(true);
     shell.intentshell_home = state.clone();
+    isolate(&mut shell, &state);
     intentshell::rc::load_from(&mut shell, &RcOptions::default(), Some(&home), Some(&home.join(".config")));
     let kinds: Vec<(&str, String)> = shell.rc_report.iter().filter(|e| e.kind == "module").map(|e| (e.kind, e.status.label())).collect();
     assert_eq!(kinds, vec![("module", "loaded".to_string()), ("module", "not found".to_string())]);
@@ -781,4 +791,65 @@ fn custom_providers_cannot_shadow_builtins() {
     assert_eq!(eval_script(&mut shell, "info mine"), 1);
     assert_eq!(eval_script(&mut shell, "info"), 0);
     assert_eq!(eval_script(&mut shell, "info a b c"), 2);
+}
+
+#[test]
+fn standard_module_dirs_per_platform() {
+    use intentshell::modules::{standard_dirs, Env, Os};
+    use std::path::PathBuf as P;
+    let home = P::from("/home/u");
+    let e = Env { home: Some(home.clone()), ..Default::default() };
+
+    let (user, system, cfg) = standard_dirs(Os::Linux, &e);
+    assert_eq!(user, vec![P::from("/home/u/.local/share/ish/modules")]);
+    assert_eq!(system, vec![P::from("/usr/local/share/ish/modules"), P::from("/usr/lib/ish/modules")]);
+    assert_eq!(cfg, Some(P::from("/etc/ish")));
+    let xdg = Env { xdg_data_home: Some(P::from("/data")), ..e.clone() };
+    assert_eq!(standard_dirs(Os::Linux, &xdg).0, vec![P::from("/data/ish/modules")]);
+
+    let (user, system, _) = standard_dirs(Os::MacOs, &e);
+    assert_eq!(user, vec![P::from("/home/u/.local/share/ish/modules"), P::from("/home/u/Library/Application Support/ish/modules")]);
+    assert_eq!(system, vec![P::from("/usr/local/share/ish/modules"), P::from("/Library/Application Support/ish/modules")]);
+    let (user, _, _) = standard_dirs(Os::MacOs, &xdg);
+    assert_eq!(user.len(), 3);
+    assert!(user.contains(&P::from("/home/u/.local/share/ish/modules")));
+
+    let w = Env {
+        local_app_data: Some(P::from("/L")),
+        program_files: Some(P::from("/PF")),
+        program_data: Some(P::from("/PD")),
+        ..Default::default()
+    };
+    let (user, system, cfg) = standard_dirs(Os::Windows, &w);
+    assert_eq!(user, vec![P::from("/L").join("ish").join("modules")]);
+    assert_eq!(system, vec![P::from("/PF").join("ish").join("modules"), P::from("/PD").join("ish").join("modules")]);
+    assert_eq!(cfg, Some(P::from("/PD").join("ish")));
+}
+
+#[test]
+fn user_modules_shadow_system_ones_and_system_config_loads_first() {
+    use intentshell::rc::RcOptions;
+    let (mut shell, home) = module_shell("mod-system");
+    let sys = home.join("sys");
+    fs::create_dir_all(sys.join("modules").join("shared")).unwrap();
+    shell.system_module_dirs = vec![sys.join("modules")];
+    shell.system_dir = Some(sys.clone());
+    fs::write(sys.join("modules").join("shared").join("module.ish"), "export WHICH=system\n").unwrap();
+    fs::write(sys.join("modules").join("only-sys.ish"), "export SYSONLY=1\n").unwrap();
+    assert!(intentshell::modules::find(&shell, "shared").unwrap().starts_with(&sys));
+    write_module(&home, "shared", "export WHICH=user\n");
+    assert!(intentshell::modules::find(&shell, "shared").unwrap().starts_with(&home.join("modules")));
+    let names: Vec<String> = intentshell::modules::available(&shell).into_iter().map(|(n, _)| n).collect();
+    assert_eq!(names, vec!["only-sys", "shared"]);
+
+    // A system config file runs first and a system-wide enabled list loads before the user's.
+    fs::write(sys.join("config.intentshell"), "export SYSCFG=1\n").unwrap();
+    fs::write(sys.join("modules.enabled"), "only-sys\n").unwrap();
+    fs::write(home.join("modules.enabled"), "shared\n").unwrap();
+    intentshell::rc::load_from(&mut shell, &RcOptions::default(), None, None);
+    let order: Vec<String> = shell.rc_report.iter().map(|e| format!("{}:{}", e.kind, e.status.label())).collect();
+    assert_eq!(order, vec!["system:loaded", "config:not found", "module:loaded", "module:loaded"]);
+    assert_eq!(shell.get_var("SYSCFG").as_deref(), Some("1"));
+    assert_eq!(shell.get_var("SYSONLY").as_deref(), Some("1"));
+    assert_eq!(shell.get_var("WHICH").as_deref(), Some("user"));
 }

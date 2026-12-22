@@ -13,17 +13,28 @@ publish its own `info` provider.
 
 ## Modules
 
-A module is an ordinary `ish` script. Put it in `~/.intentshell/modules/`
-(`$INTENTSHELL_HOME/modules`) as either:
+A module is an ordinary `ish` script, stored as either a single file or a
+directory with a `module.ish` in it, so it can ship other files:
 
 ```text
 modules/
   hello.ish              # a single file
-  sysbar/module.ish      # or a directory, so it can ship other files
+  sysbar/module.ish      # or a directory
 ```
 
-or in any directory listed in `INTENTSHELL_MODULE_PATH` (colon-separated, or
-semicolon-separated on Windows). The first directory that has the name wins.
+`ish` looks for modules in these places, first match wins, so a per-user module
+shadows a system-wide one of the same name:
+
+| | Per user | System-wide |
+|---|---|---|
+| Linux | `$XDG_DATA_HOME/ish/modules/` (default `~/.local/share/ish/modules/`) | `/usr/local/share/ish/modules/`, `/usr/lib/ish/modules/` |
+| macOS | `~/.local/share/ish/modules/` (or `$XDG_DATA_HOME/ish/modules/`), `~/Library/Application Support/ish/modules/` | `/usr/local/share/ish/modules/`, `/Library/Application Support/ish/modules/` |
+| Windows | `%LOCALAPPDATA%\ish\modules\` | `%ProgramFiles%\ish\modules\`, `%ProgramData%\ish\modules\` |
+
+Between the two come `$INTENTSHELL_HOME/modules` (by default
+`~/.intentshell/modules`) and any directories in `INTENTSHELL_MODULE_PATH`
+(colon-separated, or semicolon-separated on Windows). `module path` prints the
+list in search order, and `module new` writes into the first per-user directory.
 
 ```console
 $ module new sysbar        # writes a commented template
@@ -56,12 +67,24 @@ exported environment variables it set stay, like any other shell state.
 
 ### Loading at startup
 
-`module enable NAME` records the name in `$INTENTSHELL_HOME/modules.enabled`.
-Enabled modules load on every run, right after `config.intentshell` and before
-`~/.ishrc`, so your rc file can use them and override them. `--norc` skips them,
-as it skips the other startup files, and `INTENTSHELL_MODULES=0` turns module
-auto-loading off for a single run. The `rc` builtin lists them with kind
-`module`. You can also just write `module load NAME` in `~/.ishrc`.
+Modules are located in the shared areas above but loaded from configuration, per
+user or for the whole machine:
+
+- **Per user:** `module enable NAME` records the name in
+  `$INTENTSHELL_HOME/modules.enabled`. Or write `module load NAME` in
+  `~/.intentshell/config.intentshell` or `~/.ishrc`.
+- **System-wide:** an administrator lists names, one per line, in
+  `/etc/ish/modules.enabled` (`%ProgramData%\ish\modules.enabled` on Windows),
+  or writes `module load NAME` in `/etc/ish/config.intentshell`
+  (`%ProgramData%\ish\config.intentshell`). These apply to every user and run
+  first.
+
+Enabled modules load right after the user's `config.intentshell` and before
+`~/.ishrc`, system-wide ones first, so your rc file can use them and override
+them. `--norc` skips them, as it skips the other startup files, and
+`INTENTSHELL_MODULES=0` turns module auto-loading off for a single run (the way
+to opt out of a system-wide module). `module disable` edits only your own list.
+The `rc` builtin lists them with kind `module`.
 
 ### How modules are loaded, and what that means for safety
 
@@ -77,8 +100,9 @@ file. The design keeps the trust surface small:
 - **No implicit search of the current directory.** Names resolve only inside
   the module directories; a file in your working directory is loaded only if
   you give its path explicitly.
-- **Nothing auto-loads unless you enabled it.** Copying a file into `modules/`
-  does not run it.
+- **Nothing auto-loads unless someone enabled it.** Copying a file into a
+  module directory does not run it. Enabling system-wide needs write access to
+  `/etc/ish`, so it is an administrator's decision.
 - On Unix, a module file that is writable by group or others is **refused at
   startup** and produces a warning when loaded by hand, because someone else
   could change what runs.
@@ -192,7 +216,7 @@ The function runs each time the provider is queried, so keep it quick.
 ## A complete example
 
 ```ish
-# ~/.intentshell/modules/sysbar/module.ish
+# ~/.local/share/ish/modules/sysbar/module.ish
 # description: Show load and free memory in the prompt
 # version: 0.1.0
 

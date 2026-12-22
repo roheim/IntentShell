@@ -2,6 +2,7 @@
 //!
 //! Load order (each step is skipped when its file does not exist):
 //!
+//! 0. `/etc/ish/config.intentshell` (`%ProgramData%\\ish` on Windows) — system-wide, every run
 //! 1. `~/.intentshellrc` — legacy, every run
 //! 2. `$INTENTSHELL_HOME/config.intentshell` — settings, every run
 //!    Modules turned on with `module enable` load right after this one.
@@ -79,6 +80,9 @@ pub fn load_from(shell: &mut Shell, opts: &RcOptions, home: Option<&Path>, confi
     // Plan: (path, kind, skip reason).
     let mut plan: Vec<(PathBuf, &'static str, Option<&'static str>)> = Vec::new();
     let norc = if opts.norc { Some("--norc") } else { None };
+    if let Some(d) = &shell.system_dir {
+        plan.push((d.join("config.intentshell"), "system", norc));
+    }
     if let Some(h) = &home {
         plan.push((h.join(".intentshellrc"), "legacy", norc));
     }
