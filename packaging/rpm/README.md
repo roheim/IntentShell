@@ -15,20 +15,25 @@ so `chsh -s /usr/bin/ish` works.
 ## Build
 
 Needs `git` plus `docker`. Works from macOS or Linux; no Rust or
-rpmbuild is needed on the host.
+rpmbuild is needed on the host. The tarball is `git archive HEAD`, so commit first.
 
 ```bash
-git commit ...                                   # the tarball is `git archive HEAD`
-packaging/rpm/build-rpm.sh --target fedora
-packaging/rpm/build-rpm.sh --target rhel
-packaging/rpm/build-rpm.sh --target sles
+packaging/rpm/build-rpm.sh                    # no argument on a terminal: pick from a menu
+packaging/rpm/build-rpm.sh fedora             # one distro, default release
+packaging/rpm/build-rpm.sh rhel:8 rhel:9      # several, with explicit releases
+packaging/rpm/build-rpm.sh sles:tumbleweed
+packaging/rpm/build-rpm.sh all                # fedora + rhel + sles defaults
+packaging/rpm/build-rpm.sh --list             # show distros, defaults and images
+packaging/rpm/build-rpm.sh fedora --no-check  # skip cargo test
 ```
 
-RPMs and the SRPM end up in `dist/rpm/<target>/rpms/`. Override the images with
+`DISTRO` is `fedora`, `rhel`, `sles`, `host` or `all`; `DISTRO:RELEASE` picks
+a release (`fedora:43`, `rhel:10`, `sles:15.6`, `sles:tumbleweed`). RPMs and the
+SRPM end up in `dist/rpm/<distro>-<release>/rpms/`. Override the image with
 `ISH_RPM_IMAGE_FEDORA`, `ISH_RPM_IMAGE_RHEL`, `ISH_RPM_IMAGE_SLES` (for example
 a Rocky image, or `registry.suse.com/bci/bci-base:15.6` with SLES repositories
 enabled). On an RPM-based machine with `dnf` or `zypper` and root access you can
-build in place with `--target host`.
+build in place with `host`.
 
 Inside the environment the script installs `rpm-build cargo rust gcc`, runs
 `cargo vendor --locked`, and then `rpmbuild -ba`. Dependencies are vendored
