@@ -50,6 +50,7 @@ esac"#
             &root.join("bin/curl"),
             r#"case "$*" in *server-status*) printf 'BusyWorkers: 2\nIdleWorkers: 8\n';; *) printf '200 0.012';; esac"#,
         );
+        script(&root.join("bin/df"), "printf 'Filesystem 1024-blocks Used Available Capacity Mounted\\n/dev/x 100 10 90 10%% /\\n'");
         script(&root.join("bin/editor"), &format!(r#"cat {r}/editor.payload >> "$1""#));
         fs::write(root.join("editor.payload"), "# touched\n").unwrap();
         Fixture { root }
@@ -89,6 +90,7 @@ esac"#
             .env("APACHE_CURL", format!("{r}/bin/curl"))
             .env("EDITOR", format!("{r}/bin/editor"))
             .env("APACHE_SUDO", "0")
+            .env("APACHE_DF", format!("{r}/bin/df"))
             .env("APACHE_A2ENMOD", format!("{r}/bin/a2enmod"))
             .env("APACHE_PORT", "59991")
             .env("APACHE_PORT_TLS", "59992")
@@ -232,6 +234,7 @@ fn flat_layouts_enable_by_renaming() {
         .arg(format!("module load {module} >/dev/null\napache add a.com\napache disable a.com\napache sites\napache enable a.com"))
         .env("INTENTSHELL_HOME", format!("{r}/home"))
         .env("APACHE_STYLE", "rhel")
+        .env("APACHE_SUDO", "0")
         .env("APACHE_ETC", format!("{r}/etc"))
         .env("APACHE_LOGDIR", format!("{r}/log"))
         .env("APACHE_WWW", format!("{r}/www"))

@@ -1325,7 +1325,7 @@ end
 
 fn _apache_h_disk()
   if ! test -d "$APACHE_LOGDIR" then return 0 end
-  p=$(df -P "$APACHE_LOGDIR" 2>/dev/null | awk 'NR==2{gsub("%","",$5); print $5}')
+  p=$(${APACHE_DF:-df} -P "$APACHE_LOGDIR" 2>/dev/null | awk 'NR==2{gsub("%","",$5); print $5}')
   if test -z "$p" then return 0 end
   if test $p -ge 95 then _apache_h_fail "log disk ${p}% full"
   elif test $p -ge 85 then _apache_h_warn "log disk ${p}% full"

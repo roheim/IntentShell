@@ -96,7 +96,7 @@ hook add apache:cert-expiring warn_cert
 | `APACHE_MANAGER` | `systemd`, `ctl` or `brew`; default is systemd on Linux when present, otherwise `apachectl -k`. |
 | `APACHE_PIDFILE` | PID file used to tell whether Apache runs when not using systemd. |
 | `APACHE_LE_DIR` | Let's Encrypt `live` directory, default `/etc/letsencrypt/live`. |
-| `APACHE_CERTBOT`, `APACHE_CURL` | Programs to use instead of `certbot` and `curl`. |
+| `APACHE_CERTBOT`, `APACHE_CURL`, `APACHE_DF` | Programs to use instead of `certbot`, `curl` and `df`. |
 | `APACHE_PORT`, `APACHE_PORT_TLS` | Ports `health` expects Apache to listen on; default 80 and 443. |
 | `APACHE_SNIP` | Snippet directory, default `$APACHE_ETC/ish-snippets`. |
 | `APACHE_SUDO` | `0` never use sudo, `1` always; default: sudo when not root. |
