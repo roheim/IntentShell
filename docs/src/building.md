@@ -4,9 +4,9 @@
 
 - Rust and Cargo **1.78 or newer** (the lock file is format v4). Install from
   <https://rustup.rs>.
-- A C linker (`cc`). The only dependencies are `libc`, `serde` and
-  `serde_json`.
-- `ish` is Unix-only (macOS, Linux). There is no Windows build.
+- A C linker (`cc`; the MSVC linker on Windows). The only dependencies are
+  `libc` (Unix only), `serde` and `serde_json`.
+- `ish` builds on macOS, Linux and Windows. On Windows use `build-windows.ps1` (see [Installation](install.md#windows)); the MSVC toolchain needs the Visual Studio Build Tools.
 - Docker, to build RPM and DEB packages from any host. `git`, because the
   packaging builds from `git archive HEAD`.
 

@@ -1,4 +1,3 @@
-use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -70,7 +69,7 @@ fn expand_word_parts(shell: &mut Shell, parts: &[WordPart], allow_tilde: bool) -
             WordPart::Arith(expr) => match crate::arith::eval(shell, expr) {
                 Ok(n) => out.push_str(&n.to_string()),
                 Err(e) => {
-                    eprintln!("intentshell: arithmetic: {e}");
+                    errln!("intentshell: arithmetic: {e}");
                     out.push('0');
                 }
             },
@@ -86,12 +85,12 @@ fn expand_word_parts(shell: &mut Shell, parts: &[WordPart], allow_tilde: bool) -
 
 pub fn expand_tilde(s: &str) -> String {
     if s == "~" {
-        if let Some(home) = env::var_os("HOME") {
+        if let Some(home) = crate::sys::home_dir() {
             return home.to_string_lossy().to_string();
         }
     } else if let Some(rest) = s.strip_prefix("~/") {
-        if let Some(home) = env::var_os("HOME") {
-            return format!("{}/{rest}", home.to_string_lossy());
+        if let Some(home) = crate::sys::home_dir() {
+            return home.join(rest).to_string_lossy().to_string();
         }
     }
     s.to_string()
@@ -108,7 +107,7 @@ pub fn expand_glob(pattern: &str) -> Vec<String> {
     }
 
     let start_dir = if is_abs {
-        PathBuf::from("/")
+        crate::sys::root_dir()
     } else {
         PathBuf::from(".")
     };

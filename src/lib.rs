@@ -1,3 +1,5 @@
+#[macro_use]
+pub mod ioctx;
 pub mod ansi;
 pub mod arith;
 pub mod ast;
@@ -17,5 +19,8 @@ pub mod risk;
 pub mod sha256;
 pub mod shell;
 pub mod snapshot;
+pub mod http;
 pub mod sys;
+pub mod sysinfo;
 pub mod table;
+pub mod winvocab;

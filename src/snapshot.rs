@@ -433,7 +433,7 @@ fn normalize_path(path: &Path) -> PathBuf {
         }
     }
     if out.as_os_str().is_empty() {
-        PathBuf::from("/")
+        crate::sys::root_dir()
     } else {
         out
     }
@@ -450,8 +450,14 @@ pub fn extract_mutated_paths(args: &[String], redirect_targets: &[String], cwd: 
     if args.is_empty() {
         return targets;
     }
-    let bin = args[0].rsplit('/').next().unwrap_or(&args[0]);
-    let rest: Vec<&str> = args[1..].iter().map(|s| s.as_str()).collect();
+    let canon = crate::winvocab::canonicalize(&args[0], &args[1..]);
+    let (bin, rest): (&str, Vec<&str>) = match &canon {
+        Some(c) => (c.bin, c.args.iter().map(|s| s.as_str()).collect()),
+        None => (
+            crate::winvocab::base_name(&args[0]),
+            args[1..].iter().map(|s| s.as_str()).collect(),
+        ),
+    };
     let positionals: Vec<&str> = rest
         .iter()
         .copied()
@@ -461,7 +467,7 @@ pub fn extract_mutated_paths(args: &[String], redirect_targets: &[String], cwd: 
     match bin {
         "rm" | "truncate" | "touch" | "mkdir" => {
             for p in positionals {
-                if !matches!(p, "/" | "/*" | "." | "..") {
+                if !matches!(p, "/" | "/*" | "." | "..") && !crate::winvocab::is_root_like(p) {
                     targets.push(absolutize(Path::new(p), cwd));
                 }
             }

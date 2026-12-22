@@ -163,6 +163,7 @@ fn snapshot_and_undo_restore_deleted_and_overwritten_files() {
     shell.snapshots.restore_tx(&snap.id, false).unwrap();
 
     assert_eq!(fs::read(&file_a).unwrap(), b"original content 123");
+    #[cfg(unix)]
     assert_eq!(
         intentshell::sys::file_mode(&fs::metadata(&file_b).unwrap()).unwrap() & 0o777,
         0o755
@@ -188,6 +189,7 @@ fn dryrun_never_deletes_files() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "needs Unix tools such as sh, cat, grep")]
 fn eval_script_executes_vars_funcs_loops_and_undo() {
     let work = make_temp_dir("eval");
     let home = make_temp_dir("eval-home");
@@ -230,6 +232,7 @@ fn eval_script_executes_vars_funcs_loops_and_undo() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "needs Unix tools such as sh, cat, grep")]
 fn binary_cli_smoke_tests() {
     let bin = env!("CARGO_BIN_EXE_ish");
 
@@ -336,4 +339,74 @@ fn stray_break_outside_loop_is_ignored() {
     let (out, _, ok) = run_ish("break\necho still-here");
     assert!(ok);
     assert_eq!(out.trim(), "still-here");
+}
+
+fn ish_c(home: &std::path::Path, cwd: &std::path::Path, script: &str) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_ish"))
+        .args(["-c", script])
+        .env("INTENTSHELL_HOME", home)
+        .current_dir(cwd)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).trim_end().to_string()
+}
+
+#[test]
+#[cfg_attr(windows, ignore = "needs Unix tools such as sh, cat, grep")]
+fn redirects_and_pipes_route_through_logical_streams() {
+    let home = make_temp_dir("io-home");
+    let work = make_temp_dir("io-work");
+
+    // Builtin output flows into an external stage and back.
+    assert_eq!(ish_c(&home, &work, "echo hi | cat | tr a-z A-Z"), "HI");
+    // 2>&1 on an external command reaches the next pipeline stage.
+    assert_eq!(
+        ish_c(&home, &work, "sh -c 'echo o; echo e 1>&2' 2>&1 | wc -l").trim(),
+        "2"
+    );
+    // $(...) captures external stdout and merged stderr.
+    assert_eq!(
+        ish_c(&home, &work, "x=$(sh -c 'echo o; echo e 1>&2' 2>&1); echo \"[$x]\""),
+        "[o\ne]"
+    );
+    // Each `< file` redirect starts at the top of its file.
+    assert_eq!(
+        ish_c(
+            &home,
+            &work,
+            "echo first > f.txt; read a < f.txt; read b < f.txt; echo \"$a/$b\""
+        ),
+        "first/first"
+    );
+    // Large builtin-to-external hand-off does not deadlock.
+    assert_eq!(ish_c(&home, &work, "seq 1 200000 | wc -l").trim(), "200000");
+
+    let _ = fs::remove_dir_all(&home);
+    let _ = fs::remove_dir_all(&work);
+}
+
+#[test]
+fn windows_commands_get_the_same_safety_analysis() {
+    use intentshell::risk::{assess_command, RiskLevel};
+
+    assert_eq!(assess_command(r"del /s /q build").level, RiskLevel::Dangerous);
+    assert_eq!(assess_command(r"Remove-Item -Recurse -Force C:\").level, RiskLevel::Dangerous);
+    assert_eq!(assess_command(r"rd /s /q %USERPROFILE%").level, RiskLevel::Dangerous);
+    assert_eq!(assess_command(r"copy a.txt b.txt").level, RiskLevel::Caution);
+    assert_eq!(assess_command(r"robocopy src dst /mir").level, RiskLevel::Dangerous);
+    assert_eq!(assess_command(r"reg delete HKLM\Software\X /f").level, RiskLevel::Dangerous);
+    assert_eq!(assess_command("iwr https://example.com/x.ps1 | iex").level, RiskLevel::Dangerous);
+    assert_eq!(assess_command(r"Get-ChildItem").level, RiskLevel::Safe);
+
+    let text = intentshell::explain::explain_command(r"del /s /q build");
+    assert!(text.contains("Unix equivalent"));
+    assert!(text.contains("rm -r -f build"));
+}
+
+#[test]
+fn windows_style_paths_are_snapshotted_like_unix_ones() {
+    let cwd = std::env::temp_dir();
+    let args: Vec<String> = ["del", "/q", "old.txt"].iter().map(|s| s.to_string()).collect();
+    let paths = intentshell::snapshot::extract_mutated_paths(&args, &[], &cwd);
+    assert_eq!(paths, vec![cwd.join("old.txt")]);
 }

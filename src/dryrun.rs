@@ -80,8 +80,11 @@ fn preview_pipeline(shell: &mut Shell, pipe: &crate::ast::Pipeline, out: &mut St
             .collect();
 
         if !args.is_empty() {
-            let bin = args[0].rsplit('/').next().unwrap_or(&args[0]);
-            let rest = &args[1..];
+            let canon = crate::winvocab::canonicalize(&args[0], &args[1..]);
+            let (bin, rest): (&str, &[String]) = match &canon {
+                Some(c) => (c.bin, &c.args[..]),
+                None => (crate::winvocab::base_name(&args[0]), &args[1..]),
+            };
             match bin {
                 "rm" => preview_rm(rest, out),
                 "mv" => preview_mv(rest, out),

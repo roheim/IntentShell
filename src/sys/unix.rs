@@ -3,41 +3,43 @@
 use std::fs::{self, File, Metadata};
 use std::io;
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::io::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
+use std::os::unix::io::{AsFd, AsRawFd, FromRawFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
-use std::process::{ChildStdout, Command, ExitStatus, Stdio};
 
-// ---- raw file descriptors ---------------------------------------------------
+use libc::c_int;
+use std::process::{Command, ExitStatus, Stdio};
 
-pub use libc::{c_int, close, dup, dup2, pipe, STDERR_FILENO, STDIN_FILENO, STDOUT_FILENO};
+// ---- pipes and standard streams ---------------------------------------------
 
-/// Take ownership of a raw fd as a `File`.
-///
-/// # Safety
-/// `fd` must be open and owned by the caller.
-pub unsafe fn file_from_raw_fd(fd: c_int) -> File {
-    File::from_raw_fd(fd)
+/// Create an anonymous pipe: `(read end, write end)`. Both ends are
+/// close-on-exec so they do not leak into child processes.
+pub fn pipe_pair() -> io::Result<(File, File)> {
+    let mut fds: [c_int; 2] = [0; 2];
+    unsafe {
+        #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd", target_os = "dragonfly"))]
+        {
+            if libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd", target_os = "dragonfly")))]
+        {
+            if libc::pipe(fds.as_mut_ptr()) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            for fd in fds {
+                libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+            }
+        }
+        Ok((File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])))
+    }
 }
 
-/// Take ownership of a raw fd as `Stdio` for a child process.
-///
-/// # Safety
-/// `fd` must be open and owned by the caller.
-pub unsafe fn stdio_from_raw_fd(fd: c_int) -> Stdio {
-    Stdio::from_raw_fd(fd)
-}
-
-pub fn file_into_raw_fd(file: File) -> c_int {
-    file.into_raw_fd()
-}
-
-pub fn child_stdout_into_raw_fd(out: ChildStdout) -> c_int {
-    out.into_raw_fd()
-}
-
-pub fn file_into_child_stdout(file: File) -> ChildStdout {
-    ChildStdout::from(OwnedFd::from(file))
+/// A `Stdio` that refers to this process's real stdout (used for `2>&1`
+/// when stdout itself is not redirected).
+pub fn stdout_stdio() -> io::Result<Stdio> {
+    Ok(Stdio::from(io::stdout().as_fd().try_clone_to_owned()?))
 }
 
 // ---- terminal raw mode ------------------------------------------------------
@@ -97,27 +99,6 @@ pub fn restore_sigint_in_child(command: &mut Command) {
     }
 }
 
-/// Block until `pid` exits; returns its exit code (1 if it did not exit normally).
-pub fn wait_pid_blocking(pid: u32) -> i32 {
-    unsafe {
-        let mut status: c_int = 0;
-        libc::waitpid(pid as libc::pid_t, &mut status, 0);
-        if libc::WIFEXITED(status) {
-            libc::WEXITSTATUS(status)
-        } else {
-            1
-        }
-    }
-}
-
-/// Non-blocking check: returns true if `pid` has finished (and reaps it).
-pub fn try_reap_pid(pid: u32) -> bool {
-    unsafe {
-        let mut status: c_int = 0;
-        libc::waitpid(pid as libc::pid_t, &mut status, libc::WNOHANG) > 0
-    }
-}
-
 /// Shell-style exit code: the code, or 128 + signal number.
 pub fn exit_status_code(status: ExitStatus) -> i32 {
     if let Some(code) = status.code() {
@@ -136,10 +117,18 @@ pub fn file_mode(meta: &Metadata) -> Option<u32> {
     Some(meta.permissions().mode())
 }
 
-/// Is the file marked executable?
-pub fn is_executable_meta(meta: &Metadata) -> bool {
-    meta.permissions().mode() & 0o111 != 0
+/// Is this an executable file? (`meta` is the metadata of `path`.)
+pub fn is_executable(_path: &Path, meta: &Metadata) -> bool {
+    meta.is_file() && meta.permissions().mode() & 0o111 != 0
 }
+
+/// Permission bits as shown by `files` (octal on Unix).
+pub fn mode_display(meta: &Metadata) -> String {
+    format!("{:03o}", meta.permissions().mode() & 0o777)
+}
+
+/// One-time terminal setup at startup (nothing to do on Unix).
+pub fn init_terminal() {}
 
 /// Set Unix permission bits.
 pub fn set_file_mode(path: &Path, mode: u32) -> io::Result<()> {
@@ -149,4 +138,27 @@ pub fn set_file_mode(path: &Path, mode: u32) -> io::Result<()> {
 /// Create a symbolic link at `link` pointing to `target`.
 pub fn symlink(target: &str, link: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(target, link)
+}
+
+// ---- paths and environment --------------------------------------------------
+
+/// The user's home directory.
+pub fn home_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME").map(std::path::PathBuf::from)
+}
+
+/// The root of the filesystem, used as a last-resort working directory.
+pub fn root_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from("/")
+}
+
+/// Does this command word name a path (so PATH is not searched)?
+pub fn is_path_like(word: &str) -> bool {
+    word.contains('/')
+}
+
+/// File names to try for command `cmd` in PATH directory `dir`, in order.
+/// (A Windows backend would also try the PATHEXT extensions here.)
+pub fn executable_candidates(dir: &Path, cmd: &str) -> Vec<std::path::PathBuf> {
+    vec![dir.join(cmd)]
 }

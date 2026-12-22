@@ -64,6 +64,10 @@ pub fn assess_command(cmd_line: &str) -> RiskAssessment {
         bump(&mut level, RiskLevel::Dangerous, &mut reasons, "Piping remote download directly into a shell executes untrusted code.");
     }
 
+    for msg in crate::winvocab::whole_line_risks(&lower) {
+        bump(&mut level, RiskLevel::Dangerous, &mut reasons, msg);
+    }
+
     for segment in split_rough_segments(trimmed) {
         let tokens: Vec<&str> = segment.split_whitespace().collect();
         if tokens.is_empty() {
@@ -84,8 +88,32 @@ pub fn assess_command(cmd_line: &str) -> RiskAssessment {
                 continue;
             }
         }
-        let bin = tokens[idx].rsplit('/').next().unwrap_or(tokens[idx]);
-        let args = &tokens[idx + 1..];
+        let raw_bin = crate::winvocab::base_name(tokens[idx]);
+        let raw_args = &tokens[idx + 1..];
+        let owned_args: Vec<String> = raw_args.iter().map(|a| a.to_string()).collect();
+        let canon = crate::winvocab::canonicalize(tokens[idx], &owned_args);
+        let canon_args: Vec<&str>;
+        let (bin, args): (&str, &[&str]) = match &canon {
+            Some(c) => {
+                canon_args = c.args.iter().map(|a| a.as_str()).collect();
+                (c.bin, &canon_args[..])
+            }
+            None => (raw_bin, raw_args),
+        };
+        match raw_bin.to_ascii_lowercase().as_str() {
+            "robocopy" if crate::winvocab::robocopy_deletes(&owned_args) => {
+                bump(&mut level, RiskLevel::Dangerous, &mut reasons, "robocopy /mir or /purge deletes files in the destination that are not in the source.");
+            }
+            "reg" => {
+                if let Some((dangerous, msg)) = crate::winvocab::reg_risk(&owned_args) {
+                    bump(&mut level, if dangerous { RiskLevel::Dangerous } else { RiskLevel::Caution }, &mut reasons, msg);
+                }
+            }
+            "runas" => {
+                bump(&mut level, RiskLevel::Dangerous, &mut reasons, "Runs a program as another (possibly administrator) user.");
+            }
+            _ => {}
+        }
 
         match bin {
             "rm" => {
@@ -95,7 +123,7 @@ pub fn assess_command(cmd_line: &str) -> RiskAssessment {
                 let force = args.iter().any(|a| {
                     *a == "--force" || (a.starts_with('-') && !a.starts_with("--") && a.contains('f'))
                 });
-                let targets_root = args.iter().any(|a| matches!(*a, "/" | "/*" | "~" | "~/*" | "." | ".."));
+                let targets_root = args.iter().any(|a| crate::winvocab::is_root_like(a));
                 if targets_root {
                     bump(&mut level, RiskLevel::Dangerous, &mut reasons, "Targets root, home, or current directory with rm.");
                 } else if recursive && force {

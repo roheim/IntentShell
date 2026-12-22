@@ -3,16 +3,18 @@
 //! Everything in IntentShell that touches POSIX-only APIs (termios, file
 //! descriptors, signals, `waitpid`, Unix permission bits, symlinks) lives
 //! behind this module. The rest of the crate must not use `libc` or
-//! `std::os::unix` directly. Only the Unix backend exists today; native
-//! Windows support would add a sibling backend (see the Windows port notes).
+//! `std::os::unix` directly. `unix.rs` covers Linux and macOS, `windows.rs` covers native Windows
+//! (declaring the few kernel32 functions it needs, so no extra crate).
 
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
 pub use unix::*;
 
-#[cfg(not(unix))]
-compile_error!(
-    "IntentShell currently supports only Unix-like systems (Linux, macOS). \
-     On Windows, run it inside WSL2; see the README."
-);
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::*;
+
+#[cfg(not(any(unix, windows)))]
+compile_error!("IntentShell supports Unix-like systems (Linux, macOS) and Windows only.");

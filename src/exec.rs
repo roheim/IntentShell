@@ -1,5 +1,6 @@
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{self, Cursor, Read};
+use std::thread::{self, JoinHandle};
 use std::process::{Command, Stdio};
 
 use crate::ansi::{paint, DIM, MAGENTA, RED, YELLOW};
@@ -8,6 +9,7 @@ use crate::builtins::{is_builtin, run_builtin};
 use crate::expand::{expand_word_single, expand_words};
 use crate::intent::{handle_intent_interactive, looks_like_natural_language};
 use crate::parser::parse_script;
+use crate::ioctx::{self, ErrKind, ErrSink, OutKind, Scope, Sink, Source};
 use crate::sys;
 use crate::shell::{Job, LoopSignal, Shell};
 use crate::snapshot::{extract_mutated_paths, TxKind};
@@ -21,7 +23,7 @@ pub fn eval_script(shell: &mut Shell, input: &str) -> i32 {
     let script = match parse_script(input) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("{} {e}", paint("intentshell:", RED));
+            errln!("{} {e}", paint("intentshell:", RED));
             shell.last_status = 2;
             return 2;
         }
@@ -41,37 +43,14 @@ pub fn eval_script(shell: &mut Shell, input: &str) -> i32 {
 }
 
 pub fn capture_command_output(shell: &mut Shell, input: &str) -> String {
-    // Capture stdout via an OS pipe for pure in-process IntentShell execution or fallback to sub-process
-    unsafe {
-        let mut fds = [0 as sys::c_int; 2];
-        if sys::pipe(fds.as_mut_ptr()) != 0 {
-            return String::new();
-        }
-        let read_fd = fds[0];
-        let write_fd = fds[1];
-        let saved_stdout = sys::dup(sys::STDOUT_FILENO);
-        if saved_stdout < 0 {
-            sys::close(read_fd);
-            sys::close(write_fd);
-            return String::new();
-        }
-        sys::dup2(write_fd, sys::STDOUT_FILENO);
-        sys::close(write_fd);
-
-        let prev_interactive = shell.config.interactive;
-        shell.config.interactive = false;
-        let _ = eval_script(shell, input);
-        shell.config.interactive = prev_interactive;
-
-        let _ = std::io::stdout().flush();
-        sys::dup2(saved_stdout, sys::STDOUT_FILENO);
-        sys::close(saved_stdout);
-
-        let mut reader = sys::file_from_raw_fd(read_fd);
-        let mut out = String::new();
-        let _ = reader.read_to_string(&mut out);
-        out
-    }
+    // Run in-process with stdout routed into a buffer; external commands get a
+    // pipe whose output is copied into the same buffer.
+    let scope = Scope::push(Some(Sink::Buffer(Vec::new())), None, None);
+    let prev_interactive = shell.config.interactive;
+    shell.config.interactive = false;
+    let _ = eval_script(shell, input);
+    shell.config.interactive = prev_interactive;
+    String::from_utf8_lossy(&scope.finish()).into_owned()
 }
 
 pub fn exec_statement(shell: &mut Shell, stmt: &Statement) -> i32 {
@@ -133,7 +112,7 @@ pub fn exec_statement(shell: &mut Shell, stmt: &Statement) -> i32 {
                 }
                 guard += 1;
                 if guard > 1_000_000 {
-                    eprintln!("intentshell: while loop iteration guard reached");
+                    errln!("intentshell: while loop iteration guard reached");
                     break;
                 }
             }
@@ -315,7 +294,7 @@ fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
         };
         if looks_like_natural_language(&raw_line) {
             if shell.config.interactive {
-                println!(
+                outln!(
                     "{}",
                     paint(
                         &format!("✦ '{}' isn't a command — planning as natural language intent…", bin),
@@ -327,7 +306,7 @@ fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
         }
     }
 
-    eprintln!(
+    errln!(
         "{} command not found: {}  {}",
         paint("intentshell:", RED),
         bin,
@@ -336,29 +315,215 @@ fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
     127
 }
 
-fn exec_external(
+/// The redirections of one command, opened in order.
+struct Resolved {
+    out: Option<File>,
+    err: ResolvedErr,
+    stdin: Option<File>,
+}
+
+enum ResolvedErr {
+    Inherit,
+    File(File),
+    /// `2>&1` with stdout not redirected to a file by this command.
+    ToStdout,
+}
+
+fn open_for_write(target: &str, append: bool) -> Result<File, String> {
+    if append {
+        OpenOptions::new().create(true).append(true).open(target)
+    } else {
+        File::create(target)
+    }
+    .map_err(|e| format!("{target}: {e}"))
+}
+
+fn resolve_redirects(shell: &mut Shell, redirects: &[Redirect]) -> Result<Resolved, String> {
+    let mut r = Resolved { out: None, err: ResolvedErr::Inherit, stdin: None };
+    for rd in redirects {
+        let target = expand_word_single(shell, &rd.target);
+        match rd.kind {
+            RedirectKind::StdoutTrunc => r.out = Some(open_for_write(&target, false)?),
+            RedirectKind::StdoutAppend => r.out = Some(open_for_write(&target, true)?),
+            RedirectKind::Stdin => {
+                r.stdin = Some(File::open(&target).map_err(|e| format!("{target}: {e}"))?)
+            }
+            RedirectKind::StderrTrunc => r.err = ResolvedErr::File(open_for_write(&target, false)?),
+            RedirectKind::StderrAppend => r.err = ResolvedErr::File(open_for_write(&target, true)?),
+            RedirectKind::BothTrunc | RedirectKind::BothAppend => {
+                let f = open_for_write(&target, rd.kind == RedirectKind::BothAppend)?;
+                let f2 = f.try_clone().map_err(|e| e.to_string())?;
+                r.out = Some(f);
+                r.err = ResolvedErr::File(f2);
+            }
+            RedirectKind::StderrToOut => {
+                r.err = match &r.out {
+                    Some(f) => ResolvedErr::File(f.try_clone().map_err(|e| e.to_string())?),
+                    None => ResolvedErr::ToStdout,
+                };
+            }
+        }
+    }
+    Ok(r)
+}
+
+/// A command ready to spawn, plus what the shell must do around the spawn.
+struct Prepared {
+    command: Command,
+    /// Data to copy into the child's stdin on a helper thread.
+    feed: Option<Box<dyn Read + Send>>,
+    /// Read end of the pipe holding the child's stdout (pipeline hand-off or
+    /// capture), if any.
+    out_reader: Option<File>,
+    /// `out_reader` must be drained into the shell's logical stdout.
+    capture: bool,
+}
+
+struct Running {
+    child: std::process::Child,
+    out_reader: Option<File>,
+    capture: bool,
+    feeder: Option<JoinHandle<()>>,
+}
+
+fn prepare_external(
     shell: &mut Shell,
     args: &[String],
     assigns: &[(String, String)],
     redirects: &[Redirect],
-) -> i32 {
+    input: Option<Source>,
+    pipe_out: bool,
+) -> Result<Prepared, String> {
+    let res = resolve_redirects(shell, redirects)?;
     let mut command = Command::new(&args[0]);
     command.args(&args[1..]);
     for (k, v) in assigns {
         command.env(k, v);
     }
 
-    if let Err(e) = apply_redirects_to_command(shell, &mut command, redirects) {
-        eprintln!("{} {e}", paint("intentshell:", RED));
-        return 1;
+    // stdin: an explicit `<` wins, then the previous pipeline stage, then the
+    // enclosing scope's stdin.
+    let mut feed = None;
+    match res.stdin {
+        Some(f) => {
+            command.stdin(Stdio::from(f));
+        }
+        None => {
+            let src = match input {
+                Some(s) => s,
+                None => ioctx::take_stdin(),
+            };
+            if let Source::Reader(r) = src {
+                command.stdin(Stdio::piped());
+                feed = Some(r);
+            }
+        }
     }
 
-    sys::restore_sigint_in_child(&mut command);
+    // stdout
+    let mut out_reader = None;
+    let mut capture = false;
+    let stdout_w: Option<File> = if let Some(f) = res.out {
+        Some(f)
+    } else if pipe_out {
+        let (r, w) = sys::pipe_pair().map_err(|e| e.to_string())?;
+        out_reader = Some(r);
+        Some(w)
+    } else {
+        match ioctx::current_out() {
+            OutKind::Real => None,
+            OutKind::File(f) => Some(f),
+            OutKind::Buffer => {
+                let (r, w) = sys::pipe_pair().map_err(|e| e.to_string())?;
+                out_reader = Some(r);
+                capture = true;
+                Some(w)
+            }
+        }
+    };
+    if let Some(w) = &stdout_w {
+        command.stdout(Stdio::from(w.try_clone().map_err(|e| e.to_string())?));
+    }
 
-    match command.status() {
-        Ok(status) => sys::exit_status_code(status),
+    // stderr
+    let err_kind = match res.err {
+        ResolvedErr::File(f) => ErrKind::File(f),
+        ResolvedErr::ToStdout => ErrKind::ToStdout,
+        ResolvedErr::Inherit => ioctx::current_err(),
+    };
+    match err_kind {
+        ErrKind::Real => {}
+        ErrKind::File(f) => {
+            command.stderr(Stdio::from(f));
+        }
+        ErrKind::ToStdout => match &stdout_w {
+            Some(w) => {
+                command.stderr(Stdio::from(w.try_clone().map_err(|e| e.to_string())?));
+            }
+            None => {
+                command.stderr(sys::stdout_stdio().map_err(|e| e.to_string())?);
+            }
+        },
+    }
+    drop(stdout_w);
+
+    sys::restore_sigint_in_child(&mut command);
+    Ok(Prepared { command, feed, out_reader, capture })
+}
+
+fn spawn_prepared(p: Prepared) -> io::Result<Running> {
+    let Prepared { mut command, feed, out_reader, capture } = p;
+    ioctx::flush();
+    let mut child = command.spawn()?;
+    // Close the shell's copies of the child's pipe ends so readers see EOF.
+    drop(command);
+    let feeder = feed.map(|mut reader| {
+        let mut stdin = child.stdin.take();
+        thread::spawn(move || {
+            if let Some(w) = stdin.as_mut() {
+                let _ = io::copy(&mut reader, w);
+            }
+        })
+    });
+    Ok(Running { child, out_reader, capture, feeder })
+}
+
+/// Drain captured output into the logical stdout, then wait for the child.
+fn finish_running(mut run: Running) -> i32 {
+    if run.capture {
+        if let Some(mut r) = run.out_reader.take() {
+            let mut buf = Vec::new();
+            let _ = r.read_to_end(&mut buf);
+            ioctx::write_out(&buf);
+        }
+    }
+    let code = match run.child.wait() {
+        Ok(st) => sys::exit_status_code(st),
+        Err(_) => 1,
+    };
+    if let Some(h) = run.feeder.take() {
+        let _ = h.join();
+    }
+    code
+}
+
+fn exec_external(
+    shell: &mut Shell,
+    args: &[String],
+    assigns: &[(String, String)],
+    redirects: &[Redirect],
+) -> i32 {
+    let prepared = match prepare_external(shell, args, assigns, redirects, None, false) {
+        Ok(p) => p,
         Err(e) => {
-            eprintln!("{} {}: {e}", paint("intentshell:", RED), args[0]);
+            errln!("{} {e}", paint("intentshell:", RED));
+            return 1;
+        }
+    };
+    match spawn_prepared(prepared) {
+        Ok(run) => finish_running(run),
+        Err(e) => {
+            errln!("{} {}: {e}", paint("intentshell:", RED), args[0]);
             126
         }
     }
@@ -374,21 +539,20 @@ fn exec_background(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
         .iter()
         .map(|(k, v)| (k.clone(), expand_word_single(shell, v)))
         .collect();
-    let mut command = Command::new(&args[0]);
-    command.args(&args[1..]);
-    for (k, v) in assigns {
-        command.env(k, v);
-    }
-    if let Err(e) = apply_redirects_to_command(shell, &mut command, &cmd.redirects) {
-        eprintln!("{} {e}", paint("intentshell:", RED));
-        return 1;
-    }
-    match command.spawn() {
-        Ok(child) => {
-            let pid = child.id();
+    let prepared = match prepare_external(shell, &args, &assigns, &cmd.redirects, None, false) {
+        Ok(p) => p,
+        Err(e) => {
+            errln!("{} {e}", paint("intentshell:", RED));
+            return 1;
+        }
+    };
+    match spawn_prepared(prepared) {
+        Ok(run) => {
+            let pid = run.child.id();
             let id = shell.next_job_id;
+            shell.job_children.insert(id, run.child);
             shell.next_job_id += 1;
-            println!("[{id}] {pid}  {}", cmd.raw);
+            outln!("[{id}] {pid}  {}", cmd.raw);
             shell.jobs.push(Job {
                 id,
                 pid,
@@ -398,15 +562,16 @@ fn exec_background(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
             0
         }
         Err(e) => {
-            eprintln!("{} {}: {e}", paint("intentshell:", RED), args[0]);
+            errln!("{} {}: {e}", paint("intentshell:", RED), args[0]);
             126
         }
     }
 }
 
 fn exec_multi_pipeline(shell: &mut Shell, cmds: &[SimpleCommand]) -> i32 {
-    let mut prev_stdout: Option<std::process::ChildStdout> = None;
-    let mut children: Vec<std::process::Child> = Vec::new();
+    // Output of the previous stage, handed to the next one as its stdin.
+    let mut prev: Option<Source> = None;
+    let mut running: Vec<Running> = Vec::new();
     let total = cmds.len();
     let mut last_builtin_status: Option<i32> = None;
 
@@ -422,101 +587,52 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[SimpleCommand]) -> i32 {
             .map(|(k, v)| (k.clone(), expand_word_single(shell, v)))
             .collect();
 
-        // Check if this stage is a builtin -> run into a pipe
         if is_builtin(&args[0]) {
-            let mut pipe_fds = [0 as sys::c_int; 2];
-            let created_pipe = if !is_last {
-                unsafe { sys::pipe(pipe_fds.as_mut_ptr()) == 0 }
-            } else {
-                false
-            };
-
-            let status = unsafe {
-                let saved_in = prev_stdout.take().map(|out| {
-                    let s = sys::dup(sys::STDIN_FILENO);
-                    let fd = sys::child_stdout_into_raw_fd(out);
-                    sys::dup2(fd, sys::STDIN_FILENO);
-                    sys::close(fd);
-                    s
-                });
-                let saved_out = if created_pipe {
-                    let s = sys::dup(sys::STDOUT_FILENO);
-                    sys::dup2(pipe_fds[1], sys::STDOUT_FILENO);
-                    sys::close(pipe_fds[1]);
-                    Some(s)
-                } else {
-                    None
-                };
-
-                let code = run_builtin_with_redirects(shell, &args[0], &args[1..], &cmd.redirects);
-                let _ = std::io::stdout().flush();
-
-                if let Some(s) = saved_out {
-                    sys::dup2(s, sys::STDOUT_FILENO);
-                    sys::close(s);
-                }
-                if let Some(s) = saved_in {
-                    sys::dup2(s, sys::STDIN_FILENO);
-                    sys::close(s);
-                }
-                code
-            };
-
-            if created_pipe {
-                unsafe {
-                    let file = sys::file_from_raw_fd(pipe_fds[0]);
-                    let child_stdout: std::process::ChildStdout =
-                        sys::file_into_child_stdout(file);
-                    prev_stdout = Some(child_stdout);
-                }
-            }
+            let (status, bytes) = run_builtin_stage(
+                shell,
+                &args[0],
+                &args[1..],
+                &cmd.redirects,
+                prev.take(),
+                !is_last,
+            );
             if is_last {
                 last_builtin_status = Some(status);
+            } else {
+                prev = Some(Source::Reader(Box::new(Cursor::new(bytes))));
             }
             continue;
         }
 
-        let mut command = Command::new(&args[0]);
-        command.args(&args[1..]);
-        for (k, v) in assigns {
-            command.env(k, v);
-        }
-
-        if let Some(prev) = prev_stdout.take() {
-            command.stdin(Stdio::from(prev));
-        }
-        if !is_last {
-            command.stdout(Stdio::piped());
-        }
-        if let Err(e) = apply_redirects_to_command(shell, &mut command, &cmd.redirects) {
-            eprintln!("{} {e}", paint("intentshell:", RED));
-            return 1;
-        }
-
-        sys::restore_sigint_in_child(&mut command);
-
-        match command.spawn() {
-            Ok(mut child) => {
-                if !is_last {
-                    prev_stdout = child.stdout.take();
+        let prepared =
+            match prepare_external(shell, &args, &assigns, &cmd.redirects, prev.take(), !is_last) {
+                Ok(p) => p,
+                Err(e) => {
+                    errln!("{} {e}", paint("intentshell:", RED));
+                    return 1;
                 }
-                children.push(child);
-                if is_last {
+            };
+        match spawn_prepared(prepared) {
+            Ok(mut run) => {
+                if !is_last {
+                    if let Some(r) = run.out_reader.take() {
+                        prev = Some(Source::Reader(Box::new(r)));
+                    }
+                } else {
                     last_builtin_status = None;
                 }
+                running.push(run);
             }
             Err(e) => {
-                eprintln!("{} {}: {e}", paint("intentshell:", RED), args[0]);
+                errln!("{} {}: {e}", paint("intentshell:", RED), args[0]);
                 return 127;
             }
         }
     }
 
     let mut status = 0;
-    for mut child in children {
-        if let Ok(st) = child.wait() {
-            status = sys::exit_status_code(st);
-        }
+    for run in running {
+        status = finish_running(run);
     }
     last_builtin_status.unwrap_or(status)
 }
@@ -530,174 +646,44 @@ fn run_builtin_with_redirects(
     if redirects.is_empty() {
         return run_builtin(shell, bin, args);
     }
-
-    let mut saved: Vec<(sys::c_int, sys::c_int)> = Vec::new();
-    for r in redirects {
-        let target = expand_word_single(shell, &r.target);
-        unsafe {
-            match r.kind {
-                RedirectKind::StdoutTrunc | RedirectKind::StdoutAppend => {
-                    let f = OpenOptions::new()
-                        .create(true)
-                        .write(true)
-                        .truncate(r.kind == RedirectKind::StdoutTrunc)
-                        .append(r.kind == RedirectKind::StdoutAppend)
-                        .open(&target);
-                    match f {
-                        Ok(file) => {
-                            saved.push((sys::STDOUT_FILENO, sys::dup(sys::STDOUT_FILENO)));
-                            let fd = sys::file_into_raw_fd(file);
-                            sys::dup2(fd, sys::STDOUT_FILENO);
-                            sys::close(fd);
-                        }
-                        Err(e) => {
-                            eprintln!("intentshell: {target}: {e}");
-                            restore_fds(saved);
-                            return 1;
-                        }
-                    }
-                }
-                RedirectKind::StderrTrunc | RedirectKind::StderrAppend => {
-                    let f = OpenOptions::new()
-                        .create(true)
-                        .write(true)
-                        .truncate(r.kind == RedirectKind::StderrTrunc)
-                        .append(r.kind == RedirectKind::StderrAppend)
-                        .open(&target);
-                    match f {
-                        Ok(file) => {
-                            saved.push((sys::STDERR_FILENO, sys::dup(sys::STDERR_FILENO)));
-                            let fd = sys::file_into_raw_fd(file);
-                            sys::dup2(fd, sys::STDERR_FILENO);
-                            sys::close(fd);
-                        }
-                        Err(e) => {
-                            eprintln!("intentshell: {target}: {e}");
-                            restore_fds(saved);
-                            return 1;
-                        }
-                    }
-                }
-                RedirectKind::BothTrunc | RedirectKind::BothAppend => {
-                    let f = OpenOptions::new()
-                        .create(true)
-                        .write(true)
-                        .truncate(r.kind == RedirectKind::BothTrunc)
-                        .append(r.kind == RedirectKind::BothAppend)
-                        .open(&target);
-                    match f {
-                        Ok(file) => {
-                            saved.push((sys::STDOUT_FILENO, sys::dup(sys::STDOUT_FILENO)));
-                            saved.push((sys::STDERR_FILENO, sys::dup(sys::STDERR_FILENO)));
-                            let fd = sys::file_into_raw_fd(file);
-                            sys::dup2(fd, sys::STDOUT_FILENO);
-                            sys::dup2(fd, sys::STDERR_FILENO);
-                            sys::close(fd);
-                        }
-                        Err(e) => {
-                            eprintln!("intentshell: {target}: {e}");
-                            restore_fds(saved);
-                            return 1;
-                        }
-                    }
-                }
-                RedirectKind::StderrToOut => {
-                    saved.push((sys::STDERR_FILENO, sys::dup(sys::STDERR_FILENO)));
-                    sys::dup2(sys::STDOUT_FILENO, sys::STDERR_FILENO);
-                }
-                RedirectKind::Stdin => match File::open(&target) {
-                    Ok(file) => {
-                        saved.push((sys::STDIN_FILENO, sys::dup(sys::STDIN_FILENO)));
-                        let fd = sys::file_into_raw_fd(file);
-                        sys::dup2(fd, sys::STDIN_FILENO);
-                        sys::close(fd);
-                    }
-                    Err(e) => {
-                        eprintln!("intentshell: {target}: {e}");
-                        restore_fds(saved);
-                        return 1;
-                    }
-                },
-            }
-        }
-    }
-
-    let code = run_builtin(shell, bin, args);
-    let _ = std::io::stdout().flush();
-    let _ = std::io::stderr().flush();
-    unsafe {
-        restore_fds(saved);
-    }
-    code
+    run_builtin_stage(shell, bin, args, redirects, None, false).0
 }
 
-unsafe fn restore_fds(saved: Vec<(sys::c_int, sys::c_int)>) {
-    for (orig, dup_fd) in saved.into_iter().rev() {
-        sys::dup2(dup_fd, orig);
-        sys::close(dup_fd);
-    }
-}
-
-fn apply_redirects_to_command(
+/// Run a builtin with its redirections applied to the logical streams.
+/// `input` feeds its stdin (previous pipeline stage); with `capture` its
+/// stdout is returned as bytes (for the next stage) unless redirected.
+fn run_builtin_stage(
     shell: &mut Shell,
-    command: &mut Command,
+    bin: &str,
+    args: &[String],
     redirects: &[Redirect],
-) -> Result<(), String> {
-    for r in redirects {
-        let target = expand_word_single(shell, &r.target);
-        match r.kind {
-            RedirectKind::StdoutTrunc => {
-                let f = File::create(&target).map_err(|e| format!("{target}: {e}"))?;
-                command.stdout(Stdio::from(f));
-            }
-            RedirectKind::StdoutAppend => {
-                let f = OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&target)
-                    .map_err(|e| format!("{target}: {e}"))?;
-                command.stdout(Stdio::from(f));
-            }
-            RedirectKind::Stdin => {
-                let f = File::open(&target).map_err(|e| format!("{target}: {e}"))?;
-                command.stdin(Stdio::from(f));
-            }
-            RedirectKind::StderrTrunc => {
-                let f = File::create(&target).map_err(|e| format!("{target}: {e}"))?;
-                command.stderr(Stdio::from(f));
-            }
-            RedirectKind::StderrAppend => {
-                let f = OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&target)
-                    .map_err(|e| format!("{target}: {e}"))?;
-                command.stderr(Stdio::from(f));
-            }
-            RedirectKind::BothTrunc | RedirectKind::BothAppend => {
-                let f = OpenOptions::new()
-                    .create(true)
-                    .write(true)
-                    .truncate(r.kind == RedirectKind::BothTrunc)
-                    .append(r.kind == RedirectKind::BothAppend)
-                    .open(&target)
-                    .map_err(|e| format!("{target}: {e}"))?;
-                let f2 = f.try_clone().map_err(|e| e.to_string())?;
-                command.stdout(Stdio::from(f));
-                command.stderr(Stdio::from(f2));
-            }
-            RedirectKind::StderrToOut => {
-                // Handled via dup2 if stdout was already redirected to a file, else inherit
-                unsafe {
-                    let dup_out = sys::dup(sys::STDOUT_FILENO);
-                    if dup_out >= 0 {
-                        command.stderr(sys::stdio_from_raw_fd(dup_out));
-                    }
-                }
-            }
+    input: Option<Source>,
+    capture: bool,
+) -> (i32, Vec<u8>) {
+    let res = match resolve_redirects(shell, redirects) {
+        Ok(r) => r,
+        Err(e) => {
+            errln!("intentshell: {e}");
+            return (1, Vec::new());
         }
-    }
-    Ok(())
+    };
+    let out = match res.out {
+        Some(f) => Some(Sink::File(f)),
+        None if capture => Some(Sink::Buffer(Vec::new())),
+        None => None,
+    };
+    let err = match res.err {
+        ResolvedErr::Inherit => None,
+        ResolvedErr::File(f) => Some(ErrSink::File(f)),
+        ResolvedErr::ToStdout => Some(ErrSink::ToStdout),
+    };
+    let stdin = match res.stdin {
+        Some(f) => Some(Source::Reader(Box::new(f))),
+        None => input,
+    };
+    let scope = Scope::push(out, err, stdin);
+    let code = run_builtin(shell, bin, args);
+    (code, scope.finish())
 }
 
 fn maybe_auto_snapshot(
@@ -729,7 +715,7 @@ fn maybe_auto_snapshot(
     ) {
         Ok(Some(tx)) => {
             if shell.config.interactive {
-                eprintln!(
+                errln!(
                     "{}",
                     paint(
                         &format!("  ↺ saved {} ({} path(s)) — run `undo` to revert", tx.id, tx.entries.len()),
@@ -740,7 +726,7 @@ fn maybe_auto_snapshot(
         }
         Ok(None) => {}
         Err(msg) => {
-            eprintln!("{} auto-snap skipped: {msg}", paint("!", YELLOW));
+            errln!("{} auto-snap skipped: {msg}", paint("!", YELLOW));
         }
     }
 }
