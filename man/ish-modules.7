@@ -36,9 +36,9 @@ then
 .IR /usr/local/share/ish/modules " and " "/Library/Application Support/ish/modules" .
 .TP
 Windows
-.IR %LOCALAPPDATA%\\ish\\modules ,
+.IR %LOCALAPPDATA%\eish\emodules ,
 then
-.IR %ProgramFiles%\\ish\\modules " and " %ProgramData%\\ish\\modules .
+.IR %ProgramFiles%\eish\emodules " and " %ProgramData%\eish\emodules .
 .PP
 .I $INTENTSHELL_HOME/modules
 and the directories in
@@ -70,7 +70,7 @@ records the name in
 .IR $INTENTSHELL_HOME/modules.enabled .
 An administrator can list modules for every user, one per line, in
 .I /etc/ish/modules.enabled
-.RI ( %ProgramData%\\ish\\modules.enabled
+.RI ( %ProgramData%\eish\emodules.enabled
 on Windows), and
 .I /etc/ish/config.intentshell
 runs first in every run.
