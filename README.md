@@ -80,6 +80,19 @@ ish --version                 # Show version
 
 Artifacts go to `dist/`. The macOS tarball contains `ish`, the license, the README and `man/man{1,5,7}/`; copy the pages into a directory on your `MANPATH` (for example `/usr/local/share/man`) to use `man ish`. macOS builds natively and needs Rust; the RPM and deb targets need Docker and a committed tree.
 
+### Publishing releases (`push.sh`)
+
+Sandboxed Claude sessions can push `claude/*` branches but not `master` or tags. Run `push.sh` from your own checkout to publish them:
+
+```bash
+./push.sh --dry-run --merge-all --tag   # preview: pending branches, merge/conflict check, git push --dry-run
+./push.sh --merge claude/some-branch    # merge one branch into master, then confirm and push
+./push.sh --merge-all --tag             # merge every pending claude/* branch, tag v<Cargo version>, push
+./push.sh                               # just push master and any new tags
+```
+
+It fetches, lists pending `claude/*` branches, fast-forwards or merge-commits the ones you name (a conflict rolls the merge back), shows what will be pushed, and asks before pushing. Options: `--yes` skips the prompt, `--no-tags` skips tags, `--remote`/`--main` change `origin`/`master`. It never force-pushes or moves an existing tag, and aborts on a dirty tree, when not on `master`, or when local and remote `master` have diverged.
+
 ### Windows
 
 IntentShell runs natively on Windows 10 and 11 (Windows Terminal recommended) and unchanged inside WSL2.
