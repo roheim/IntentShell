@@ -60,7 +60,7 @@ history, the snapshot store, hooks and info providers.
 | `tests/intentshell_tests.rs` | the Rust test suite (library API) |
 | `tests/features.ish` | end-to-end feature script run by the real binary |
 | `docs/`, `man/` | this book and the man pages |
-| `packaging/` | rpm, deb, arch, aur; `build.sh`, `build-macos.sh`, `build-windows.ps1` |
+| `packaging/` | rpm, deb, arch, aur; `build.sh`, `build-windows.ps1` |
 
 ## Conventions
 

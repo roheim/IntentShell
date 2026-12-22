@@ -88,7 +88,6 @@ ish --version                 # Show version
 ```bash
 ./build.sh                  # macOS tarball + Fedora, RHEL, SLES RPMs + a .deb + an Arch package (skips what this machine can't build)
 ./build.sh macos --universal  # arm64 + x86_64 binary
-./build-macos.sh [--universal]  # the macOS build on its own (what build.sh macos runs)
 ./build.sh fedora rhel      # just some targets; ./build.sh --list shows what is available
 ```
 

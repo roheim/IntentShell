@@ -4,7 +4,7 @@
 #   ./build.sh [options] [target ...]
 #
 # Targets (default: all of them):
-#   macos    native release build on a Mac via ./build-macos.sh -> dist/macos/ish-<version>-macos-<arch>.tar.gz
+#   macos    native release build on a Mac (tarball: ish, LICENSE, README, man pages) -> dist/macos/ish-<version>-macos-<arch>.tar.gz
 #   fedora   RPMs built in a Docker Fedora 44 container -> dist/rpm/fedora-44/rpms/
 #   rhel     RPMs built in an AlmaLinux 9 container -> dist/rpm/rhel-9/rpms/
 #   sles     RPMs built in an openSUSE Leap 15.6 container -> dist/rpm/sles-15.6/rpms/
@@ -79,12 +79,37 @@ can_run() {
 }
 
 build_macos() {
-    local f rc args=()
-    [ "$UNIVERSAL" = 1 ] && args+=(--universal)
-    f=$(mktemp)
-    DIST=$DIST "$ROOT/build-macos.sh" ${args[@]+"${args[@]}"} --artifact-file "$f"; rc=$?
-    [ $rc -eq 0 ] && ARTIFACT=$(cat "$f")
-    rm -f "$f"
+    local stage version arch section tarball
+    version=$(version)
+    [ -n "$version" ] || { echo "could not read version from Cargo.toml" >&2; return 1; }
+    stage=$(mktemp -d)
+    (
+        set -e
+        if [ "$UNIVERSAL" = 1 ]; then
+            rustup target add aarch64-apple-darwin x86_64-apple-darwin
+            cargo build --release --locked --target aarch64-apple-darwin
+            cargo build --release --locked --target x86_64-apple-darwin
+            lipo -create -output "$stage/ish" \
+                target/aarch64-apple-darwin/release/ish target/x86_64-apple-darwin/release/ish
+            arch=universal
+        else
+            cargo build --release --locked
+            cp target/release/ish "$stage/ish"
+            arch=$(uname -m)
+        fi
+        cp LICENSE README.md "$stage/"
+        for section in 1 5 7; do
+            mkdir -p "$stage/man/man$section"
+            cp man/*."$section" "$stage/man/man$section/"
+        done
+        mkdir -p "$DIST/macos"
+        tarball=$DIST/macos/ish-$version-macos-$arch.tar.gz
+        tar -czf "$tarball" -C "$stage" ish LICENSE README.md man
+        printf '%s\n' "$tarball" >"$stage.artifact"
+    )
+    local rc=$?
+    [ $rc -eq 0 ] && ARTIFACT=$(cat "$stage.artifact")
+    rm -rf "$stage" "$stage.artifact"
     return $rc
 }
 
