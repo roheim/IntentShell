@@ -1,0 +1,1814 @@
+# description: Manage NGINX: service control, safe config changes, domains, HTTPS, logs, health and security checks
+# version: 0.1.0
+#
+# Usage: ngx help
+#
+# Written in ish, using only standard tools (sh, sed, awk, grep, curl, openssl,
+# ps). Linux (systemd or a plain nginx binary) and Homebrew nginx on macOS.
+#
+# Language notes for editors of this file: there is no word splitting, a
+# function's variable changes are discarded when it returns, functions cannot
+# be piped or redirected (capture them with $(...)), and `$@` is a single word.
+# So subcommands receive their arguments as $1..$9 (missing ones are empty and
+# skipped), helpers print results, and anything that must run elevated or needs
+# quoting goes through `sh -c` with validated values only.
+
+# ---------------------------------------------------------------- settings --
+# Every NGX_* variable can be set in the environment before the module loads.
+
+NGX_OS=$(uname -s)
+
+if test -z "$NGX_BIN" then
+  NGX_BIN=$(sh -c 'command -v nginx 2>/dev/null')
+  if test -z "$NGX_BIN" then
+    for c in /usr/sbin/nginx /usr/local/sbin/nginx /opt/homebrew/bin/nginx /usr/local/bin/nginx do
+      if test -z "$NGX_BIN" && test -x $c then NGX_BIN=$c end
+    end
+  end
+end
+
+# Main configuration file: NGX_CONF, else what the binary was built with.
+NGX_ARGS=""
+if test -n "$NGX_CONF" then
+  NGX_ARGS="-c '$NGX_CONF'"
+  if test -n "$NGX_PREFIX" then NGX_ARGS="$NGX_ARGS -p '$NGX_PREFIX'" end
+elif test -n "$NGX_BIN" then
+  NGX_CONF=$("$NGX_BIN" -V 2>&1 | grep -o -- '--conf-path=[^ ]*' | head -1 | cut -d= -f2)
+end
+if test -z "$NGX_ROOT" then
+  if test -n "$NGX_CONF" then
+    NGX_ROOT=$(dirname "$NGX_CONF")
+  elif test -d /opt/homebrew/etc/nginx then
+    NGX_ROOT=/opt/homebrew/etc/nginx
+  elif test -d /usr/local/etc/nginx then
+    NGX_ROOT=/usr/local/etc/nginx
+  else
+    NGX_ROOT=/etc/nginx
+  end
+end
+if test -z "$NGX_CONF" then NGX_CONF=$NGX_ROOT/nginx.conf end
+
+# Where domain files live. Debian style (sites-available + sites-enabled) when
+# present or when nothing else is; otherwise our files go in sites-available
+# and are linked into the directory nginx already includes (servers/ for
+# Homebrew, conf.d/ for Red Hat style layouts).
+if test -z "$NGX_AVAIL" then NGX_AVAIL=$NGX_ROOT/sites-available end
+if test -z "$NGX_ENABLED" then
+  if test -d $NGX_ROOT/sites-enabled || test -d $NGX_ROOT/sites-available then
+    NGX_ENABLED=$NGX_ROOT/sites-enabled
+  elif test -d $NGX_ROOT/servers then
+    NGX_ENABLED=$NGX_ROOT/servers
+  elif test -d $NGX_ROOT/conf.d then
+    NGX_ENABLED=$NGX_ROOT/conf.d
+  else
+    NGX_ENABLED=$NGX_ROOT/sites-enabled
+  end
+end
+if test -z "$NGX_SNIP" then NGX_SNIP=$NGX_ROOT/ish-snippets end
+if test -z "$NGX_BACKUP" then NGX_BACKUP=$NGX_ROOT/ish-backups end
+
+if test -z "$NGX_LOG_DIR" then
+  if test -d /var/log/nginx then
+    NGX_LOG_DIR=/var/log/nginx
+  elif test -d /opt/homebrew/var/log/nginx then
+    NGX_LOG_DIR=/opt/homebrew/var/log/nginx
+  elif test -d /usr/local/var/log/nginx then
+    NGX_LOG_DIR=/usr/local/var/log/nginx
+  else
+    NGX_LOG_DIR=/var/log/nginx
+  end
+end
+# IPv6 listeners: on when the host has IPv6 (NGX_IPV6=0 or 1 forces it).
+if test -z "$NGX_IPV6" then
+  if test "$NGX_OS" = Linux && ! test -e /proc/net/if_inet6 then NGX_IPV6=0 else NGX_IPV6=1 end
+end
+if test -z "$NGX_CERT_DIR" then NGX_CERT_DIR=/etc/letsencrypt/live end
+if test -z "$NGX_CERTBOT" then NGX_CERTBOT=${CERTBOT_BIN:-certbot} end
+if test -z "$NGX_CERT_WARN_DAYS" then NGX_CERT_WARN_DAYS=21 end
+
+# Pid file: NGX_PID, else the `pid` directive in the main file, else the
+# build-time default.
+if test -z "$NGX_PID" then
+  if test -f "$NGX_CONF" then
+    NGX_PID=$(sed -n 's/^[[:space:]]*pid[[:space:]][[:space:]]*\([^;]*\);.*/\1/p' "$NGX_CONF" | head -1)
+  end
+  if test -z "$NGX_PID" && test -n "$NGX_BIN" then
+    NGX_PID=$("$NGX_BIN" -V 2>&1 | grep -o -- '--pid-path=[^ ]*' | head -1 | cut -d= -f2)
+  end
+end
+
+# How the service is started: systemd, brew, or direct (run the binary).
+if test -z "$NGX_SERVICE" then
+  if test "$NGX_OS" = Darwin && test -n "$(sh -c 'command -v brew 2>/dev/null')" then
+    NGX_SERVICE=brew
+  elif test -d /run/systemd/system && test -n "$(sh -c 'command -v systemctl 2>/dev/null')" then
+    NGX_SERVICE=systemd
+  else
+    NGX_SERVICE=direct
+  end
+end
+
+# Elevation: NGX_SUDO=0 never, NGX_SUDO=1 always, unset = only when not root
+# (and not Homebrew, which runs as the user).
+NGX_SUDO_CMD=""
+if test "$NGX_SUDO" = 1 then
+  NGX_SUDO_CMD=sudo
+elif test -z "$NGX_SUDO" && test "$NGX_SERVICE" != brew && test "$(id -u)" != 0 && test -n "$(sh -c 'command -v sudo 2>/dev/null')" then
+  NGX_SUDO_CMD=sudo
+end
+
+# --------------------------------------------------------------- helpers ----
+
+# Run a shell command string, elevated when needed.
+fn _ngx_priv(cmd)
+  if test -n "$NGX_SUDO_CMD" then
+    sudo sh -c "$cmd"
+  else
+    sh -c "$cmd"
+  end
+end
+
+# Run nginx with the configured -c/-p arguments and these extra arguments.
+fn _ngx_nginx(args)
+  _ngx_priv "'$NGX_BIN' $NGX_ARGS $args"
+end
+
+# Messages for stderr (ish has no >&2): printed by a tiny sh.
+# Run a command string and keep its output and exit status. ish loses the status
+# of a $(...) assignment, so it is carried in a last line. The results are
+# exported as NGX_OUT and NGX_RC so the caller can read them.
+fn _ngx_capture(cmd)
+  r=$(_ngx_priv "{ $cmd; } 2>&1; echo __ngx_rc=\$?")
+  export NGX_RC=$(printf '%s\n' "$r" | tail -n 1 | sed 's/^__ngx_rc=//')
+  export NGX_OUT=$(printf '%s\n' "$r" | sed '$d')
+end
+
+# nginx -t, leaving NGX_OUT / NGX_RC; true when the configuration is valid.
+fn _ngx_conf_ok()
+  _ngx_capture "'$NGX_BIN' $NGX_ARGS -t"
+  test "$NGX_RC" = 0
+end
+
+fn _ngx_err(msg)
+  sh -c 'printf "ngx: %s\n" "$1" >&2' _ "$msg"
+end
+
+fn _ngx_errraw(msg)
+  sh -c 'printf "%s\n" "$1" >&2' _ "$msg"
+end
+
+fn _ngx_need_bin()
+  if test -z "$NGX_BIN" then
+    _ngx_err "nginx binary not found (install nginx, or set NGX_BIN)"
+    return 1
+  end
+  if ! test -x "$NGX_BIN" then
+    _ngx_err "nginx binary is not executable: $NGX_BIN"
+    return 1
+  end
+end
+
+# Write stdin-free: content is passed as an argument. Honors $dry (dry run).
+fn _ngx_put(path, content)
+  if test "$dry" = 1 then
+    echo "would write $path:"
+    printf '%s\n' "$content" | sed 's/^/    | /'
+    return 0
+  end
+  if test -n "$NGX_SUDO_CMD" then
+    printf '%s\n' "$content" | sudo sh -c "cat > '$path'"
+  else
+    printf '%s\n' "$content" | sh -c "cat > '$path'"
+  end
+end
+
+# Run a mutating shell command, or only print it in a dry run.
+fn _ngx_do(cmd)
+  if test "$dry" = 1 then
+    echo "would run: $cmd"
+    return 0
+  end
+  _ngx_priv "$cmd"
+end
+
+fn _ngx_lower(s)
+  printf '%s' "$s" | tr 'A-Z' 'a-z'
+end
+
+fn _ngx_slug(s)
+  printf '%s' "$s" | tr '.-' '__'
+end
+
+fn _ngx_valid_domain(d)
+  if test -z "$d" then return 1 end
+  if ! printf '%s' "$d" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$' then
+    return 1
+  end
+  test "$(printf '%s' "$d" | wc -c | tr -d ' ')" -le 253
+end
+
+fn _ngx_valid_url(u)
+  printf '%s' "$u" | grep -Eq '^https?://[A-Za-z0-9._-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/%-]*)?$'
+end
+
+fn _ngx_valid_path(p)
+  printf '%s' "$p" | grep -Eq '^/[A-Za-z0-9._/@+-]*$'
+end
+
+fn _ngx_valid_port(p)
+  printf '%s' "$p" | grep -Eq '^[0-9]{1,5}$' && test "$p" -ge 1 && test "$p" -le 65535
+end
+
+fn _ngx_valid_email(e)
+  printf '%s' "$e" | grep -Eq '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
+end
+
+fn _ngx_valid_ip(ip)
+  if printf '%s' "$ip" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?$' then
+    printf '%s' "$ip" | awk -F'[./]' '{ for (i = 1; i <= 4; i++) if ($i > 255) exit 1; if (NF == 5 && $5 > 32) exit 1 }'
+    return $?
+  end
+  printf '%s' "$ip" | grep -Eq '^[0-9A-Fa-f:]*:[0-9A-Fa-f:]*(/[0-9]{1,3})?$'
+end
+
+# Metadata the templates write into the head of a domain file.
+fn _ngx_meta(file, key)
+  sed -n "s/^# ngx-$key: *//p" "$file" | head -1
+end
+
+fn _ngx_conf_file(d)
+  echo "$NGX_AVAIL/$d.conf"
+end
+
+fn _ngx_link(d)
+  echo "$NGX_ENABLED/$d.conf"
+end
+
+# Is the domain enabled (link present and pointing at something)?
+fn _ngx_is_enabled(d)
+  test -e "$NGX_ENABLED/$d.conf"
+end
+
+fn _ngx_domains()
+  for f in $NGX_AVAIL/*.conf do
+    if test -f "$f" then
+      b=$(basename "$f" .conf)
+      echo "$b"
+    end
+  end
+end
+
+# A domain given on the command line must exist as a file.
+fn _ngx_need_domain(d)
+  if test -z "$d" then
+    _ngx_err "missing DOMAIN (see: ngx help)"
+    return 1
+  end
+  if ! _ngx_valid_domain "$d" then
+    _ngx_err "not a valid domain name: $d"
+    return 1
+  end
+  if ! test -f "$NGX_AVAIL/$d.conf" then
+    _ngx_err "no such domain: $d (see: ngx list)"
+    return 1
+  end
+end
+
+# ---------------------------------------------------------- checkpoints ----
+# A checkpoint is a tarball of everything this module manages (domain files,
+# the enabled links, snippets). Every change takes one first; a failed config
+# test restores it, so a bad edit never reaches a running server.
+
+fn _ngx_checkpoint(label)
+  if test "$dry" = 1 then return 0 end
+  ts=$(date +%Y%m%d-%H%M%S)
+  _ngx_priv "mkdir -p '$NGX_AVAIL' '$NGX_ENABLED' '$NGX_SNIP' '$NGX_BACKUP'"
+  ck="$NGX_BACKUP/$ts-$label.tgz"
+  n=1
+  while test -e "$ck" do
+    n=$((n + 1))
+    ck="$NGX_BACKUP/$ts-$n-$label.tgz"
+  end
+  rel_a=$(_ngx_rel "$NGX_AVAIL")
+  rel_e=$(_ngx_rel "$NGX_ENABLED")
+  rel_s=$(_ngx_rel "$NGX_SNIP")
+  _ngx_priv "tar -czf '$ck' -C '$NGX_ROOT' '$rel_a' '$rel_e' '$rel_s' 2>/dev/null"
+  if test $? -ne 0 then
+    _ngx_err "could not take a checkpoint in $NGX_BACKUP"
+    return 1
+  end
+  # keep the newest 40
+  _ngx_priv "ls -1t '$NGX_BACKUP'/*.tgz 2>/dev/null | tail -n +41 | while read f; do rm -f \"\$f\"; done"
+  echo "$ck"
+end
+
+# Path relative to NGX_ROOT (the three managed dirs live under it).
+fn _ngx_rel(p)
+  printf '%s' "$p" | sed "s#^$NGX_ROOT/##"
+end
+
+fn _ngx_restore(ck)
+  if ! _ngx_priv "tar -tzf '$ck' >/dev/null 2>&1" then
+    _ngx_err "checkpoint is unreadable: $ck"
+    return 1
+  end
+  _ngx_priv "rm -rf '$NGX_AVAIL' '$NGX_ENABLED' '$NGX_SNIP' && tar -xzf '$ck' -C '$NGX_ROOT'"
+end
+
+# After a change: test, reload if running, and roll back on any failure.
+fn _ngx_commit(ck, label)
+  if test "$dry" = 1 then
+    echo "would run: nginx -t, then reload (rolling back if the test fails)"
+    return 0
+  end
+  if ! _ngx_conf_ok then
+    _ngx_errraw "$NGX_OUT"
+    _ngx_err "configuration test failed; rolling back $label"
+    _ngx_restore "$ck"
+    return 1
+  end
+  if test -n "$(_ngx_pid)" then
+    _ngx_capture "$(_ngx_reload_cmd)"
+    if test "$NGX_RC" != 0 then
+      _ngx_errraw "$NGX_OUT"
+      _ngx_err "reload failed; rolling back $label"
+      _ngx_restore "$ck"
+      _ngx_capture "$(_ngx_reload_cmd)"
+      return 1
+    end
+    echo "ngx: $label applied (config ok, nginx reloaded)"
+  else
+    echo "ngx: $label applied (config ok; nginx is not running, start it with: ngx start)"
+  end
+end
+
+# ----------------------------------------------------------------- service --
+
+fn _ngx_pid()
+  p=""
+  if test -n "$NGX_PID" && test -f "$NGX_PID" then
+    p=$(_ngx_priv "cat '$NGX_PID' 2>/dev/null | tr -dc 0-9")
+  end
+  if test -n "$p" then
+    if test -z "$(ps -p $p -o pid= 2>/dev/null | tr -d ' ')" then p="" end
+  end
+  if test -z "$p" && test -z "$NGX_PID" then
+    p=$(ps -A -o pid=,ppid=,comm= 2>/dev/null | awk '$3 ~ /nginx$/ { pid[$1] = 1; par[$1] = $2 } END { for (q in pid) if (!(par[q] in pid)) print q }' | head -1)
+  end
+  echo "$p"
+end
+
+fn _ngx_start_raw()
+  if test "$NGX_SERVICE" = systemd then
+    _ngx_priv "systemctl start nginx"
+  elif test "$NGX_SERVICE" = brew then
+    brew services start nginx
+  else
+    _ngx_nginx ""
+  end
+end
+
+fn _ngx_stop_raw()
+  if test "$NGX_SERVICE" = systemd then
+    _ngx_priv "systemctl stop nginx"
+  elif test "$NGX_SERVICE" = brew then
+    brew services stop nginx
+  else
+    _ngx_nginx "-s quit"
+  end
+end
+
+# The shell command that reloads nginx (a string, so it can be captured).
+fn _ngx_reload_cmd()
+  if test "$NGX_SERVICE" = systemd then
+    echo "systemctl reload nginx"
+  else
+    echo "'$NGX_BIN' $NGX_ARGS -s reload"
+  end
+end
+
+# Wait up to ~5 seconds for nginx to be (or stop being) up.
+fn _ngx_wait(want)
+  i=0
+  while test $i -lt 10 do
+    p=$(_ngx_pid)
+    if test "$want" = up && test -n "$p" then return 0 end
+    if test "$want" = down && test -z "$p" then return 0 end
+    sleep 0.5
+    i=$((i + 1))
+  end
+  return 1
+end
+
+# Refuse to touch a running server with a config that does not pass.
+fn _ngx_preflight()
+  if ! _ngx_need_bin then
+    return 1
+  end
+  if ! _ngx_conf_ok then
+    _ngx_errraw "$NGX_OUT"
+    _ngx_err "configuration test failed; not touching the running server"
+    return 1
+  end
+end
+
+fn _ngx_cmd_start()
+  if ! _ngx_preflight then
+    return 1
+  end
+  if test -n "$(_ngx_pid)" then
+    echo "ngx: nginx is already running (pid $(_ngx_pid))"
+    return 0
+  end
+  _ngx_start_raw
+  if _ngx_wait up then
+    echo "ngx: nginx started (pid $(_ngx_pid))"
+  else
+    _ngx_err "nginx did not start"
+    if test "$NGX_SERVICE" = systemd then _ngx_priv "journalctl -u nginx -n 10 --no-pager" end
+    return 1
+  end
+end
+
+fn _ngx_cmd_stop()
+  if ! _ngx_need_bin then
+    return 1
+  end
+  if test -z "$(_ngx_pid)" then
+    echo "ngx: nginx is not running"
+    return 0
+  end
+  _ngx_stop_raw
+  if _ngx_wait down then
+    echo "ngx: nginx stopped"
+  else
+    _ngx_err "nginx is still running after stop"
+    return 1
+  end
+end
+
+fn _ngx_cmd_restart()
+  if ! _ngx_preflight then
+    return 1
+  end
+  if test -z "$(_ngx_pid)" then
+    _ngx_cmd_start
+    return $?
+  end
+  if test "$NGX_SERVICE" = systemd then
+    _ngx_priv "systemctl restart nginx"
+  elif test "$NGX_SERVICE" = brew then
+    brew services restart nginx
+  else
+    _ngx_stop_raw
+    _ngx_wait down
+    _ngx_start_raw
+  end
+  if _ngx_wait up then
+    echo "ngx: nginx restarted (pid $(_ngx_pid))"
+  else
+    _ngx_err "nginx did not come back up"
+    return 1
+  end
+end
+
+fn _ngx_cmd_reload()
+  if ! _ngx_preflight then
+    return 1
+  end
+  if test -z "$(_ngx_pid)" then
+    _ngx_err "nginx is not running (start it with: ngx start)"
+    return 1
+  end
+  _ngx_capture "$(_ngx_reload_cmd)"
+  if test "$NGX_RC" = 0 then
+    echo "ngx: configuration ok, nginx reloaded"
+  else
+    _ngx_errraw "$NGX_OUT"
+    _ngx_err "reload failed"
+    return 1
+  end
+end
+
+fn _ngx_cmd_test()
+  if ! _ngx_need_bin then
+    return 1
+  end
+  if _ngx_conf_ok then
+    echo "$NGX_OUT"
+    echo "ngx: configuration ok"
+  else
+    echo "$NGX_OUT"
+    _ngx_err "configuration has errors"
+    return 1
+  end
+end
+
+# ------------------------------------------------------------------ status --
+
+fn _ngx_version()
+  "$NGX_BIN" -v 2>&1 | sed -n 's#.*nginx/\([0-9.]*\).*#\1#p' | head -1
+end
+
+fn _ngx_workers(pid)
+  ps -A -o ppid= 2>/dev/null | awk -v p="$pid" '$1 == p { n++ } END { print n + 0 }'
+end
+
+# Total resident memory of the master and its workers, in MB.
+fn _ngx_rss_mb(pid)
+  ps -A -o pid=,ppid=,rss= 2>/dev/null | awk -v p="$pid" '$1 == p || $2 == p { s += $3 } END { printf "%d", s / 1024 }'
+end
+
+fn _ngx_uptime(pid)
+  ps -p $pid -o etime= 2>/dev/null | tr -d ' '
+end
+
+fn _ngx_cmd_status()
+  if ! _ngx_need_bin then
+    return 1
+  end
+  pid=$(_ngx_pid)
+  ver=$(_ngx_version)
+  if test -n "$pid" then
+    echo "nginx $ver: running (pid $pid, up $(_ngx_uptime $pid), $(_ngx_workers $pid) workers, $(_ngx_rss_mb $pid) MB)"
+  else
+    echo "nginx $ver: not running"
+  end
+  if _ngx_conf_ok then
+    echo "config:   ok ($NGX_CONF)"
+  else
+    echo "config:   INVALID ($NGX_CONF)"
+    echo "$NGX_OUT" | sed 's/^/          /'
+  end
+  total=0
+  on=0
+  for f in $NGX_AVAIL/*.conf do
+    if test -f "$f" then
+      total=$((total + 1))
+      b=$(basename "$f" .conf)
+      if _ngx_is_enabled "$b" then on=$((on + 1)) end
+    end
+  end
+  echo "domains:  $total ($on enabled)"
+  echo "service:  $NGX_SERVICE"
+  if test -n "$NGX_STATUS_URL" then
+    s=$(curl -s --noproxy "*" -m 3 "$NGX_STATUS_URL" 2>/dev/null)
+    if test -n "$s" then
+      echo "traffic:  $(printf '%s' "$s" | awk 'NR == 1 { a = $3 } NR == 3 { r = $3 } END { printf "%s active connections, %s requests served", a, r }')"
+    end
+  end
+  test -n "$pid"
+end
+
+# `info nginx` provider: key=value facts, also usable as --json.
+fn _ngx_info()
+  pid=$(_ngx_pid)
+  if test -n "$pid" then echo "running=yes"; echo "pid=$pid"; echo "workers=$(_ngx_workers $pid)"; echo "memory_mb=$(_ngx_rss_mb $pid)" else echo "running=no" end
+  if test -n "$NGX_BIN" then
+    echo "version=$(_ngx_version)"
+    if _ngx_conf_ok then echo "config_ok=yes" else echo "config_ok=no" end
+  end
+  total=0
+  on=0
+  for f in $NGX_AVAIL/*.conf do
+    if test -f "$f" then
+      total=$((total + 1))
+      b=$(basename "$f" .conf)
+      if _ngx_is_enabled "$b" then on=$((on + 1)) end
+    end
+  end
+  echo "domains=$total"
+  echo "domains_enabled=$on"
+end
+
+# ---------------------------------------------------------------- templates --
+# `_ngx_render DOMAIN TYPE TARGET SSL WWW PORT SSLPORT CERT KEY` prints a
+# complete domain file. TYPE is static (TARGET = document root), proxy
+# (TARGET = upstream URL), lb (TARGET = http://ngx_NAME, servers come from the
+# upstream snippet) or redirect (TARGET = base URL). Features that change
+# often (rate limit, blocked addresses, hardening, upstream) live in snippet
+# files that the domain file includes, so re-rendering never loses them.
+
+fn _ngx_server_body(d, kind, target)
+  if test "$kind" = static then
+    echo "    root $target;"
+    echo "    index index.html index.htm;"
+    echo "    location / {"
+    echo '        try_files $uri $uri/ =404;'
+    echo "    }"
+  elif test "$kind" = redirect then
+    echo "    return 301 $target"'$request_uri;'
+  else
+    echo "    location / {"
+    echo "        proxy_pass $target;"
+    echo "        proxy_http_version 1.1;"
+    echo '        proxy_set_header Host $host;'
+    echo '        proxy_set_header X-Real-IP $remote_addr;'
+    echo '        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;'
+    echo '        proxy_set_header X-Forwarded-Proto $scheme;'
+    echo "    }"
+  end
+end
+
+fn _ngx_server_common(d)
+  echo "    include $NGX_SNIP/_global/server-*.conf;"
+  echo "    include $NGX_SNIP/$d/server-*.conf;"
+  echo "    access_log $NGX_LOG_DIR/$d.access.log;"
+  echo "    error_log $NGX_LOG_DIR/$d.error.log;"
+end
+
+fn _ngx_render(d, kind, target, ssl, www, port, sslport, cert, key)
+  names=$d
+  if test "$www" = 1 then names="$d www.$d" end
+  if test -z "$cert" then cert=$NGX_CERT_DIR/$d/fullchain.pem end
+  if test -z "$key" then key=$NGX_CERT_DIR/$d/privkey.pem end
+  echo "# Managed by the ish nginx module. Change it with: ngx edit $d"
+  echo "# ngx-managed: yes"
+  echo "# ngx-domain: $d"
+  echo "# ngx-type: $kind"
+  echo "# ngx-target: $target"
+  echo "# ngx-ssl: $ssl"
+  echo "# ngx-www: $www"
+  echo "# ngx-port: $port"
+  echo "# ngx-ssl-port: $sslport"
+  echo "# ngx-cert: $cert"
+  echo "# ngx-key: $key"
+  echo "include $NGX_SNIP/_global/http-*.conf;"
+  echo "include $NGX_SNIP/$d/http-*.conf;"
+  echo ""
+  echo "server {"
+  echo "    listen $port;"
+  if test "$NGX_IPV6" = 1 then echo "    listen [::]:$port;" end
+  echo "    server_name $names;"
+  _ngx_server_common $d
+  if test "$ssl" = 1 && test "$kind" != redirect then
+    echo '    return 301 https://$host$request_uri;'
+  else
+    _ngx_server_body $d $kind $target
+  end
+  echo "}"
+  if test "$ssl" = 1 then
+    echo ""
+    echo "server {"
+    echo "    listen $sslport ssl;"
+    if test "$NGX_IPV6" = 1 then echo "    listen [::]:$sslport ssl;" end
+    echo "    server_name $names;"
+    echo "    ssl_certificate $cert;"
+    echo "    ssl_certificate_key $key;"
+    echo "    ssl_protocols TLSv1.2 TLSv1.3;"
+    _ngx_server_common $d
+    _ngx_server_body $d $kind $target
+    echo "}"
+  end
+end
+
+# Render a domain from the metadata in its current file (type, target, ...).
+# $1 domain; overrides come from the variables o_kind, o_target, o_ssl, o_www,
+# o_port, o_sslport, o_cert, o_key when set.
+fn _ngx_rerender(d)
+  f="$NGX_AVAIL/$d.conf"
+  kind=$(_ngx_meta "$f" type)
+  target=$(_ngx_meta "$f" target)
+  ssl=$(_ngx_meta "$f" ssl)
+  www=$(_ngx_meta "$f" www)
+  port=$(_ngx_meta "$f" port)
+  sslport=$(_ngx_meta "$f" ssl-port)
+  cert=$(_ngx_meta "$f" cert)
+  key=$(_ngx_meta "$f" key)
+  if test -n "$o_kind" then kind=$o_kind end
+  if test -n "$o_target" then target=$o_target end
+  if test -n "$o_ssl" then ssl=$o_ssl end
+  if test -n "$o_www" then www=$o_www end
+  if test -n "$o_port" then port=$o_port end
+  if test -n "$o_sslport" then sslport=$o_sslport end
+  if test -n "$o_cert" then cert=$o_cert end
+  if test -n "$o_key" then key=$o_key end
+  _ngx_render $d "$kind" "$target" "${ssl:-0}" "${www:-0}" "${port:-80}" "${sslport:-443}" "$cert" "$key"
+end
+
+# A file is rewritable by the module only while it is still as generated.
+fn _ngx_is_managed(f)
+  test "$(_ngx_meta "$f" managed)" = yes
+end
+
+# Upstream block for load balancing. $1 domain, $2 comma list of
+# host:port[=weight], $3 method. Prints nothing and fails on a bad entry.
+fn _ngx_upstream(d, list, method)
+  slug=$(_ngx_slug $d)
+  printf '%s' "$list" | awk -v name="ngx_$slug" -v method="$method" '
+    BEGIN { RS = ","; n = 0; bad = 0 }
+    {
+      gsub(/[ \t\n]/, "", $0)
+      if ($0 == "") next
+      if ($0 !~ /^[A-Za-z0-9._-]+:[0-9]+(=[0-9]+)?$/) { print "bad server: " $0 > "/dev/stderr"; bad = 1; next }
+      split($0, a, "=")
+      w = (a[2] == "") ? "" : " weight=" a[2]
+      line[n++] = "    server " a[1] w " max_fails=3 fail_timeout=10s;"
+    }
+    END {
+      if (bad || n == 0) exit 1
+      print "upstream " name " {"
+      if (method == "least_conn" || method == "ip_hash") print "    " method ";"
+      for (i = 0; i < n; i++) print line[i]
+      print "}"
+    }'
+end
+
+# ------------------------------------------------------------------ domains --
+
+fn _ngx_cmd_add(a1, a2, a3, a4, a5, a6, a7, a8, a9)
+  d=""
+  kind=static
+  target=""
+  ssl=0
+  www=0
+  port=80
+  sslport=443
+  email=""
+  enable=1
+  dry=0
+  method=round-robin
+  servers=""
+  staging=0
+  while test $# -gt 0 do
+    a=$1
+    shift
+    if test -z "$a" then continue end
+    if test "$a" = --static then
+      kind=static
+      if test -n "$1" && test "$(printf '%s' "$1" | cut -c1)" = / then target=$1; shift end
+    elif test "$a" = --template then kind=$1; shift
+    elif test "$a" = --root then target=$1; shift
+    elif test "$a" = --to then target=$1; shift
+    elif test "$a" = --proxy then kind=proxy; target=$1; shift
+    elif test "$a" = --redirect then kind=redirect; target=$1; shift
+    elif test "$a" = --lb then kind=lb; servers=$1; shift
+    elif test "$a" = --method then method=$1; shift
+    elif test "$a" = --ssl || test "$a" = --tls then ssl=1
+    elif test "$a" = --email then email=$1; shift
+    elif test "$a" = --staging then staging=1
+    elif test "$a" = --www then www=1
+    elif test "$a" = --port then port=$1; shift
+    elif test "$a" = --ssl-port then sslport=$1; shift
+    elif test "$a" = --no-enable then enable=0
+    elif test "$a" = --dry-run then dry=1
+    elif test "$(printf '%s' "$a" | cut -c1)" = - then
+      _ngx_err "add: unknown option $a"
+      return 1
+    elif test -z "$d" then d=$(_ngx_lower "$a")
+    else
+      _ngx_err "add: unexpected argument $a"
+      return 1
+    end
+  end
+  if test "$kind" != static && test "$kind" != proxy && test "$kind" != redirect && test "$kind" != lb then
+    _ngx_err "unknown template $kind (see: ngx templates)"
+    return 1
+  end
+  if test -z "$d" then _ngx_err "usage: ngx add DOMAIN [--static [ROOT] | --proxy URL | --redirect URL | --lb host:port,host:port] [--www] [--ssl --email ADDR] [--port N] [--no-enable] [--dry-run]"; return 1 end
+  if ! _ngx_valid_domain "$d" then
+    _ngx_err "not a valid domain name: $d"
+    return 1
+  end
+  if ! _ngx_valid_port "$port" then
+    _ngx_err "invalid port: $port"
+    return 1
+  end
+  if ! _ngx_valid_port "$sslport" then
+    _ngx_err "invalid ssl port: $sslport"
+    return 1
+  end
+  if test -e "$NGX_AVAIL/$d.conf" then _ngx_err "$d already exists (change it with: ngx edit $d)"; return 1 end
+  if test "$ssl" = 1 && ! _ngx_valid_email "$email" then _ngx_err "--ssl needs --email ADDRESS for the certificate"; return 1 end
+  upstream=""
+  if test "$kind" = static then
+    if test -z "$target" then target=/var/www/$d end
+    if ! _ngx_valid_path "$target" then
+      _ngx_err "invalid document root: $target"
+      return 1
+    end
+  elif test "$kind" = proxy then
+    if ! _ngx_valid_url "$target" then
+      _ngx_err "proxy needs a URL like http://127.0.0.1:3000"
+      return 1
+    end
+  elif test "$kind" = redirect then
+    target=$(printf '%s' "$target" | sed 's#/*$##')
+    if ! _ngx_valid_url "$target" then
+      _ngx_err "redirect needs a URL like https://example.org"
+      return 1
+    end
+  elif test "$kind" = lb then
+    if test "$method" != round-robin && test "$method" != least_conn && test "$method" != ip_hash then _ngx_err "unknown method $method (round-robin, least_conn, ip_hash)"; return 1 end
+    upstream=$(_ngx_upstream $d "$servers" "$method")
+    if test -z "$upstream" then _ngx_err "--lb needs servers like 10.0.0.1:8080,10.0.0.2:8080=2"; return 1 end
+    target="http://ngx_$(_ngx_slug $d)"
+  end
+  content=$(_ngx_render $d $kind "$target" 0 $www $port $sslport "" "")
+  if test "$dry" != 1 then
+    if ! _ngx_need_bin then
+      return 1
+    end
+    ck=$(_ngx_checkpoint add-$d)
+    if test -z "$ck" then return 1 end
+    _ngx_priv "mkdir -p '$NGX_AVAIL' '$NGX_ENABLED' '$NGX_SNIP/$d' '$NGX_SNIP/_global'"
+    if test "$kind" = static && ! test -d "$target" then
+      echo "ngx: note: $target does not exist yet (create it, e.g. sudo mkdir -p $target)"
+    end
+  end
+  _ngx_put "$NGX_AVAIL/$d.conf" "$content"
+  if test -n "$upstream" then _ngx_put "$NGX_SNIP/$d/http-upstream.conf" "$upstream" end
+  if test "$enable" = 1 then
+    _ngx_do "ln -sf '$NGX_AVAIL/$d.conf' '$NGX_ENABLED/$d.conf'"
+  end
+  if ! _ngx_commit "$ck" "add $d" then
+    return 1
+  end
+  if test "$ssl" = 1 && test "$dry" != 1 then
+    if test "$staging" = 1 then _ngx_cmd_cert get $d --email $email --staging; else _ngx_cmd_cert get $d --email $email end
+  end
+end
+
+fn _ngx_cmd_templates()
+  echo "static    serve files from a directory      ngx add example.com --static /var/www/example"
+  echo "proxy     reverse proxy to an app           ngx add app.example.com --proxy http://127.0.0.1:3000"
+  echo "redirect  send everything to another URL    ngx add old.example.com --redirect https://new.example.com"
+  echo "lb        load balance across servers       ngx add api.example.com --lb 10.0.0.1:8080,10.0.0.2:8080 [--method least_conn|ip_hash]"
+  echo ""
+  echo "Add --www to also answer on www.DOMAIN, --ssl --email ADDRESS to get a Let's Encrypt"
+  echo "certificate and turn on HTTPS, --port N for a non-default HTTP port, --dry-run to preview."
+end
+
+fn _ngx_cmd_enable(a1, a2, a3)
+  d=""
+  dry=0
+  while test $# -gt 0 do
+    a=$1
+    shift
+    if test -z "$a" then continue
+    elif test "$a" = --dry-run then dry=1
+    else d=$(_ngx_lower "$a")
+    end
+  end
+  if ! _ngx_need_domain "$d" then
+    return 1
+  end
+  if _ngx_is_enabled "$d" then
+    echo "ngx: $d is already enabled"
+    return 0
+  end
+  ck=$(_ngx_checkpoint enable-$d)
+  if test "$dry" != 1 && test -z "$ck" then return 1 end
+  _ngx_do "ln -sf '$NGX_AVAIL/$d.conf' '$NGX_ENABLED/$d.conf'"
+  _ngx_commit "$ck" "enable $d"
+end
+
+fn _ngx_cmd_disable(a1, a2, a3)
+  d=""
+  dry=0
+  while test $# -gt 0 do
+    a=$1
+    shift
+    if test -z "$a" then continue
+    elif test "$a" = --dry-run then dry=1
+    else d=$(_ngx_lower "$a")
+    end
+  end
+  if ! _ngx_need_domain "$d" then
+    return 1
+  end
+  if ! test -L "$NGX_ENABLED/$d.conf" && ! test -e "$NGX_ENABLED/$d.conf" then
+    echo "ngx: $d is already disabled"
+    return 0
+  end
+  ck=$(_ngx_checkpoint disable-$d)
+  if test "$dry" != 1 && test -z "$ck" then return 1 end
+  _ngx_do "rm -f '$NGX_ENABLED/$d.conf'"
+  _ngx_commit "$ck" "disable $d"
+end
+
+fn _ngx_cmd_rm(a1, a2, a3, a4)
+  d=""
+  dry=0
+  yes=0
+  while test $# -gt 0 do
+    a=$1
+    shift
+    if test -z "$a" then continue
+    elif test "$a" = --dry-run then dry=1
+    elif test "$a" = --yes || test "$a" = -y then yes=1
+    else d=$(_ngx_lower "$a")
+    end
+  end
+  if ! _ngx_need_domain "$d" then
+    return 1
+  end
+  if test "$dry" != 1 && test "$yes" != 1 then
+    read -p "Remove $d (its config, snippets and enabled link; certificates and logs stay)? [y/N] " ans
+    if test "$ans" != y && test "$ans" != Y && test "$ans" != yes then
+      echo "ngx: not removed"
+      return 1
+    end
+  end
+  ck=$(_ngx_checkpoint rm-$d)
+  if test "$dry" != 1 && test -z "$ck" then return 1 end
+  _ngx_do "rm -f '$NGX_ENABLED/$d.conf' '$NGX_AVAIL/$d.conf' && rm -rf '$NGX_SNIP/$d'"
+  _ngx_commit "$ck" "remove $d"
+end
+
+# edit DOMAIN: structured changes (--proxy URL, --static ROOT, --redirect URL,
+# --port N, --www / --no-www), a whole new file (--file PATH), or with no
+# flags your $VISUAL / $EDITOR on a copy that is tested before it goes live.
+fn _ngx_cmd_edit(a1, a2, a3, a4, a5, a6, a7, a8)
+  d=""
+  dry=0
+  file=""
+  o_kind=""
+  o_target=""
+  o_www=""
+  o_port=""
+  while test $# -gt 0 do
+    a=$1
+    shift
+    if test -z "$a" then continue
+    elif test "$a" = --dry-run then dry=1
+    elif test "$a" = --file then file=$1; shift
+    elif test "$a" = --proxy then o_kind=proxy; o_target=$1; shift
+    elif test "$a" = --static then o_kind=static; o_target=$1; shift
+    elif test "$a" = --redirect then o_kind=redirect; o_target=$(printf '%s' "$1" | sed 's#/*$##'); shift
+    elif test "$a" = --port then o_port=$1; shift
+    elif test "$a" = --www then o_www=1
+    elif test "$a" = --no-www then o_www=0
+    elif test "$(printf '%s' "$a" | cut -c1)" = - then
+      _ngx_err "edit: unknown option $a"
+      return 1
+    else d=$(_ngx_lower "$a")
+    end
+  end
+  if ! _ngx_need_domain "$d" then
+    return 1
+  end
+  cur="$NGX_AVAIL/$d.conf"
+  if test -n "$o_kind" then
+    if test "$o_kind" = proxy || test "$o_kind" = redirect then
+      if ! _ngx_valid_url "$o_target" then _ngx_err "not a valid URL: $o_target"; return 1 end
+    else
+      if ! _ngx_valid_path "$o_target" then _ngx_err "not a valid directory: $o_target"; return 1 end
+    end
+  end
+  if test -n "$o_port" && ! _ngx_valid_port "$o_port" then _ngx_err "invalid port: $o_port"; return 1 end
+  if test -n "$o_kind$o_port$o_www" then
+    if ! _ngx_is_managed "$cur" then
+      _ngx_err "$d was edited by hand, so it cannot be regenerated; use: ngx edit $d (opens your editor)"
+      return 1
+    end
+    content=$(_ngx_rerender $d)
+  elif test -n "$file" then
+    if ! test -f "$file" then _ngx_err "no such file: $file"; return 1 end
+    content=$(sed 's/^# ngx-managed: yes/# ngx-managed: edited/' "$file")
+  else
+    if test "$dry" = 1 then _ngx_err "edit --dry-run needs --file PATH or a structured flag"; return 1 end
+    tmp=$(mktemp)
+    cp "$cur" "$tmp"
+    if test -n "$VISUAL" then ed=$VISUAL elif test -n "$EDITOR" then ed=$EDITOR else ed=vi end
+    sh -c "$ed '$tmp'"
+    if cmp -s "$cur" "$tmp" then
+      echo "ngx: no changes"
+      rm -f "$tmp"
+      return 0
+    end
+    content=$(sed 's/^# ngx-managed: yes/# ngx-managed: edited/' "$tmp")
+    rm -f "$tmp"
+  end
+  if test "$dry" = 1 then
+    echo "would change $cur:"
+    printf '%s\n' "$content" | diff -u "$cur" - | sed 's/^/    /'
+    echo "would run: nginx -t, then reload (rolling back if the test fails)"
+    return 0
+  end
+  ck=$(_ngx_checkpoint edit-$d)
+  if test -z "$ck" then return 1 end
+  _ngx_put "$cur" "$content"
+  _ngx_commit "$ck" "edit $d"
+end
+
+fn _ngx_cmd_show(a1)
+  d=$(_ngx_lower "$1")
+  if ! _ngx_need_domain "$d" then
+    return 1
+  end
+  echo "# $NGX_AVAIL/$d.conf ($(if _ngx_is_enabled $d then echo enabled else echo disabled end))"
+  cat "$NGX_AVAIL/$d.conf"
+  for f in $NGX_SNIP/$d/*.conf do
+    if test -f "$f" then
+      echo ""
+      echo "# $f"
+      cat "$f"
+    end
+  end
+end
+
+# ------------------------------------------------------------------- list ---
+
+# Days until the certificate for a domain expires, empty when there is none.
+fn _ngx_cert_file(d)
+  f=$NGX_AVAIL/$d.conf
+  c=""
+  if test -f "$f" then c=$(_ngx_meta "$f" cert) end
+  if test -z "$c" then c=$NGX_CERT_DIR/$d/fullchain.pem end
+  echo "$c"
+end
+
+fn _ngx_cert_days(d)
+  c=$(_ngx_cert_file $d)
+  if ! _ngx_priv "test -f '$c'" then return 0 end
+  end_date=$(_ngx_priv "openssl x509 -enddate -noout -in '$c' 2>/dev/null | sed 's/^notAfter=//'")
+  e=$(date -d "$end_date" +%s 2>/dev/null)
+  if test -z "$e" then e=$(date -j -f "%b %e %T %Y %Z" "$end_date" +%s 2>/dev/null) end
+  if test -n "$e" then
+    now=$(date +%s)
+    echo $(((e - now) / 86400))
+    return 0
+  end
+  # No usable date command: approximate with openssl -checkend.
+  for n in 0 7 14 30 60 90 do
+    if ! _ngx_priv "openssl x509 -checkend $((n * 86400)) -noout -in '$c' >/dev/null 2>&1" then
+      echo "$n"
+      return 0
+    end
+  end
+  echo 90
+end
+
+fn _ngx_list_rows()
+  for f in $NGX_AVAIL/*.conf do
+    if test -f "$f" then
+      d=$(basename "$f" .conf)
+      t=$(_ngx_meta "$f" type)
+      tg=$(_ngx_meta "$f" target)
+      if test -z "$t" then t="custom"; tg="-" end
+      if _ngx_is_enabled $d then st=enabled else st=disabled end
+      ssl="no"
+      if test "$(_ngx_meta "$f" ssl)" = 1 then ssl=yes end
+      if test "$t" = custom && grep -q 'ssl_certificate' "$f" then ssl=yes end
+      cd_days=$(_ngx_cert_days $d)
+      if test -z "$cd_days" then cd_days="-" else cd_days="${cd_days}d" end
+      echo "$d|$t|$tg|$st|$ssl|$cd_days"
+    end
+  end
+end
+
+fn _ngx_cmd_list(a1)
+  rows=$(_ngx_list_rows)
+  if test -z "$rows" then
+    echo "ngx: no domains yet (add one with: ngx add DOMAIN --static|--proxy URL|--redirect URL)"
+    return 0
+  end
+  if test "$1" = --json then
+    printf '%s\n' "$rows" | awk -F'|' 'BEGIN { printf "[" } { printf "%s{\"domain\":\"%s\",\"type\":\"%s\",\"target\":\"%s\",\"state\":\"%s\",\"ssl\":\"%s\",\"cert_expires_in\":\"%s\"}", (NR > 1 ? "," : ""), $1, $2, $3, $4, $5, $6 } END { print "]" }'
+    return 0
+  end
+  printf '%s\n%s\n' "DOMAIN|TYPE|TARGET|STATE|HTTPS|CERT" "$rows" | awk -F'|' '{ for (i = 1; i <= NF; i++) { c[NR, i] = $i; if (length($i) > w[i]) w[i] = length($i) } n = NR; f = NF } END { for (r = 1; r <= n; r++) { line = ""; for (i = 1; i <= f; i++) line = line sprintf("%-" w[i] "s  ", c[r, i]); sub(/ +$/, "", line); print line } }'
+end
+
+# -------------------------------------------------------------------- https --
+
+# ssl DOMAIN on|off [--cert FILE --key FILE] [--dry-run]
+fn _ngx_cmd_ssl(a1, a2, a3, a4, a5, a6)
+  d=""
+  mode=""
+  dry=0
+  o_cert=""
+  o_key=""
+  while test $# -gt 0 do
+    a=$1
+    shift
+    if test -z "$a" then continue
+    elif test "$a" = --dry-run then dry=1
+    elif test "$a" = --cert then o_cert=$1; shift
+    elif test "$a" = --key then o_key=$1; shift
+    elif test -z "$d" then d=$(_ngx_lower "$a")
+    else mode=$a
+    end
+  end
+  if ! _ngx_need_domain "$d" then
+    return 1
+  end
+  if test "$mode" != on && test "$mode" != off then _ngx_err "usage: ngx ssl DOMAIN on|off [--cert FILE --key FILE]"; return 1 end
+  cur="$NGX_AVAIL/$d.conf"
+  if ! _ngx_is_managed "$cur" then _ngx_err "$d was edited by hand; add the ssl_certificate lines yourself with: ngx edit $d"; return 1 end
+  if test "$mode" = on then
+    o_ssl=1
+    cf=$o_cert
+    if test -z "$cf" then cf=$(_ngx_cert_file $d) end
+    kf=$o_key
+    if test -z "$kf" then kf=$NGX_CERT_DIR/$d/privkey.pem end
+    if test "$dry" != 1 && ! _ngx_priv "test -f '$cf' && test -f '$kf'" then
+      _ngx_err "no certificate at $cf (get one with: ngx cert get $d --email ADDRESS)"
+      return 1
+    end
+    o_cert=$cf
+    o_key=$kf
+  else
+    o_ssl=0
+  end
+  content=$(_ngx_rerender $d)
+  ck=$(_ngx_checkpoint ssl-$d)
+  if test "$dry" != 1 && test -z "$ck" then return 1 end
+  _ngx_put "$cur" "$content"
+  _ngx_commit "$ck" "https $mode for $d"
+end
+
+fn _ngx_cmd_cert(a1, a2, a3, a4, a5, a6, a7)
+  sub=$1
+  shift
+  if test "$sub" = status then _ngx_cert_status $1 $2
+  elif test "$sub" = get then _ngx_cert_get $1 $2 $3 $4 $5 $6
+  elif test "$sub" = renew then _ngx_cert_renew $1 $2
+  else _ngx_err "usage: ngx cert get DOMAIN --email ADDRESS [--www] [--staging] | renew [--test] | status [DOMAIN]"; return 1
+  end
+end
+
+fn _ngx_cert_get(a1, a2, a3, a4, a5, a6)
+  d=""
+  email=""
+  staging=0
+  www=0
+  dry=0
+  while test $# -gt 0 do
+    a=$1
+    shift
+    if test -z "$a" then continue
+    elif test "$a" = --email then email=$1; shift
+    elif test "$a" = --staging then staging=1
+    elif test "$a" = --www then www=1
+    elif test "$a" = --dry-run then dry=1
+    else d=$(_ngx_lower "$a")
+    end
+  end
+  if ! _ngx_need_domain "$d" then
+    return 1
+  end
+  if test -n "$email" && ! _ngx_valid_email "$email" then _ngx_err "invalid email address: $email"; return 1 end
+  if test "$(_ngx_meta "$NGX_AVAIL/$d.conf" www)" = 1 then www=1 end
+  if test "$dry" != 1 then
+    if test -z "$(sh -c "command -v $NGX_CERTBOT 2>/dev/null")" then
+      _ngx_err "certbot not found (install it, or set NGX_CERTBOT)"
+      return 1
+    end
+    if ! _ngx_is_enabled $d then _ngx_err "$d is disabled; enable it first (certbot must reach it over HTTP)"; return 1 end
+    if test -z "$(_ngx_pid)" then _ngx_err "nginx is not running; start it first (certbot's nginx plugin needs it)"; return 1 end
+  end
+  cmd="$NGX_CERTBOT certonly --nginx --cert-name $d -d $d"
+  if test "$www" = 1 then cmd="$cmd -d www.$d" end
+  if test -n "$email" then cmd="$cmd -m $email" else cmd="$cmd --register-unsafely-without-email" end
+  cmd="$cmd --non-interactive --agree-tos"
+  if test "$staging" = 1 then cmd="$cmd --staging" end
+  _ngx_do "$cmd"
+  if test $? -ne 0 then _ngx_err "certbot failed (is $d pointing at this server on port 80?)"; return 1 end
+  if test "$dry" = 1 then
+    echo "would then switch $d to HTTPS and reload"
+    return 0
+  end
+  _ngx_cmd_ssl $d on
+end
+
+fn _ngx_cert_renew(a1, a2)
+  dry=0
+  test_only=""
+  while test $# -gt 0 do
+    a=$1
+    shift
+    if test "$a" = --dry-run then dry=1
+    elif test "$a" = --test then test_only="--dry-run"
+    end
+  end
+  if test "$dry" != 1 && test -z "$(sh -c "command -v $NGX_CERTBOT 2>/dev/null")" then
+    _ngx_err "certbot not found (install it, or set NGX_CERTBOT)"
+    return 1
+  end
+  _ngx_do "$NGX_CERTBOT renew $test_only"
+  if test $? -ne 0 then _ngx_err "certbot renew failed"; return 1 end
+  if test "$dry" != 1 && test -z "$test_only" && test -n "$(_ngx_pid)" then _ngx_cmd_reload end
+end
+
+fn _ngx_cert_status(a1)
+  rows=""
+  for f in $NGX_AVAIL/*.conf do
+    if test -f "$f" then
+      d=$(basename "$f" .conf)
+      if test -z "$1" || test "$1" = "$d" then
+        days=$(_ngx_cert_days $d)
+        if test -n "$days" then
+          if test "$days" -lt 0 then s=EXPIRED
+          elif test "$days" -le 7 then s=critical
+          elif test "$days" -le $NGX_CERT_WARN_DAYS then s=expiring
+          else s=ok
+          end
+          rows="$rows$d|$days days|$s
+"
+        end
+      end
+    end
+  end
+  if test -z "$rows" then
+    echo "ngx: no certificates found under $NGX_CERT_DIR"
+    return 0
+  end
+  printf '%s\n%s' "DOMAIN|LEFT|STATE" "$rows" | awk -F'|' 'NF { for (i = 1; i <= NF; i++) { c[NR, i] = $i; if (length($i) > w[i]) w[i] = length($i) } n = NR; f = NF } END { for (r = 1; r <= n; r++) { line = ""; for (i = 1; i <= f; i++) line = line sprintf("%-" w[i] "s  ", c[r, i]); sub(/ +$/, "", line); print line } }'
+end
+
+# --------------------------------------------------------------------- logs --
+
+fn _ngx_log_file(d, kind)
+  f=$NGX_AVAIL/$d.conf
+  p=$(sed -n "s/^[[:space:]]*${kind}_log[[:space:]][[:space:]]*\([^ ;]*\).*/\1/p" "$f" | head -1)
+  if test -z "$p" || test "$p" = off then p=$NGX_LOG_DIR/$d.$kind.log end
+  echo "$p"
+end
+
+# logs DOMAIN|all [access|error] [-n N] [-f] [--summary]
+fn _ngx_cmd_logs(a1, a2, a3, a4, a5, a6)
+  d=""
+  kind=access
+  n=50
+  follow=0
+  summary=0
+  while test $# -gt 0 do
+    a=$1
+    shift
+    if test -z "$a" then continue
+    elif test "$a" = access || test "$a" = error then kind=$a
+    elif test "$a" = -n then n=$1; shift
+    elif test "$a" = -f || test "$a" = --follow then follow=1
+    elif test "$a" = --summary then summary=1
+    else d=$(_ngx_lower "$a")
+    end
+  end
+  if test -z "$d" then _ngx_err "usage: ngx logs DOMAIN|all [access|error] [-n N] [-f] [--summary]"; return 1 end
+  if ! printf '%s' "$n" | grep -Eq '^[0-9]+$' then _ngx_err "-n needs a number"; return 1 end
+  if test "$d" = all then
+    log=$NGX_LOG_DIR/$kind.log
+  else
+    if ! _ngx_need_domain "$d" then
+      return 1
+    end
+    log=$(_ngx_log_file $d $kind)
+  end
+  if ! _ngx_priv "test -r '$log'" then _ngx_err "cannot read $log"; return 1 end
+  if test "$summary" = 1 then
+    if test "$summary" = 1 && test "$n" = 50 then n=1000 end
+    _ngx_log_summary "$log" $n
+    return 0
+  end
+  if test "$follow" = 1 then _ngx_priv "tail -n $n -f '$log'" else _ngx_priv "tail -n $n '$log'" end
+end
+
+# 4xx/5xx summary of the last N lines of an access log in the combined format.
+fn _ngx_log_summary(log, n)
+  echo "access log: $log (last $n requests)"
+  tl=$(_ngx_priv "tail -n $n '$log'")
+  printf '%s\n' "$tl" | awk -F'"' '
+    {
+      split($3, st, " "); s = st[1] + 0
+      if (s < 100) next
+      split($2, rq, " "); path = rq[2]
+      split($1, cl, " "); ip = cl[1]
+      total++; cls = int(s / 100); count[cls]++
+      if (s >= 400) { err[s "  " path]++; eip[ip]++ }
+    }
+    END {
+      if (total == 0) { print "  no requests"; exit }
+      printf "  total %d   2xx %d   3xx %d   4xx %d (%.1f%%)   5xx %d (%.1f%%)\n", total, count[2], count[3], count[4], 100 * count[4] / total, count[5], 100 * count[5] / total
+      if (count[4] + count[5] > 0) {
+        print "  most frequent errors:"
+        for (k in err) printf "    %6d  %s\n", err[k], k | "sort -rn | head -5"
+        close("sort -rn | head -5")
+        print "  clients behind them:"
+        for (k in eip) printf "    %6d  %s\n", eip[k], k | "sort -rn | head -5"
+      }
+    }'
+end
+
+# ------------------------------------------------------------------- health --
+
+# Listening ports of a domain file, probed on localhost with the right Host.
+fn _ngx_probe(d, f)
+  awk -v d="$d" '/^[[:space:]]*listen[[:space:]]/ { l = $2; if (l ~ /^\[::\]/) next; sub(/^.*:/, "", l); gsub(/;/, "", l); if (l ~ /^[0-9]+$/ && !seen[l]++) { s = ($0 ~ /ssl/) ? "https" : "http"; printf "printf \"%s %s \"; curl -s --noproxy \"*\" -o /dev/null -m 3 -w \"%%{http_code}\\n\" --resolve %s:%s:127.0.0.1 -k %s://%s:%s/\n", l, s, d, l, s, d, l } }' "$f" | sh
+end
+
+fn _ngx_health_lines()
+  if test -z "$NGX_BIN" || ! test -x "$NGX_BIN" then
+    echo "fail|nginx binary not found (set NGX_BIN)"
+    return 0
+  end
+  echo "ok|nginx $(_ngx_version) at $NGX_BIN"
+  pid=$(_ngx_pid)
+  if test -n "$pid" then
+    echo "ok|running: pid $pid, up $(_ngx_uptime $pid), $(_ngx_workers $pid) workers, $(_ngx_rss_mb $pid) MB"
+  else
+    echo "fail|nginx is not running"
+  end
+  if _ngx_conf_ok then
+    echo "ok|configuration test passes"
+  else
+    echo "fail|configuration test failed: $(echo "$NGX_OUT" | grep -i 'emerg\|error' | head -1)"
+  end
+  eb=$(basename "$NGX_ENABLED")
+  if test -f "$NGX_CONF" && ! grep -q "$eb" "$NGX_CONF" then
+    echo "warn|$NGX_CONF does not seem to include $eb/, so enabled domains may not be loaded"
+  end
+  # disk space where the logs go
+  use=$(df -P "$NGX_LOG_DIR" 2>/dev/null | awk 'NR == 2 { gsub(/%/, "", $5); print $5 }')
+  if test -n "$use" then
+    if test "$use" -ge 97 then echo "fail|log disk is ${use}% full"
+    elif test "$use" -ge 90 then echo "warn|log disk is ${use}% full"
+    else echo "ok|log disk ${use}% used"
+    end
+  end
+  for f in $NGX_AVAIL/*.conf do
+    if test -f "$f" then
+      d=$(basename "$f" .conf)
+      if test -L "$NGX_ENABLED/$d.conf" && ! test -e "$NGX_ENABLED/$d.conf" then
+        echo "warn|$d: enabled link is dangling"
+      elif _ngx_is_enabled $d then
+        if test -n "$pid" then
+          probes=$(_ngx_probe $d "$f")
+          if test -z "$probes" then
+            echo "warn|$d: no numeric listen port to probe"
+          else
+            echo "$probes" | awk -v d="$d" '{ c = $3; if (c == "000") print "fail|" d ": port " $1 " (" $2 ") does not answer"; else if (c >= 500) print "fail|" d ": port " $1 " (" $2 ") answers " c; else print "ok|" d ": port " $1 " (" $2 ") answers " c }'
+          end
+        end
+        days=$(_ngx_cert_days $d)
+        if test -n "$days" then
+          if test "$days" -lt 0 then echo "fail|$d: certificate expired $((0 - days)) days ago"
+          elif test "$days" -le 7 then echo "fail|$d: certificate expires in $days days"
+          elif test "$days" -le $NGX_CERT_WARN_DAYS then echo "warn|$d: certificate expires in $days days"
+          else echo "ok|$d: certificate valid for $days more days"
+          end
+        end
+        al=$(_ngx_log_file $d access)
+        if _ngx_priv "test -r '$al'" then
+          tl=$(_ngx_priv "tail -n 1000 '$al'")
+          r=$(printf '%s\n' "$tl" | awk -F'"' '{ split($3, s, " "); if (s[1] + 0 >= 100) { t++; if (s[1] + 0 >= 500) e++ } } END { if (t >= 20 && e / t > 0.05) printf "warn|%d%% of the last %d requests were 5xx", 100 * e / t, t; else if (t > 0) printf "ok|%d recent requests, %d server errors", t, e }')
+          if test -n "$r" then
+            echo "$(printf '%s' "$r" | cut -d'|' -f1)|$d: $(printf '%s' "$r" | cut -d'|' -f2-)"
+          end
+        end
+        el=$(_ngx_log_file $d error)
+        if _ngx_priv "test -r '$el'" then
+          c=$(_ngx_priv "tail -n 500 '$el' | grep -c '\\[crit\\]\\|\\[alert\\]\\|\\[emerg\\]'")
+          if test "$c" -gt 0 then
+            echo "warn|$d: $c critical entries in the last 500 error log lines"
+          end
+        end
+      end
+    end
+  end
+  if test -n "$NGX_STATUS_URL" then
+    s=$(curl -s --noproxy "*" -m 3 "$NGX_STATUS_URL" 2>/dev/null)
+    if test -n "$s" then
+      echo "ok|$(printf '%s' "$s" | awk 'NR == 1 { a = $3 } NR == 3 { r = $3 } END { printf "%s active connections, %s requests served", a, r }')"
+    else
+      echo "warn|stub_status at $NGX_STATUS_URL did not answer"
+    end
+  end
+end
+
+fn _ngx_cmd_health(a1)
+  strict=0
+  if test "$1" = --strict then strict=1 end
+  lines=$(_ngx_health_lines)
+  printf '%s\n' "$lines" | awk -F'|' '{ t = $1; sub(/^[^|]*\|/, ""); tag = (t == "ok") ? "[ ok ]" : (t == "warn") ? "[warn]" : (t == "fail") ? "[FAIL]" : "[info]"; print "  " tag " " $0 }'
+  nf=$(printf '%s\n' "$lines" | grep -c '^fail|')
+  nw=$(printf '%s\n' "$lines" | grep -c '^warn|')
+  no=$(printf '%s\n' "$lines" | grep -c '^ok|')
+  echo ""
+  if test "$nf" -gt 0 then verdict=UNHEALTHY elif test "$nw" -gt 0 then verdict="healthy, with warnings" else verdict=healthy end
+  echo "nginx is $verdict ($no ok, $nw warnings, $nf failures)"
+  if test "$nf" -gt 0 then return 2 end
+  if test "$nw" -gt 0 && test "$strict" = 1 then return 1 end
+  return 0
+end
+
+# ----------------------------------------------------------------- security --
+
+fn _ngx_sec_lines(d, live)
+  f=$NGX_AVAIL/$d.conf
+  all=$(_ngx_priv "cat '$f' '$NGX_SNIP/$d'/*.conf '$NGX_SNIP/_global'/*.conf '$NGX_CONF' 2>/dev/null")
+  ssl=0
+  if printf '%s\n' "$all" | grep -Eq 'ssl_certificate[[:space:]]' then ssl=1 end
+  if test "$ssl" = 1 then
+    if printf '%s\n' "$all" | grep -Eq 'ssl_protocols[^;]*[[:space:]](SSLv2|SSLv3|TLSv1|TLSv1\.1)[[:space:];]' then
+      echo "fail|$d: ssl_protocols allows TLS 1.0/1.1 or SSL; use TLSv1.2 TLSv1.3"
+    else
+      echo "ok|$d: no legacy TLS versions enabled"
+    end
+    if printf '%s\n' "$all" | grep -Eqi 'add_header[[:space:]]+Strict-Transport-Security' then
+      echo "ok|$d: HSTS header set"
+    else
+      echo "warn|$d: no Strict-Transport-Security header (fix: ngx harden $d)"
+    end
+  else
+    echo "warn|$d: serves plain HTTP only (fix: ngx cert get $d --email ADDRESS)"
+  end
+  if printf '%s\n' "$all" | grep -Eqi 'add_header[[:space:]]+X-Content-Type-Options' then echo "ok|$d: X-Content-Type-Options set" else echo "warn|$d: no X-Content-Type-Options header (fix: ngx harden $d)" end
+  if printf '%s\n' "$all" | grep -Eqi 'add_header[[:space:]]+(X-Frame-Options|Content-Security-Policy)' then echo "ok|$d: clickjacking protection header set" else echo "warn|$d: no X-Frame-Options / CSP frame-ancestors header (fix: ngx harden $d)" end
+  if printf '%s\n' "$all" | grep -Eqi 'add_header[[:space:]]+Referrer-Policy' then echo "ok|$d: Referrer-Policy set" else echo "warn|$d: no Referrer-Policy header (fix: ngx harden $d)" end
+  if printf '%s\n' "$all" | grep -Eq 'server_tokens[[:space:]]+off' then echo "ok|$d: server_tokens off (version hidden)" else echo "warn|$d: nginx version is advertised (fix: ngx harden $d)" end
+  if printf '%s\n' "$all" | grep -Eq 'autoindex[[:space:]]+on' then echo "warn|$d: autoindex on lists directory contents" end
+  if printf '%s\n' "$all" | grep -Eq 'limit_req[[:space:]]' then echo "ok|$d: request rate limiting configured" else echo "info|$d: no rate limiting (see: ngx ratelimit $d --rate 10r/s)" end
+  if test "$live" = 1 then
+    if test -z "$(_ngx_pid)" then
+      echo "warn|$d: nginx is not running, skipped live checks"
+    else
+      probes=$(_ngx_probe $d "$f")
+      echo "$probes" | awk -v d="$d" 'NF { print "info|" d ": live port " $1 " (" $2 ") answers " $3 }'
+      sp=$(echo "$probes" | awk '$2 == "https" { print $1; exit }')
+      if test -n "$sp" then
+        for v in tls1 tls1_1 do
+          if _ngx_tls_accepts $d $sp $v then echo "fail|$d: live server accepts legacy $v" else echo "ok|$d: live server rejects $v" end
+        end
+      end
+    end
+  end
+end
+
+fn _ngx_tls_accepts(d, port, ver)
+  r=$(echo | openssl s_client -connect 127.0.0.1:$port -servername $d -$ver 2>&1 | grep -c 'Cipher is [A-Za-z0-9]')
+  test "$r" -gt 0
+end
+
+fn _ngx_cmd_security(a1, a2, a3)
+  d=""
+  live=0
+  while test $# -gt 0 do
+    a=$1
+    shift
+    if test "$a" = --live then live=1
+    elif test -n "$a" then d=$(_ngx_lower "$a")
+    end
+  end
+  lines=""
+  if test -n "$d" then
+    if ! _ngx_need_domain "$d" then
+      return 1
+    end
+    lines=$(_ngx_sec_lines $d $live)
+  else
+    for f in $NGX_AVAIL/*.conf do
+      if test -f "$f" then
+        b=$(basename "$f" .conf)
+        if _ngx_is_enabled $b then
+          lines="$lines$(_ngx_sec_lines $b $live)
+"
+        end
+      end
+    end
+  end
+  if test -z "$lines" then echo "ngx: nothing to check"; return 0 end
+  printf '%s\n' "$lines" | grep -v '^$' | awk -F'|' '{ t = $1; sub(/^[^|]*\|/, ""); tag = (t == "ok") ? "[ ok ]" : (t == "warn") ? "[warn]" : (t == "fail") ? "[FAIL]" : "[info]"; print "  " tag " " $0 }'
+  nf=$(printf '%s\n' "$lines" | grep -c '^fail|')
+  nw=$(printf '%s\n' "$lines" | grep -c '^warn|')
+  echo ""
+  echo "security: $nf failures, $nw warnings"
+  if test "$nf" -gt 0 then return 2 end
+  return 0
+end
+
+# harden DOMAIN [off] [--dry-run]: security headers and hidden version, as a snippet.
+fn _ngx_cmd_harden(a1, a2, a3)
+  d=""
+  off=0
+  dry=0
+  while test $# -gt 0 do
+    a=$1
+    shift
+    if test -z "$a" then continue
+    elif test "$a" = off then off=1
+    elif test "$a" = --dry-run then dry=1
+    else d=$(_ngx_lower "$a")
+    end
+  end
+  if ! _ngx_need_domain "$d" then
+    return 1
+  end
+  sn="$NGX_SNIP/$d/server-hardening.conf"
+  ck=$(_ngx_checkpoint harden-$d)
+  if test "$dry" != 1 && test -z "$ck" then return 1 end
+  if test "$off" = 1 then
+    _ngx_do "rm -f '$sn'"
+    _ngx_commit "$ck" "hardening removed from $d"
+    return $?
+  end
+  body="# Written by: ngx harden $d
+server_tokens off;
+add_header X-Content-Type-Options \"nosniff\" always;
+add_header X-Frame-Options \"SAMEORIGIN\" always;
+add_header Referrer-Policy \"strict-origin-when-cross-origin\" always;"
+  if test "$(_ngx_meta "$NGX_AVAIL/$d.conf" ssl)" = 1 then
+    body="$body
+add_header Strict-Transport-Security \"max-age=31536000; includeSubDomains\" always;"
+  end
+  _ngx_do "mkdir -p '$NGX_SNIP/$d'"
+  _ngx_put "$sn" "$body"
+  _ngx_commit "$ck" "hardening for $d"
+end
+
+# ------------------------------------------------------------- rate limiting --
+
+fn _ngx_cmd_ratelimit(a1, a2, a3, a4, a5, a6)
+  d=""
+  rate=""
+  burst=20
+  off=0
+  dry=0
+  while test $# -gt 0 do
+    a=$1
+    shift
+    if test -z "$a" then continue
+    elif test "$a" = --rate then rate=$1; shift
+    elif test "$a" = --burst then burst=$1; shift
+    elif test "$a" = off then off=1
+    elif test "$a" = --dry-run then dry=1
+    else d=$(_ngx_lower "$a")
+    end
+  end
+  if ! _ngx_need_domain "$d" then
+    return 1
+  end
+  hs="$NGX_SNIP/$d/http-ratelimit.conf"
+  ss="$NGX_SNIP/$d/server-ratelimit.conf"
+  if test "$off" != 1 && test -z "$rate" then
+    if test -f "$ss" then
+      echo "rate limit for $d:"
+      cat "$hs" "$ss"
+    else
+      echo "ngx: no rate limit on $d (set one: ngx ratelimit $d --rate 10r/s [--burst 20])"
+    end
+    return 0
+  end
+  ck=$(_ngx_checkpoint ratelimit-$d)
+  if test "$dry" != 1 && test -z "$ck" then return 1 end
+  if test "$off" = 1 then
+    _ngx_do "rm -f '$hs' '$ss'"
+    _ngx_commit "$ck" "rate limit removed from $d"
+    return $?
+  end
+  if ! printf '%s' "$rate" | grep -Eq '^[0-9]+r/[sm]$' then _ngx_err "rate must look like 10r/s or 300r/m"; return 1 end
+  if ! printf '%s' "$burst" | grep -Eq '^[0-9]+$' then _ngx_err "burst must be a number"; return 1 end
+  zone=ngx_$(_ngx_slug $d)
+  _ngx_do "mkdir -p '$NGX_SNIP/$d'"
+  _ngx_put "$hs" 'limit_req_zone $binary_remote_addr zone='"$zone"':10m rate='"$rate"';'
+  _ngx_put "$ss" "limit_req zone=$zone burst=$burst nodelay;
+limit_req_status 429;"
+  _ngx_commit "$ck" "rate limit $rate for $d"
+end
+
+# --------------------------------------------------------------- IP blocking --
+
+# block IP|CIDR [DOMAIN]: with no domain the address is blocked on every
+# domain this module manages.
+fn _ngx_block_file(d)
+  if test -z "$d" then echo "$NGX_SNIP/_global/server-block.conf" else echo "$NGX_SNIP/$d/server-block.conf" end
+end
+
+fn _ngx_cmd_block(a1, a2, a3)
+  ip=""
+  d=""
+  dry=0
+  while test $# -gt 0 do
+    a=$1
+    shift
+    if test -z "$a" then continue
+    elif test "$a" = --dry-run then dry=1
+    elif test -z "$ip" then ip=$a
+    else d=$(_ngx_lower "$a")
+    end
+  end
+  if ! _ngx_valid_ip "$ip" then _ngx_err "usage: ngx block IP|CIDR [DOMAIN]"; return 1 end
+  if test -n "$d" then
+    if ! _ngx_need_domain "$d" then
+      return 1
+    end
+  end
+  bf=$(_ngx_block_file "$d")
+  ck=$(_ngx_checkpoint block)
+  if test "$dry" != 1 && test -z "$ck" then return 1 end
+  cur=$(_ngx_priv "cat '$bf' 2>/dev/null")
+  new=$(printf '%s\n%s\n' "$cur" "deny $ip;" | grep '^deny ' | sort -u)
+  _ngx_do "mkdir -p '$(dirname "$bf")'"
+  _ngx_put "$bf" "$new"
+  _ngx_commit "$ck" "block $ip"
+end
+
+fn _ngx_cmd_unblock(a1, a2, a3)
+  ip=""
+  d=""
+  dry=0
+  while test $# -gt 0 do
+    a=$1
+    shift
+    if test -z "$a" then continue
+    elif test "$a" = --dry-run then dry=1
+    elif test -z "$ip" then ip=$a
+    else d=$(_ngx_lower "$a")
+    end
+  end
+  if ! _ngx_valid_ip "$ip" then _ngx_err "usage: ngx unblock IP|CIDR [DOMAIN]"; return 1 end
+  bf=$(_ngx_block_file "$d")
+  cur=$(_ngx_priv "cat '$bf' 2>/dev/null")
+  if ! printf '%s\n' "$cur" | grep -qx "deny $ip;" then
+    echo "ngx: $ip is not blocked"
+    return 0
+  end
+  ck=$(_ngx_checkpoint unblock)
+  if test "$dry" != 1 && test -z "$ck" then return 1 end
+  new=$(printf '%s\n' "$cur" | grep '^deny ' | grep -vx "deny $ip;")
+  if test -z "$new" then
+    _ngx_do "rm -f '$bf'"
+  else
+    _ngx_put "$bf" "$new"
+  end
+  _ngx_commit "$ck" "unblock $ip"
+end
+
+fn _ngx_cmd_blocklist(a1)
+  d=$(_ngx_lower "$1")
+  echo "blocked everywhere:"
+  _ngx_priv "sed -n 's/^deny \(.*\);/  \1/p' '$NGX_SNIP/_global/server-block.conf' 2>/dev/null"
+  if test -n "$d" then
+    echo "blocked on $d:"
+    _ngx_priv "sed -n 's/^deny \(.*\);/  \1/p' '$NGX_SNIP/$d/server-block.conf' 2>/dev/null"
+  end
+end
+
+# ------------------------------------------------------------ load balancing --
+
+# lb DOMAIN [host:port[=weight],...] [--method round-robin|least_conn|ip_hash]
+fn _ngx_cmd_lb(a1, a2, a3, a4, a5)
+  d=""
+  list=""
+  method=round-robin
+  dry=0
+  while test $# -gt 0 do
+    a=$1
+    shift
+    if test -z "$a" then continue
+    elif test "$a" = --method then method=$1; shift
+    elif test "$a" = --dry-run then dry=1
+    elif test -z "$d" then d=$(_ngx_lower "$a")
+    else list=$a
+    end
+  end
+  if ! _ngx_need_domain "$d" then
+    return 1
+  end
+  us="$NGX_SNIP/$d/http-upstream.conf"
+  if test -z "$list" then
+    if test -f "$us" then cat "$us" else echo "ngx: $d does not balance load (ngx lb $d host:port,host:port)" end
+    return 0
+  end
+  if test "$method" != round-robin && test "$method" != least_conn && test "$method" != ip_hash then _ngx_err "unknown method $method"; return 1 end
+  upstream=$(_ngx_upstream $d "$list" "$method")
+  if test -z "$upstream" then _ngx_err "servers look like 10.0.0.1:8080,10.0.0.2:8080=2"; return 1 end
+  cur="$NGX_AVAIL/$d.conf"
+  conv=0
+  if test "$(_ngx_meta "$cur" type)" != lb then
+    if ! _ngx_is_managed "$cur" then _ngx_err "$d was edited by hand; point its proxy_pass at an upstream yourself"; return 1 end
+    conv=1
+  end
+  ck=$(_ngx_checkpoint lb-$d)
+  if test "$dry" != 1 && test -z "$ck" then return 1 end
+  _ngx_do "mkdir -p '$NGX_SNIP/$d'"
+  _ngx_put "$us" "$upstream"
+  if test "$conv" = 1 then
+    o_kind=lb
+    o_target="http://ngx_$(_ngx_slug $d)"
+    content=$(_ngx_rerender $d)
+    _ngx_put "$cur" "$content"
+  end
+  _ngx_commit "$ck" "load balancing for $d"
+end
+
+# ----------------------------------------------------------------- backups ---
+
+fn _ngx_cmd_backups()
+  if ! test -d "$NGX_BACKUP" then echo "ngx: no checkpoints yet"; return 0 end
+  echo "checkpoints in $NGX_BACKUP (newest first; each change takes one):"
+  bl=$(_ngx_priv "ls -1t '$NGX_BACKUP'/*.tgz 2>/dev/null | head -20")
+  printf '%s\n' "$bl" | sed 's#.*/##; s#\.tgz$##; s/^/  /'
+end
+
+# restore ID|latest: put back the domains, links and snippets of a checkpoint.
+fn _ngx_cmd_restore(a1, a2)
+  id=""
+  dry=0
+  while test $# -gt 0 do
+    a=$1
+    shift
+    if test "$a" = --dry-run then dry=1
+    elif test -n "$a" then id=$a
+    end
+  end
+  if test -z "$id" then _ngx_err "usage: ngx restore ID|latest (see: ngx backups)"; return 1 end
+  if ! printf '%s' "$id" | grep -Eq '^[A-Za-z0-9._-]+$' then _ngx_err "invalid checkpoint id"; return 1 end
+  if test "$id" = latest then
+    ck=$(_ngx_priv "ls -1t '$NGX_BACKUP'/*.tgz 2>/dev/null | head -1")
+  else
+    ck="$NGX_BACKUP/$id.tgz"
+  end
+  if test -z "$ck" || ! _ngx_priv "test -f '$ck'" then _ngx_err "no such checkpoint: $id"; return 1 end
+  if test "$dry" = 1 then
+    echo "would restore $ck over $NGX_AVAIL, $NGX_ENABLED and $NGX_SNIP, then test and reload"
+    return 0
+  end
+  pre=$(_ngx_checkpoint before-restore)
+  if test -z "$pre" then return 1 end
+  _ngx_restore "$ck"
+  _ngx_commit "$pre" "restore of $(basename "$ck" .tgz)"
+end
+
+# --------------------------------------------------------------------- help --
+
+fn _ngx_cmd_help()
+  echo "ngx: manage NGINX from ish (module nginx)"
+  echo ""
+  echo "Service"
+  echo "  ngx status                    running? version, workers, memory, config, domains"
+  echo "  ngx start | stop | restart    each checks the config first, so a bad config never takes a site down"
+  echo "  ngx reload                    test the config, then reload"
+  echo "  ngx test                      nginx -t"
+  echo "  ngx health [--strict]         checks: process, config, every domain answers, certificates, logs, disk"
+  echo ""
+  echo "Domains"
+  echo "  ngx list [--json]             domains, type, target, enabled, HTTPS, certificate days left (alias: sites)"
+  echo "  ngx add DOMAIN [--static [ROOT] | --proxy URL | --redirect URL | --lb host:port,host:port]"
+  echo "          [--www] [--port N] [--ssl --email ADDRESS] [--no-enable] [--dry-run]"
+  echo "  ngx edit DOMAIN [--proxy URL | --static ROOT | --redirect URL | --port N | --www | --no-www | --file PATH]"
+  echo "                                with no flags, opens \$EDITOR on a copy that is tested first"
+  echo "  ngx rm DOMAIN [--yes]         ngx enable DOMAIN         ngx disable DOMAIN"
+  echo "  ngx show DOMAIN               ngx templates"
+  echo ""
+  echo "HTTPS"
+  echo "  ngx cert get DOMAIN --email ADDRESS [--staging]   obtain a Let's Encrypt certificate and turn on HTTPS"
+  echo "  ngx cert renew [--test]       ngx cert status [DOMAIN]"
+  echo "  ngx ssl DOMAIN on|off [--cert FILE --key FILE]"
+  echo ""
+  echo "Logs and security"
+  echo "  ngx logs DOMAIN|all [access|error] [-n N] [-f] [--summary]   --summary counts 2xx/3xx/4xx/5xx and top errors"
+  echo "  ngx security [DOMAIN] [--live]    audit TLS versions and security headers"
+  echo "  ngx harden DOMAIN [off]           add security headers and hide the version"
+  echo "  ngx ratelimit DOMAIN --rate 10r/s [--burst N] | off"
+  echo "  ngx block IP|CIDR [DOMAIN]        ngx unblock IP|CIDR [DOMAIN]      ngx blocklist [DOMAIN]"
+  echo "  ngx lb DOMAIN [host:port[=weight],...] [--method least_conn|ip_hash]"
+  echo ""
+  echo "Safety"
+  echo "  Every change takes a checkpoint, runs nginx -t, and rolls back if the test or the reload fails."
+  echo "  --dry-run on any change prints what would be written and run, and touches nothing."
+  echo "  ngx backups | ngx restore ID|latest"
+  echo "  info nginx [--json]           the same facts as a table or JSON"
+end
+
+# ------------------------------------------------------------------ dispatch --
+
+fn ngx(a1)
+  c=$1
+  if test -z "$c" then c=help end
+  shift
+  if test "$c" = help || test "$c" = --help || test "$c" = -h then _ngx_cmd_help
+  elif test "$c" = start then _ngx_cmd_start
+  elif test "$c" = stop then _ngx_cmd_stop
+  elif test "$c" = restart then _ngx_cmd_restart
+  elif test "$c" = reload then _ngx_cmd_reload
+  elif test "$c" = test || test "$c" = check then _ngx_cmd_test
+  elif test "$c" = status then _ngx_cmd_status
+  elif test "$c" = health then _ngx_cmd_health $1 $2
+  elif test "$c" = list || test "$c" = ls || test "$c" = sites then _ngx_cmd_list $1
+  elif test "$c" = templates then _ngx_cmd_templates
+  elif test "$c" = add then _ngx_cmd_add $1 $2 $3 $4 $5 $6 $7 $8 $9
+  elif test "$c" = edit then _ngx_cmd_edit $1 $2 $3 $4 $5 $6 $7 $8 $9
+  elif test "$c" = rm || test "$c" = remove || test "$c" = delete then _ngx_cmd_rm $1 $2 $3 $4
+  elif test "$c" = enable then _ngx_cmd_enable $1 $2 $3
+  elif test "$c" = disable then _ngx_cmd_disable $1 $2 $3
+  elif test "$c" = show then _ngx_cmd_show $1
+  elif test "$c" = ssl then _ngx_cmd_ssl $1 $2 $3 $4 $5 $6
+  elif test "$c" = cert then _ngx_cmd_cert $1 $2 $3 $4 $5 $6 $7
+  elif test "$c" = logs then _ngx_cmd_logs $1 $2 $3 $4 $5 $6
+  elif test "$c" = security then _ngx_cmd_security $1 $2 $3
+  elif test "$c" = harden then _ngx_cmd_harden $1 $2 $3
+  elif test "$c" = ratelimit then _ngx_cmd_ratelimit $1 $2 $3 $4 $5 $6
+  elif test "$c" = block then _ngx_cmd_block $1 $2 $3
+  elif test "$c" = unblock then _ngx_cmd_unblock $1 $2 $3
+  elif test "$c" = blocklist then _ngx_cmd_blocklist $1
+  elif test "$c" = lb then _ngx_cmd_lb $1 $2 $3 $4 $5
+  elif test "$c" = backups then _ngx_cmd_backups
+  elif test "$c" = restore then _ngx_cmd_restore $1 $2
+  else
+    _ngx_err "unknown command: $c (try: ngx help)"
+    return 1
+  end
+end
+
+info register nginx _ngx_info
