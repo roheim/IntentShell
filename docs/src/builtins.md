@@ -92,6 +92,7 @@ These are described in [Risk levels, explain and dry run](safety.md),
 | `tx [--json]`, `tx show ID` | List the 30 newest transactions, or show one. |
 | `ai [status \| provider [NAME] \| model [NAME] \| auto [on\|off] \| ask QUERY...]` | Control the intent planner. `status` is the default. |
 | `history [--json] [QUERY]`, `history clear` | Show the last 40 history entries, or the 40 best fuzzy matches. |
+| `theme [list \| show \| preview NAME \| NAME] [--json]` | List the ten color themes (the active one is starred), show the current one, preview one, or switch to one. See [Color themes](configuration.md#color-themes). |
 | `help` | A command summary. |
 | `intentshell [version]` | Diagnostics: version, platform, home directory, snapshot state and store size, provider, history size. `intentshell version` prints just the version. |
 

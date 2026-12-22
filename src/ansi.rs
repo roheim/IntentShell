@@ -7,6 +7,7 @@ pub fn init_color() {
     let no_color = std::env::var_os("NO_COLOR").is_some();
     let is_tty = std::io::stdout().is_terminal();
     COLOR_ENABLED.store(!no_color && is_tty, Ordering::Relaxed);
+    crate::theme::init_from_env();
 }
 
 pub fn set_color_enabled(enabled: bool) {
@@ -45,7 +46,7 @@ pub const BG_MAGENTA: &str = "\x1b[45m";
 
 pub fn paint(text: &str, code: &str) -> String {
     if color_enabled() {
-        format!("{code}{text}{RESET}")
+        format!("{}{text}{RESET}", crate::theme::apply(code))
     } else {
         text.to_string()
     }
@@ -53,7 +54,7 @@ pub fn paint(text: &str, code: &str) -> String {
 
 pub fn paint_always(text: &str, code: &str) -> String {
     if std::env::var_os("NO_COLOR").is_none() {
-        format!("{code}{text}{RESET}")
+        format!("{}{text}{RESET}", crate::theme::apply(code))
     } else {
         text.to_string()
     }

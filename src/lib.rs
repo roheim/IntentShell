@@ -23,4 +23,5 @@ pub mod http;
 pub mod sys;
 pub mod sysinfo;
 pub mod table;
+pub mod theme;
 pub mod winvocab;

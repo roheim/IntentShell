@@ -119,6 +119,10 @@ fn complete_subcommand(cmd: &str, prefix: &str) -> Vec<String> {
         "ai" => &["status", "provider", "model", "auto", "ask"],
         "tx" => &["show", "--json"],
         "history" => &["clear", "--json"],
+        "theme" => &[
+            "list", "show", "preview", "--json", "default", "dracula", "nord", "solarized-dark",
+            "solarized-light", "gruvbox", "monokai", "tokyo-night", "catppuccin", "one-dark",
+        ],
         "intentshell" => &["version", "status"],
         "cargo" => &[
             "add", "bench", "build", "check", "clean", "clippy", "doc",

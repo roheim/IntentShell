@@ -322,6 +322,24 @@ and optionally as JSON.
 .B history clear
 empties the history file.
 .TP
+.BR theme " [" list "] [" \-\-json ]
+.TQ
+.B theme show
+.TQ
+.BR theme " " preview " \fIname\fR"
+.TQ
+.BR theme " \fIname\fR"
+List the ten color themes (the active one is marked with
+.BR * ),
+print the active theme's name, show a sample of a theme without switching, or
+switch to a theme for the rest of the session.
+To keep a theme, set
+.B INTENTSHELL_THEME
+or put
+.B theme
+.I name
+in the startup file.
+.TP
 .B help
 Print a command summary.
 .TP

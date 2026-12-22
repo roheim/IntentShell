@@ -102,7 +102,7 @@ The line is colored while you type, so you can see problems before pressing
 | Blue | options (`-l`) |
 | Gray | comments |
 
-Colors are used only when output goes to a terminal and `NO_COLOR` is not set.
+Colors are used only when output goes to a terminal and `NO_COLOR` is not set. Pick a palette with the `theme` builtin; see [Color themes](configuration.md#color-themes).
 
 ## Natural language
 

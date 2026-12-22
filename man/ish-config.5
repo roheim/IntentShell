@@ -61,7 +61,8 @@ Settings that are read from the environment at startup
 .BR INTENTSHELL_AUTO_INTENT ,
 .BR INTENTSHELL_LLM_PROVIDER ,
 .BR INTENTSHELL_LLM_MODEL ,
-.BR INTENTSHELL_LLM_URL )
+.BR INTENTSHELL_LLM_URL ,
+.BR INTENTSHELL_THEME )
 cannot be changed by
 .B export
 in a startup file, because the shell has already read them by then.
@@ -163,6 +164,35 @@ Base URL of an Ollama server, such as
 Setting it makes
 .B auto
 select Ollama when no other provider is configured.
+.TP
+.B INTENTSHELL_THEME
+Color theme:
+.BR default ,
+.BR dracula ,
+.BR nord ,
+.BR solarized\-dark ,
+.BR solarized\-light ,
+.BR gruvbox ,
+.BR monokai ,
+.BR tokyo\-night ,
+.B catppuccin
+or
+.BR one\-dark .
+Unknown names are ignored.
+The theme recolors the prompt, syntax highlighting, risk labels, explain
+output and tables.
+24-bit color is used when
+.B COLORTERM
+is
+.B truecolor
+or
+.BR 24bit ,
+and the 256-color palette otherwise.
+Default
+.BR default ,
+which keeps the terminal's own colors.
+Can also be changed at run time with
+.BR theme .
 .TP
 .B NO_COLOR
 If set to any value, output is never colored.

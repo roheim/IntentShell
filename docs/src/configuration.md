@@ -67,6 +67,7 @@ end
 | `OPENAI_API_KEY` | API key for OpenAI (also sent to `INTENTSHELL_LLM_URL`, if set). | unset |
 | `ANTHROPIC_API_KEY` | API key for the Anthropic Messages API. | unset |
 | `OLLAMA_HOST` | Base URL of an Ollama server. | `http://127.0.0.1:11434` when the `ollama` provider is chosen |
+| `INTENTSHELL_THEME` | Color theme: `default`, `dracula`, `nord`, `solarized-dark`, `solarized-light`, `gruvbox`, `monokai`, `tokyo-night`, `catppuccin` or `one-dark`. Unknown names are ignored. | `default` |
 | `NO_COLOR` | If set, never use colors. Colors are also off when output is not a terminal. | unset |
 
 `HOME` (for `~`, the default state directory and `.intentshellrc`) and `PATH`
@@ -84,9 +85,37 @@ are read as usual.
 | `ai provider NAME` | Intent provider (any name is accepted; unknown names behave like `auto`) | `INTENTSHELL_LLM_PROVIDER` |
 | `ai model NAME` | Model name | `INTENTSHELL_LLM_MODEL` |
 | `ai auto on` / `ai auto off` | Automatic detection of natural language | `INTENTSHELL_AUTO_INTENT` |
+| `theme NAME` | Color theme | `INTENTSHELL_THEME` |
 | `alias`, `unalias`, `export`, `set` | Aliases and variables | |
 
 There is no builtin for the snapshot size limit or the custom endpoint URL.
+
+## Color themes
+
+`ish` ships ten themes. `default` leaves your terminal's own ANSI colors
+alone; the others replace the 14 standard foreground colors with a fixed
+palette, so the prompt, syntax highlighting, risk labels, `explain` output and
+tables all change together.
+
+| Theme | Style |
+|---|---|
+| `default` | Your terminal's colors |
+| `dracula` | Purple and pink on dark |
+| `nord` | Cool arctic blues |
+| `solarized-dark` | Solarized on dark |
+| `solarized-light` | Solarized for light backgrounds |
+| `gruvbox` | Warm retro earth tones |
+| `monokai` | Vivid neon on charcoal |
+| `tokyo-night` | Deep indigo city lights |
+| `catppuccin` | Catppuccin Mocha pastels |
+| `one-dark` | Atom One Dark |
+
+Run `theme` to list them, `theme NAME` to switch for this session, and
+`theme preview NAME` to see a sample without switching. To keep a choice, set
+`INTENTSHELL_THEME=nord` in your environment or add `theme nord` to
+`config.intentshell`. Themes use 24-bit color when `COLORTERM` is `truecolor`
+or `24bit` and the 256-color palette otherwise. `NO_COLOR` and non-terminal
+output still turn colors off entirely.
 
 ## The state directory
 

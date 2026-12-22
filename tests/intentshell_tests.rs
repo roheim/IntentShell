@@ -410,3 +410,51 @@ fn windows_style_paths_are_snapshotted_like_unix_ones() {
     let paths = intentshell::snapshot::extract_mutated_paths(&args, &[], &cwd);
     assert_eq!(paths, vec![cwd.join("old.txt")]);
 }
+
+#[test]
+fn ten_color_themes_ship_and_default_is_untouched() {
+    use intentshell::theme;
+    let themes = theme::all();
+    assert_eq!(themes.len(), 10);
+    let mut names: Vec<_> = themes.iter().map(|t| t.name).collect();
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), 10, "theme names must be unique");
+    assert_eq!(themes[0].name, "default");
+    let line = "\x1b[1m\x1b[31mred\x1b[0m";
+    assert_eq!(theme::apply_to(&themes[0], line, true), line);
+    assert!(theme::find("Tokyo_Night").is_some());
+    assert!(theme::find("nope").is_none());
+}
+
+#[test]
+fn themes_rewrite_foreground_colors_only() {
+    use intentshell::theme;
+    let nord = theme::find("nord").unwrap();
+    let s = "\x1b[1m\x1b[91mdanger\x1b[0m \x1b[41mbg\x1b[0m \x1b[38;5;200mkeep\x1b[0m plain";
+    let tc = theme::apply_to(nord, s, true);
+    assert!(tc.contains("\x1b[38;2;208;120;130mdanger"), "{tc:?}");
+    assert!(tc.starts_with("\x1b[1m"));
+    assert!(tc.contains("\x1b[41mbg"));
+    assert!(tc.contains("\x1b[38;5;200mkeep"));
+    assert!(tc.ends_with("plain"));
+    let c256 = theme::apply_to(nord, s, false);
+    assert!(c256.contains("\x1b[38;5;") && !c256.contains("38;2;"));
+    // Every theme maps every standard slot to something.
+    for t in theme::all().iter().skip(1) {
+        for code in [31, 32, 33, 34, 35, 36, 37, 90, 91, 92, 93, 94, 95, 96] {
+            let out = theme::apply_to(t, &format!("\x1b[{code}mx"), true);
+            assert!(out.starts_with("\x1b[38;2;"), "{} slot {code}", t.name);
+        }
+    }
+}
+
+#[test]
+fn theme_builtin_lists_selects_and_rejects() {
+    let mut shell = Shell::new(false);
+    assert_eq!(intentshell::exec::eval_script(&mut shell, "theme list --json"), 0);
+    assert_eq!(intentshell::exec::eval_script(&mut shell, "theme no-such-theme"), 1);
+    assert_eq!(intentshell::exec::eval_script(&mut shell, "theme a b c"), 2);
+    assert!(intentshell::builtins::is_builtin("theme"));
+    assert_eq!(intentshell::theme::active().name, "default");
+}
