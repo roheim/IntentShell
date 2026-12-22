@@ -23,6 +23,7 @@
   - [The hook system](hooks.md)
   - [The nginx module](nginx.md)
   - [Apache HTTPD module](apache.md)
+  - [The mongodb module](mongodb.md)
 - [Differences from POSIX sh](limitations.md)
 
 # Safety and intent

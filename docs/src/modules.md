@@ -168,6 +168,15 @@ hook add prompt load_prompt
 Hooks that print will print into your terminal, between the prompt and your
 input; keep `prompt` hooks quiet.
 
+### Events fired by bundled modules
+
+Besides the core events, a module can fire its own namespaced events with
+`hook run NS:EVENT ARGS...`; nothing in the core has to change for that. The
+bundled `mongodb` module fires `mdb:started`, `mdb:stopped`, `mdb:restarted`,
+`mdb:config`, `mdb:killop`, `mdb:profile`, `mdb:backup` and `mdb:restore` after
+a real change (see [the mongodb module](mongodb.md#hook-events)). Events with
+no hook registered cost nothing and print nothing.
+
 ## System info
 
 ```console
@@ -276,3 +285,29 @@ $ module enable sysbar
 From the next start, the prompt reads like `~/src ⎇ main load 0.21 mem 23.4% ❯`.
 `module unload sysbar` removes the hook (the last `PROMPT_EXTRA` value stays
 until you `unset PROMPT_EXTRA`).
+
+## Writing a module that does real work
+
+The bundled `nginx`, `apache` and `mongodb` modules show the pattern. What
+they learned the hard way, for the next author:
+
+- Ship helper files next to `module.ish` and copy `$MODULE_DIR` into a variable
+  while the module loads (`DIR="$MODULE_DIR"`); it is unset afterwards. The
+  `mongodb` module keeps its database half in `mdb.js` (run by `mongosh`) and
+  its dump wrapper in `dump.sh`, so the shell script stays small and the
+  JavaScript can be tested on its own. Packages copy the whole directory.
+- Keep secrets out of command lines: pass them through the environment, or a
+  private temporary file that is removed on exit, never as an argument.
+- `env`, `export` and `test` are builtins here. `env` prints the environment
+  (use `sh -c 'VAR=$1 ... ' _ value` to run a command with variables), `export
+  NAME=` with an empty value lists the variables (quote it: `export
+  NAME="$(cmd)"`), and `test` has no `-r` or `-w` (ask `sh -c 'test -r "$1"' _
+  FILE`).
+- `${VAR:-default}` works, but not nested (`${5:-$OTHER}`) and not `${VAR:+x}`.
+- Functions cannot be piped or redirected; capture them with `$(...)` first.
+  `$(...)` assignments always leave `$?` at 0, so print the status as a last
+  line and read it back.
+- Unquoted variables are never split, so pass fixed option lists as one word
+  and split them in an `sh` helper.
+- Test against stubs and a fake of the tool you wrap (see `tests/`), so a test
+  never depends on what is installed, running or mounted on the machine.
