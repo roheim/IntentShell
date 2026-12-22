@@ -109,7 +109,7 @@ inner() {
 
     local rpmbuild_args=()
     [ "${ISH_RPM_NOCHECK:-0}" = 1 ] && rpmbuild_args+=(--without check)
-    rpmbuild --define "_topdir $top" "${rpmbuild_args[@]}" -ba "$top/SPECS/intentshell.spec"
+    rpmbuild --define "_topdir $top" ${rpmbuild_args[@]+"${rpmbuild_args[@]}"} -ba "$top/SPECS/intentshell.spec"
 
     mkdir -p "$out_dir/rpms"
     find "$top/RPMS" "$top/SRPMS" -name '*.rpm' -exec cp {} "$out_dir/rpms/" \;

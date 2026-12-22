@@ -68,7 +68,7 @@ build_macos() {
     local f rc args=()
     [ "$UNIVERSAL" = 1 ] && args+=(--universal)
     f=$(mktemp)
-    DIST=$DIST "$ROOT/build-macos.sh" "${args[@]}" --artifact-file "$f"; rc=$?
+    DIST=$DIST "$ROOT/build-macos.sh" ${args[@]+"${args[@]}"} --artifact-file "$f"; rc=$?
     [ $rc -eq 0 ] && ARTIFACT=$(cat "$f")
     rm -f "$f"
     return $rc

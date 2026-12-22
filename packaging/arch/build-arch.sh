@@ -7,13 +7,16 @@
 # The container target needs Docker and works from macOS or Linux (x86_64 image).
 # The source tarball is made with `git archive HEAD`, so commit first.
 # Output lands in dist/arch/ (override with OUT=...). Set ISH_ARCH_IMAGE to change
-# the image and ISH_ARCH_DOCKER_ARGS to pass extra flags to `docker run`.
+# the image, ISH_ARCH_PLATFORM to change the container platform (default linux/amd64:
+# the official archlinux image has no arm64 build, so Apple Silicon runs it emulated),
+# and ISH_ARCH_DOCKER_ARGS to pass extra flags to `docker run`.
 set -euo pipefail
 
 PKGBUILD_REL=packaging/arch/PKGBUILD
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 OUT=${OUT:-$ROOT/dist/arch}
 IMAGE=${ISH_ARCH_IMAGE:-docker.io/library/archlinux:latest}
+PLATFORM=${ISH_ARCH_PLATFORM:-linux/amd64}
 
 usage() {
     sed -n '2,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -34,7 +37,8 @@ inner() {
 
     if [ "$(id -u)" -eq 0 ]; then
         # makepkg refuses to run as root: install the toolchain, then build as a throwaway user.
-        pacman -Syu --noconfirm --needed base-devel rust sudo
+        # --disable-sandbox: pacman's seccomp download sandbox fails under emulated (amd64-on-arm64) containers.
+        pacman --disable-sandbox -Syu --noconfirm --needed base-devel rust sudo
         useradd -m builder
         chown -R builder "$work"
         chmod 777 "$out_dir/pkgs"
@@ -70,7 +74,7 @@ main() {
     else
         command -v docker >/dev/null 2>&1 || { echo "need docker for the container build" >&2; exit 1; }
         # shellcheck disable=SC2086  # ISH_ARCH_DOCKER_ARGS: extra docker flags (proxy, CA bundle)
-        docker run --rm ${ISH_ARCH_DOCKER_ARGS:-} \
+        docker run --rm --platform "$PLATFORM" ${ISH_ARCH_DOCKER_ARGS:-} \
             -v "$ROOT:/src:ro" -v "$OUT:/out:rw" \
             "$IMAGE" bash /src/packaging/arch/build-arch.sh --inner /src /out
     fi

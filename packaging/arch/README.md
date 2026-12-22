@@ -9,7 +9,7 @@ Manjaro, EndeavourOS and other Arch derivatives.
 ## Build
 
 Needs `git` plus `docker`. Works from macOS or Linux; no Arch tooling is needed
-on the host. The container image is `archlinux:latest` (x86_64).
+on the host. The container image is `archlinux:latest` (x86_64 only), so on Apple Silicon it runs emulated (`--platform linux/amd64`, override with `ISH_ARCH_PLATFORM`) and is slower.
 
 ```bash
 git commit ...                       # the tarball is `git archive HEAD`
