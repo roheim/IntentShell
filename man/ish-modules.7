@@ -197,6 +197,50 @@ count, top_cpu_command, top_cpu_pid, top_cpu_pct
 .TP
 .B disk
 mount, filesystem, size, used, avail, use_pct, count (the root file system)
+.TP
+.B disks
+count, total_bytes, used_bytes, avail_bytes, used_pct and, for every mount,
+mountN_path, mountN_filesystem, mountN_size_bytes, mountN_used_bytes,
+mountN_avail_bytes, mountN_used_pct
+.TP
+.B cpuperf
+util_pct (all cores), cpuN_pct (each core, Linux, macOS and Windows), sample_ms, freq_mhz, max_freq_mhz
+.TP
+.B diskio
+read_bytes_per_sec, write_bytes_per_sec, total_bytes_per_sec, read_iops,
+write_iops, iops, read_latency_ms, write_latency_ms, busy_pct, devices and
+DEV_* per device
+.TP
+.B network
+interfaces, rx_bytes, tx_bytes, rx_bytes_per_sec, tx_bytes_per_sec, errors,
+names, listening_ports, listening_port_list, IF_rx_bytes, IF_tx_bytes, IF_addr
+.TP
+.B thermal
+max_temp_c, sensors, fans, CHIP_LABEL_c, CHIP_fanN_rpm (macOS: cpu_speed_limit_pct, throttled)
+.TP
+.B battery
+present, percent, status, ac_online, health_pct, cycle_count, power_watts, time_remaining
+.TP
+.B services
+manager, failed_count, failed, state, total
+.TP
+.B updates
+manager, pending_count, security_count, reboot_required
+.TP
+.B logins
+sessions, unique_users, users, failed_count
+.TP
+.B containers
+runtime, total, running, cpu_pct, cN_name, cN_image, cN_cpu_pct, cN_mem_bytes
+.TP
+.B gpu
+count, gpuN_name, gpuN_util_pct, gpuN_mem_used_bytes, gpuN_mem_total_bytes, gpuN_temp_c
+.PP
+Keys ending in
+.B _per_sec
+are rates measured over a short sample
+.RB ( INTENTSHELL_INFO_SAMPLE_MS ,
+default 250 ms).
 .PP
 Data comes from
 .I /proc

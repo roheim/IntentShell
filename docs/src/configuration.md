@@ -95,6 +95,7 @@ end
 | `OLLAMA_HOST` | Base URL of an Ollama server. | `http://127.0.0.1:11434` when the `ollama` provider is chosen |
 | `INTENTSHELL_THEME` | Color theme: `default`, `dracula`, `nord`, `solarized-dark`, `solarized-light`, `gruvbox`, `monokai`, `tokyo-night`, `catppuccin` or `one-dark`. Unknown names are ignored. | `default` |
 | `INTENTSHELL_MODULE_PATH` | Extra directories to search for [modules](modules.md), after the per-user directories and before the system-wide ones. Colon-separated (semicolon on Windows). | unset |
+| `INTENTSHELL_INFO_SAMPLE_MS` | Sampling interval in milliseconds (20 to 5000) of the rate-based `info` providers `cpuperf`, `diskio` and `network`. | 250 |
 | `INTENTSHELL_MODULES` | Set to `0`, `false` or `off` to skip auto-loading enabled modules for this run. | on |
 | `NO_COLOR` | If set, never use colors. Colors are also off when output is not a terminal. | unset |
 

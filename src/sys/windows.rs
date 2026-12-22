@@ -229,3 +229,8 @@ pub fn executable_candidates(dir: &Path, cmd: &str) -> Vec<PathBuf> {
     }
     v
 }
+
+/// Per-core scheduler ticks are only read on macOS (see `unix.rs`).
+pub fn cpu_ticks_per_core() -> Option<Vec<[u64; 4]>> {
+    None
+}
