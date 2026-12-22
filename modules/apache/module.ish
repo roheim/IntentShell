@@ -1,0 +1,825 @@
+# description: Manage Apache HTTPD 2.4: service, virtual hosts, TLS certificates, logs, health
+# version: 0.1.0
+#
+# Usage: apache help
+#
+# Layouts: Debian/Ubuntu (apache2, sites-available/sites-enabled), RHEL/Fedora
+# (httpd, conf.d), SUSE (apache2, vhosts.d) and Homebrew httpd on macOS.
+# Override anything with APACHE_STYLE (debian|rhel|suse|brew), APACHE_ETC,
+# APACHE_AVAIL, APACHE_ENABLED, APACHE_LOGDIR, APACHE_WWW, APACHE_CTL,
+# APACHE_SVC, APACHE_MANAGER (systemd|ctl|brew), APACHE_PIDFILE, APACHE_LE_DIR,
+# APACHE_CERTBOT, APACHE_CURL, APACHE_CERT_EMAIL, APACHE_CERT_WARN_DAYS.
+#
+# Run ish as root (sudo ish) for commands that write to /etc or control the service.
+# Custom hook events fired: apache:changed ACTION DOMAIN, apache:service ACTION STATUS,
+# apache:cert-expiring DOMAIN DAYS.
+
+# ---------------------------------------------------------------- layout
+
+fn _apache_init()
+  if test -n "$APACHE_READY" then return 0 end
+  style=$APACHE_STYLE
+  if test -z "$style" then
+    if test "$(uname -s)" = Darwin then
+      style=brew
+    elif test -d /etc/apache2/sites-available then
+      style=debian
+    elif test -d /etc/apache2/vhosts.d then
+      style=suse
+    elif test -d /etc/httpd then
+      style=rhel
+    else
+      echo "apache: no Apache HTTPD installation found (set APACHE_STYLE and APACHE_ETC to override)"
+      return 1
+    end
+  end
+  prefix=""
+  if test "$style" = brew then
+    prefix=/usr/local
+    if test -d /opt/homebrew then prefix=/opt/homebrew end
+    if which brew >/dev/null 2>&1 then prefix=$(brew --prefix) end
+  end
+  etc=$APACHE_ETC; avail=$APACHE_AVAIL; enabled=$APACHE_ENABLED
+  logdir=$APACHE_LOGDIR; www=$APACHE_WWW; svc=$APACHE_SVC; ctl=$APACHE_CTL
+  if test "$style" = debian then
+    if test -z "$etc" then etc=/etc/apache2 end
+    if test -z "$avail" then avail=$etc/sites-available end
+    if test -z "$enabled" then enabled=$etc/sites-enabled end
+    if test -z "$logdir" then logdir=/var/log/apache2 end
+    if test -z "$www" then www=/var/www end
+    if test -z "$svc" then svc=apache2 end
+  elif test "$style" = suse then
+    if test -z "$etc" then etc=/etc/apache2 end
+    if test -z "$avail" then avail=$etc/vhosts.d end
+    if test -z "$logdir" then logdir=/var/log/apache2 end
+    if test -z "$www" then www=/srv/www end
+    if test -z "$svc" then svc=apache2 end
+  elif test "$style" = brew then
+    if test -z "$etc" then etc=$prefix/etc/httpd end
+    if test -z "$avail" then avail=$etc/conf.d end
+    if test -z "$logdir" then logdir=$prefix/var/log/httpd end
+    if test -z "$www" then www=$prefix/var/www end
+    if test -z "$svc" then svc=httpd end
+  else
+    style=rhel
+    if test -z "$etc" then etc=/etc/httpd end
+    if test -z "$avail" then avail=$etc/conf.d end
+    if test -z "$logdir" then logdir=/var/log/httpd end
+    if test -z "$www" then www=/var/www end
+    if test -z "$svc" then svc=httpd end
+  end
+  if test -z "$ctl" then
+    if which apache2ctl >/dev/null 2>&1 then ctl=apache2ctl
+    elif which apachectl >/dev/null 2>&1 then ctl=apachectl
+    elif which httpd >/dev/null 2>&1 then ctl=httpd
+    elif test -x $prefix/bin/apachectl then ctl=$prefix/bin/apachectl
+    else ctl=apachectl end
+  end
+  export APACHE_STYLE=$style APACHE_ETC=$etc APACHE_AVAIL=$avail APACHE_ENABLED=$enabled
+  export APACHE_LOGDIR=$logdir APACHE_WWW=$www APACHE_SVC=$svc APACHE_CTL=$ctl APACHE_READY=1
+end
+
+fn _apache_bakdir()
+  echo "${INTENTSHELL_HOME:-$HOME/.intentshell}/apache/backups"
+end
+
+fn _apache_valid_domain(d)
+  if test -z "$d" then return 1 end
+  if echo "$d" | grep -q '\.\.' then return 1 end
+  echo "$d" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$'
+end
+
+fn _apache_hint()
+  echo "  (permission problem? run ish as root, for example: sudo ish)"
+end
+
+# Path of the site's config file (enabled or not); empty when unknown.
+fn _apache_conf(d)
+  if test -f "$APACHE_AVAIL/$d.conf" then echo "$APACHE_AVAIL/$d.conf"
+  elif test -f "$APACHE_AVAIL/$d.conf.disabled" then echo "$APACHE_AVAIL/$d.conf.disabled" end
+end
+
+fn _apache_is_enabled(d)
+  if test -n "$APACHE_ENABLED" then
+    test -e "$APACHE_ENABLED/$d.conf"
+  else
+    test -f "$APACHE_AVAIL/$d.conf"
+  end
+end
+
+fn _apache_enable(d)
+  if test -n "$APACHE_ENABLED" then
+    mkdir -p "$APACHE_ENABLED" && ln -sf "$APACHE_AVAIL/$d.conf" "$APACHE_ENABLED/$d.conf"
+  else
+    if test -f "$APACHE_AVAIL/$d.conf.disabled" then mv "$APACHE_AVAIL/$d.conf.disabled" "$APACHE_AVAIL/$d.conf" end
+  end
+end
+
+fn _apache_disable(d)
+  if test -n "$APACHE_ENABLED" then
+    rm -f "$APACHE_ENABLED/$d.conf"
+  else
+    if test -f "$APACHE_AVAIL/$d.conf" then mv "$APACHE_AVAIL/$d.conf" "$APACHE_AVAIL/$d.conf.disabled" end
+  end
+end
+
+# Call CALLBACK DOMAIN PATH for each virtual host file.
+fn _apache_foreach(cb)
+  for f in $APACHE_AVAIL/*.conf $APACHE_AVAIL/*.conf.disabled do
+    if test -f "$f" then
+      if grep -qi '<virtualhost' "$f" then
+        name=$(basename "$f" | sed -e 's/\.disabled$//' -e 's/\.conf$//')
+        $cb "$name" "$f"
+      end
+    end
+  end
+end
+
+fn _apache_field(file, key)
+  awk -v k="$key" 'tolower($1)==tolower(k){print $2; exit}' "$file"
+end
+
+# ---------------------------------------------------------------- service
+
+fn _apache_manager()
+  if test -n "$APACHE_MANAGER" then echo "$APACHE_MANAGER"; return 0 end
+  if test "$(uname -s)" = Linux && test -d /run/systemd/system && which systemctl >/dev/null 2>&1 then
+    echo systemd
+  else
+    echo ctl
+  end
+end
+
+fn _apache_pidfile()
+  if test -n "$APACHE_PIDFILE" then echo "$APACHE_PIDFILE"; return 0 end
+  for p in /var/run/apache2/apache2.pid /run/apache2/apache2.pid /run/httpd/httpd.pid /var/run/httpd.pid /var/run/httpd/httpd.pid $APACHE_ETC/../../var/run/httpd/httpd.pid do
+    if test -f "$p" then echo "$p"; return 0 end
+  end
+end
+
+fn _apache_running()
+  if test "$(_apache_manager)" = systemd then
+    systemctl is-active --quiet $APACHE_SVC
+    return $?
+  end
+  pf=$(_apache_pidfile)
+  if test -n "$pf" then
+    pid=$(cat "$pf" 2>/dev/null)
+    if test -n "$pid" then kill -0 $pid 2>/dev/null; return $? end
+    return 1
+  end
+  if test -n "$APACHE_PIDFILE" then return 1 end
+  pgrep -x $APACHE_SVC >/dev/null 2>&1
+end
+
+# Run `apachectl configtest`, writing its output to FILE; returns its status.
+# (Redirecting a function call is not supported, so callers pass the file.)
+fn _apache_ct(file)
+  $APACHE_CTL configtest > "$file" 2>&1
+end
+
+fn _apache_ctl_action(action)
+  if test "$action" = start then $APACHE_CTL -k start
+  elif test "$action" = stop then $APACHE_CTL -k stop
+  elif test "$action" = restart then $APACHE_CTL -k restart
+  else $APACHE_CTL -k graceful end
+end
+
+fn _apache_svc(action)
+  m=$(_apache_manager)
+  if test "$m" = systemd then
+    systemctl $action $APACHE_SVC
+  elif test "$m" = brew then
+    if test "$action" = reload then action=restart end
+    brew services $action httpd
+  else
+    _apache_ctl_action $action
+  end
+end
+
+fn _apache_svc_cmd(action)
+  m=$(_apache_manager)
+  if test "$m" = systemd then echo "systemctl $action $APACHE_SVC"
+  elif test "$m" = brew then echo "brew services $action httpd"
+  elif test "$action" = start then echo "$APACHE_CTL -k start"
+  elif test "$action" = stop then echo "$APACHE_CTL -k stop"
+  elif test "$action" = restart then echo "$APACHE_CTL -k restart"
+  else echo "$APACHE_CTL -k graceful" end
+end
+
+# Wait up to ~5 seconds for Apache to be running (want=1) or gone (want=0).
+fn _apache_wait(want)
+  i=0
+  while test $i -lt 10 do
+    if _apache_running then up=1 else up=0 end
+    if test "$up" = "$want" then return 0 end
+    sleep 0.5
+    i=$((i + 1))
+  end
+  return 0
+end
+
+fn apache_cmd_service(action, a2, a3)
+  dry=0
+  if test "$a2" = --dry-run || test "$a3" = --dry-run then dry=1 end
+  if test "$dry" = 1 then
+    echo "would run: configtest, then $(_apache_svc_cmd $action)"
+    return 0
+  end
+  if test "$action" != stop then
+    tmp=$(mktemp)
+    _apache_ct "$tmp"; st=$?
+    if test $st -ne 0 then
+      cat "$tmp"; rm -f "$tmp"
+      echo "apache: configuration test failed, not doing '$action' (Apache keeps running as it is)"
+      return 1
+    end
+    rm -f "$tmp"
+  end
+  if test "$action" = start && _apache_running then echo "apache: already running"; return 0 end
+  if test "$action" = stop && ! _apache_running then echo "apache: not running"; return 0 end
+  _apache_svc $action
+  st=$?
+  if test $st -eq 0 && test "$(_apache_manager)" = ctl then
+    if test "$action" = stop then _apache_wait 0 else if test "$action" != reload then _apache_wait 1 end end
+  end
+  hook run apache:service $action $st
+  if test $st -eq 0 then echo "apache: $action ok" else echo "apache: $action failed (status $st)"; _apache_hint end
+  return $st
+end
+
+# Test the config, then reload. Used after every change.
+fn _apache_apply()
+  out=$(mktemp)
+  _apache_ct "$out"; st=$?
+  if test $st -ne 0 then
+    cat "$out"; rm -f "$out"
+    return 1
+  end
+  rm -f "$out"
+  if _apache_running then
+    _apache_svc reload; return $?
+  end
+  echo "apache: config is valid; Apache is not running, so nothing was reloaded"
+end
+
+fn apache_cmd_test()
+  out=$(mktemp)
+  _apache_ct "$out"; st=$?
+  cat "$out"; rm -f "$out"
+  return $st
+end
+
+fn apache_cmd_status()
+  v=$($APACHE_CTL -v 2>/dev/null | head -1 | sed 's/^Server version: *//')
+  if _apache_running then state=running else state=stopped end
+  echo "apache:   $state"
+  echo "version:  ${v:-unknown}"
+  echo "control:  $APACHE_CTL ($(_apache_manager)), layout $APACHE_STYLE, config $APACHE_ETC"
+  tmp=$(mktemp)
+  if _apache_ct "$tmp" then echo "config:   OK" else echo "config:   ERRORS (run: apache test)" end
+  rm -f "$tmp"
+  total=$(_apache_count _apache_print_name)
+  on=$(_apache_count _apache_print_enabled)
+  echo "sites:    $on enabled of $total"
+end
+
+fn _apache_count(cb)
+  x=$(_apache_foreach $cb)
+  if test -z "$x" then echo 0 else echo "$x" | wc -l | tr -d ' ' end
+end
+
+fn _apache_print_name(d, f) echo $d end
+fn _apache_print_enabled(d, f)
+  if _apache_is_enabled $d then echo $d end
+end
+
+# ---------------------------------------------------------------- templates
+
+fn _apache_tpl_static(d, root, www)
+  echo "<VirtualHost *:80>"
+  echo "    ServerName $d"
+  if test "$www" = 1 then echo "    ServerAlias www.$d" end
+  echo "    DocumentRoot $root"
+  echo "    <Directory $root>"
+  echo "        Options -Indexes +FollowSymLinks"
+  echo "        AllowOverride None"
+  echo "        Require all granted"
+  echo "    </Directory>"
+  echo "    ErrorLog $APACHE_LOGDIR/$d-error.log"
+  echo "    CustomLog $APACHE_LOGDIR/$d-access.log combined"
+  echo "</VirtualHost>"
+end
+
+fn _apache_tpl_proxy(d, to, www)
+  echo "<VirtualHost *:80>"
+  echo "    ServerName $d"
+  if test "$www" = 1 then echo "    ServerAlias www.$d" end
+  echo "    ProxyPreserveHost On"
+  echo "    ProxyPass / $to/"
+  echo "    ProxyPassReverse / $to/"
+  echo "    ErrorLog $APACHE_LOGDIR/$d-error.log"
+  echo "    CustomLog $APACHE_LOGDIR/$d-access.log combined"
+  echo "</VirtualHost>"
+end
+
+fn _apache_tpl_redirect(d, to, www)
+  echo "<VirtualHost *:80>"
+  echo "    ServerName $d"
+  if test "$www" = 1 then echo "    ServerAlias www.$d" end
+  echo "    Redirect permanent / $to/"
+  echo "    ErrorLog $APACHE_LOGDIR/$d-error.log"
+  echo "    CustomLog $APACHE_LOGDIR/$d-access.log combined"
+  echo "</VirtualHost>"
+end
+
+fn _apache_render(tpl, d, root, to, www)
+  if test "$tpl" = static then _apache_tpl_static $d $root $www
+  elif test "$tpl" = proxy then _apache_tpl_proxy $d $to $www
+  elif test "$tpl" = redirect then _apache_tpl_redirect $d $to $www
+  else return 1 end
+end
+
+fn apache_cmd_templates(sub, tpl, d)
+  if test "$sub" = show then
+    if test -z "$tpl" then echo "usage: apache templates show static|proxy|redirect [DOMAIN]"; return 2 end
+    dom=${d:-example.com}
+    if ! _apache_render $tpl $dom $APACHE_WWW/$dom/public http://127.0.0.1:3000 0 then echo "apache: unknown template '$tpl'" end
+    return 0
+  end
+  echo "static    serve files from a document root          apache add D --template static [--root DIR]"
+  echo "proxy     reverse proxy to a backend (mod_proxy)    apache add D --template proxy --to http://127.0.0.1:3000"
+  echo "redirect  permanent redirect to another URL         apache add D --template redirect --to https://example.org"
+  echo "Preview one with: apache templates show NAME [DOMAIN]"
+end
+
+# ---------------------------------------------------------------- vhosts
+
+fn _apache_mod_loaded(m)
+  $APACHE_CTL -M 2>/dev/null | grep -q "${m}_module"
+end
+
+fn _apache_ensure_proxy_modules()
+  if _apache_mod_loaded proxy_http then return 0 end
+  if test "$APACHE_STYLE" = debian && which a2enmod >/dev/null 2>&1 then
+    if a2enmod proxy proxy_http >/dev/null 2>&1 then echo "apache: enabled mod_proxy and mod_proxy_http"; return 0 end
+  end
+  echo "apache: warning: mod_proxy_http does not look enabled; the proxy site will fail the config test until it is"
+  return 0
+end
+
+fn apache_cmd_add(domain, a2, a3, a4, a5, a6, a7, a8)
+  if ! _apache_valid_domain "$domain" then echo "usage: apache add DOMAIN [--template static|proxy|redirect] [--root DIR] [--to URL] [--www] [--tls] [--email ADDR] [--dry-run]"; return 2 end
+  dry=0; tpl=static; root=""; to=""; www=0; tls=0; email=""
+  shift
+  while test $# -gt 0 do
+    a=$1
+    if test "$a" = --dry-run then dry=1
+    elif test "$a" = --www then www=1
+    elif test "$a" = --tls then tls=1
+    elif test "$a" = --template then shift; tpl=$1
+    elif test "$a" = --root then shift; root=$1
+    elif test "$a" = --to then shift; to=$1
+    elif test "$a" = --email then shift; email=$1
+    elif test -n "$a" then echo "apache add: unknown option '$a'"; return 2 end
+    shift
+  end
+  if test -z "$root" then root=$APACHE_WWW/$domain/public end
+  if test "$tpl" = proxy && test -z "$to" then to=http://127.0.0.1:3000 end
+  if test "$tpl" = redirect && test -z "$to" then echo "apache add: --template redirect needs --to URL"; return 2 end
+  if test "$tpl" != static && test "$tpl" != proxy && test "$tpl" != redirect then echo "apache add: unknown template '$tpl' (see: apache templates)"; return 2 end
+  conf=$APACHE_AVAIL/$domain.conf
+  if test -n "$(_apache_conf $domain)" then echo "apache: $domain already exists; use: apache edit $domain"; return 1 end
+  content=$(_apache_render $tpl $domain $root $to $www)
+  if test "$dry" = 1 then
+    echo "would write $conf:"
+    echo "$content"
+    if test "$tpl" = static then echo "would create $root (with a placeholder index.html if empty)" end
+    echo "would enable the site, run configtest, reload Apache (rolling back if the test fails)"
+    if test "$tls" = 1 then echo "would then get a certificate: certbot --apache -d $domain" end
+    return 0
+  end
+  mkdir -p "$APACHE_AVAIL"
+  echo "$content" > "$conf"
+  if ! test -f "$conf" then _apache_hint; return 1 end
+  if test "$tpl" = static then
+    mkdir -p "$root"
+    if ! test -e "$root/index.html" then echo "<!doctype html><title>$domain</title><h1>$domain</h1>" > "$root/index.html" end
+  end
+  if test "$tpl" = proxy then _apache_ensure_proxy_modules end
+  _apache_enable $domain
+  if ! _apache_apply then
+    echo "apache: configuration test failed; rolling back $domain"
+    _apache_disable $domain
+    rm -f "$conf"
+    return 1
+  end
+  echo "apache: added $domain ($tpl) -> $conf"
+  hook run apache:changed add $domain
+  if test "$tls" = 1 then apache_cmd_cert get $domain --email "$email" end
+  return 0
+end
+
+fn apache_cmd_edit(domain, a2, a3)
+  if test -z "$domain" then echo "usage: apache edit DOMAIN [--no-reload]"; return 2 end
+  conf=$(_apache_conf $domain)
+  if test -z "$conf" then echo "apache: no such site: $domain (see: apache sites)"; return 1 end
+  bak=$(_apache_bakdir)
+  mkdir -p "$bak"
+  stamp=$(date +%Y%m%d-%H%M%S)
+  if ! cp "$conf" "$bak/$domain.$stamp.conf" then _apache_hint; return 1 end
+  ${EDITOR:-vi} "$conf"
+  if cmp -s "$conf" "$bak/$domain.$stamp.conf" then echo "apache: no changes"; return 0 end
+  if test "$a2" = --no-reload || test "$a3" = --no-reload then echo "apache: saved (not reloaded); backup $bak/$domain.$stamp.conf"; return 0 end
+  if ! _apache_is_enabled $domain then echo "apache: saved; $domain is disabled so nothing was reloaded"; return 0 end
+  if ! _apache_apply then
+    cp "$conf" "$bak/$domain.$stamp.failed.conf"
+    cp "$bak/$domain.$stamp.conf" "$conf"
+    echo "apache: configuration test failed; restored the previous version of $domain"
+    echo "apache: your rejected edit is kept at $bak/$domain.$stamp.failed.conf"
+    return 1
+  end
+  echo "apache: updated $domain (backup $bak/$domain.$stamp.conf)"
+  hook run apache:changed edit $domain
+end
+
+fn apache_cmd_rm(domain, a2, a3)
+  if test -z "$domain" then echo "usage: apache rm DOMAIN [--yes] [--dry-run]"; return 2 end
+  conf=$(_apache_conf $domain)
+  if test -z "$conf" then echo "apache: no such site: $domain"; return 1 end
+  yes=0; dry=0
+  if test "$a2" = --yes || test "$a3" = --yes then yes=1 end
+  if test "$a2" = --dry-run || test "$a3" = --dry-run then dry=1 end
+  if test "$dry" = 1 then
+    echo "would back up and delete $conf, disable the site, test the config and reload (the document root is never touched)"
+    return 0
+  end
+  if test "$yes" != 1 then
+    read -p "Remove $domain? [y/N] " ans || ans=n
+    if test "$ans" != y && test "$ans" != Y then echo "apache: cancelled"; return 1 end
+  end
+  bak=$(_apache_bakdir)
+  mkdir -p "$bak"
+  stamp=$(date +%Y%m%d-%H%M%S)
+  if ! cp "$conf" "$bak/$domain.$stamp.removed.conf" then _apache_hint; return 1 end
+  was_on=0
+  if _apache_is_enabled $domain then was_on=1 end
+  _apache_disable $domain
+  rm -f "$conf" "$APACHE_AVAIL/$domain.conf.disabled"
+  if ! _apache_apply then
+    echo "apache: configuration test failed after removing $domain; restoring it"
+    cp "$bak/$domain.$stamp.removed.conf" "$APACHE_AVAIL/$domain.conf"
+    if test "$was_on" = 1 then _apache_enable $domain end
+    return 1
+  end
+  echo "apache: removed $domain (backup $bak/$domain.$stamp.removed.conf)"
+  hook run apache:changed rm $domain
+end
+
+fn apache_cmd_toggle(action, domain, a3)
+  if test -z "$domain" then echo "usage: apache $action DOMAIN [--dry-run]"; return 2 end
+  conf=$(_apache_conf $domain)
+  if test -z "$conf" then echo "apache: no such site: $domain"; return 1 end
+  if test "$a3" = --dry-run then echo "would $action $domain, test the config and reload"; return 0 end
+  if test "$action" = enable then
+    if _apache_is_enabled $domain then echo "apache: $domain is already enabled"; return 0 end
+    _apache_enable $domain
+  else
+    if ! _apache_is_enabled $domain then echo "apache: $domain is already disabled"; return 0 end
+    _apache_disable $domain
+  end
+  if ! _apache_apply then
+    echo "apache: configuration test failed; undoing '$action $domain'"
+    if test "$action" = enable then _apache_disable $domain else _apache_enable $domain end
+    return 1
+  end
+  echo "apache: ${action}d $domain"
+  hook run apache:changed $action $domain
+end
+
+fn _apache_site_row(d, f)
+  if _apache_is_enabled $d then on=enabled else on=disabled end
+  sn=$(_apache_field "$f" ServerName)
+  if grep -qi '^ *ProxyPass ' "$f" then
+    kind=proxy; target=$(awk 'tolower($1)=="proxypass"{print $3; exit}' "$f")
+  elif grep -qi '^ *Redirect ' "$f" then
+    kind=redirect; target=$(awk 'tolower($1)=="redirect"{print $NF; exit}' "$f")
+  else
+    kind=static; target=$(_apache_field "$f" DocumentRoot)
+  end
+  tls=no
+  if grep -qiE 'SSLEngine +on|:443' "$f" then tls=yes end
+  printf '%s\n' "$d|$on|${sn:--}|$kind|$tls|${target:--}"
+end
+
+fn apache_cmd_sites()
+  rows=$(_apache_foreach _apache_site_row)
+  if test -z "$rows" then echo "apache: no virtual hosts found in $APACHE_AVAIL"; return 0 end
+  echo -e "SITE|STATE|SERVERNAME|TYPE|TLS|TARGET\n$rows" | awk -F'|' '{printf "%-28s %-9s %-28s %-9s %-4s %s\n",$1,$2,$3,$4,$5,$6}'
+end
+
+# ---------------------------------------------------------------- certificates
+
+fn _apache_le_dir()
+  echo "${APACHE_LE_DIR:-/etc/letsencrypt/live}"
+end
+
+# Certificate file for a site: its SSLCertificateFile, else the Let's Encrypt one.
+fn _apache_certfile(d)
+  f=$(_apache_conf $d)
+  c=""
+  if test -n "$f" then c=$(_apache_field "$f" SSLCertificateFile) end
+  if test -z "$c" || ! test -f "$c" then c=$(_apache_le_dir)/$d/cert.pem end
+  if test -f "$c" then echo "$c" end
+end
+
+# Days left (negative: expired). Prints nothing when it cannot tell.
+fn _apache_days_left(file)
+  end=$(openssl x509 -enddate -noout -in "$file" 2>/dev/null | cut -d= -f2)
+  if test -z "$end" then return 1 end
+  e=$(date -d "$end" +%s 2>/dev/null)
+  if test -z "$e" then e=$(date -j -f "%b %e %T %Y %Z" "$end" +%s 2>/dev/null) end
+  if test -z "$e" then return 1 end
+  now=$(date +%s)
+  s=$((e - now))
+  if test $s -le 0 then echo -1; return 0 end
+  echo $((s / 86400))
+end
+
+fn _apache_cert_row(d, f)
+  c=$(_apache_certfile $d)
+  if test -z "$c" then return 0 end
+  days=$(_apache_days_left "$c")
+  if test -z "$days" then echo "$d|unknown|-|$c"; return 0 end
+  warn=${APACHE_CERT_WARN_DAYS:-21}
+  state=ok
+  if test $days -lt 0 then state=EXPIRED
+  elif test $days -lt $warn then state=EXPIRING end
+  echo "$d|$state|$days|$c"
+end
+
+fn _apache_cert_fire(d, f)
+  c=$(_apache_certfile $d)
+  if test -z "$c" then return 0 end
+  days=$(_apache_days_left "$c")
+  if test -n "$days" && test $days -lt ${APACHE_CERT_WARN_DAYS:-21} then hook run apache:cert-expiring $d $days end
+end
+
+fn apache_cmd_cert(sub, domain, a3, a4, a5, a6)
+  if test "$sub" = status || test -z "$sub" then
+    rows=$(_apache_foreach _apache_cert_row)
+    if test -z "$rows" then echo "apache: no certificates found (get one with: apache cert get DOMAIN)"; return 0 end
+    echo -e "SITE|STATE|DAYS LEFT|FILE\n$rows" | awk -F'|' '{printf "%-28s %-9s %-10s %s\n",$1,$2,$3,$4}'
+    _apache_foreach _apache_cert_fire
+    if echo "$rows" | grep -qE '\|(EXPIRED|EXPIRING)\|' then return 1 end
+    return 0
+  end
+  cb=${APACHE_CERTBOT:-certbot}
+  if test "$sub" = renew then
+    if test "$domain" = --dry-run then
+      echo "running: certbot renew --dry-run (simulation, nothing is replaced)"
+      $cb renew --dry-run
+      return $?
+    end
+    $cb renew || return 1
+    if _apache_apply then hook run apache:changed cert-renew all end
+    return 0
+  end
+  if test "$sub" = get then
+    if ! _apache_valid_domain "$domain" then echo "usage: apache cert get DOMAIN [--email ADDR] [--staging] [--dry-run]"; return 2 end
+    if test -z "$(_apache_conf $domain)" then echo "apache: no such site: $domain (add it first: apache add $domain)"; return 1 end
+    email=${APACHE_CERT_EMAIL:-}; staging=0; dry=0
+    shift; shift
+    while test $# -gt 0 do
+      if test "$1" = --email then shift; if test -n "$1" then email=$1 end
+      elif test "$1" = --staging then staging=1
+      elif test "$1" = --dry-run then dry=1 end
+      shift
+    end
+    if test -z "$email" then echo "apache cert get: an email is needed for Let's Encrypt (--email ADDR or APACHE_CERT_EMAIL)"; return 2 end
+    if test "$dry" = 1 then
+      echo "would run: certbot --apache -d $domain --non-interactive --agree-tos -m $email (staging=$staging)"
+      return 0
+    end
+    if test "$staging" = 1 then
+      $cb --apache -d $domain --non-interactive --agree-tos -m $email --staging || return 1
+    else
+      $cb --apache -d $domain --non-interactive --agree-tos -m $email || return 1
+    end
+    _apache_apply
+    hook run apache:changed cert $domain
+    return 0
+  end
+  echo "usage: apache cert [status] | get DOMAIN [--email ADDR] [--staging] [--dry-run] | renew [--dry-run]"
+  return 2
+end
+
+# ---------------------------------------------------------------- logs
+
+# logfile DOMAIN access|error  (DOMAIN may be empty for the main logs)
+fn _apache_logfile(d, kind)
+  if test -n "$d" then
+    f=$(_apache_conf $d)
+    p=""
+    if test -n "$f" then
+      if test "$kind" = access then p=$(_apache_field "$f" CustomLog) else p=$(_apache_field "$f" ErrorLog) end
+    end
+    if test -n "$p" then echo "$p"; return 0 end
+    echo "$APACHE_LOGDIR/$d-$kind.log"
+    return 0
+  end
+  for n in $kind.log ${kind}_log do
+    if test -f "$APACHE_LOGDIR/$n" then echo "$APACHE_LOGDIR/$n"; return 0 end
+  end
+  echo "$APACHE_LOGDIR/$kind.log"
+end
+
+fn _apache_log_summary(file, lines)
+  if ! test -f "$file" then echo "apache: no such log: $file"; return 1 end
+  echo "access log: $file (last $lines lines)"
+  tail -n $lines "$file" | awk '{ s=$9; t++; if (s ~ /^2/) a++; else if (s ~ /^3/) b++; else if (s ~ /^4/) c++; else if (s ~ /^5/) d++ } END { printf "requests %d   2xx %d   3xx %d   4xx %d   5xx %d\n", t, a, b, c, d }'
+  top=$(tail -n $lines "$file" | awk '$9 ~ /^[45]/ {print $9, $7}' | sort | uniq -c | sort -rn | head -5)
+  if test -n "$top" then echo "top 4xx/5xx:"; echo "$top" end
+end
+
+fn apache_cmd_logs(a1, a2, a3, a4, a5, a6)
+  domain=""; kind=access; n=50; follow=0; summary=0
+  while test $# -gt 0 do
+    a=$1
+    if test "$a" = summary then summary=1
+    elif test "$a" = access || test "$a" = error then kind=$a
+    elif test "$a" = -n || test "$a" = --lines then shift; n=$1
+    elif test "$a" = -f || test "$a" = --follow then follow=1
+    elif test -n "$a" then domain=$a end
+    shift
+  end
+  if test "$summary" = 1 then
+    if test "$n" = 50 then n=1000 end
+    _apache_log_summary "$(_apache_logfile "$domain" access)" $n
+    return $?
+  end
+  file=$(_apache_logfile "$domain" $kind)
+  if ! test -f "$file" then echo "apache: no such log: $file"; return 1 end
+  if test "$follow" = 1 then tail -n $n -f "$file" else tail -n $n "$file" end
+end
+
+# ---------------------------------------------------------------- health
+
+fn _apache_h_ok(msg) echo "[ OK ] $msg" end
+fn _apache_h_warn(msg) echo "[WARN] $msg" end
+fn _apache_h_fail(msg) echo "[FAIL] $msg" end
+
+fn _apache_h_config()
+  out=$(mktemp)
+  _apache_ct "$out"; st=$?
+  if test $st -eq 0 then _apache_h_ok "configuration test passes" else _apache_h_fail "configuration test fails: $(grep -v 'Syntax OK' "$out" | head -1)" end
+  rm -f "$out"
+end
+
+fn _apache_h_service()
+  if _apache_running then _apache_h_ok "Apache is running" else _apache_h_fail "Apache is not running (start it: apache start)" end
+end
+
+fn _apache_h_ports()
+  if which ss >/dev/null 2>&1 then l=$(ss -ltn 2>/dev/null)
+  elif which lsof >/dev/null 2>&1 then l=$(lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null)
+  else _apache_h_ok "port check skipped (no ss or lsof)"; return 0 end
+  if echo "$l" | grep -qE '[:.]80( |$)' then _apache_h_ok "listening on port 80" else _apache_h_warn "nothing listening on port 80" end
+  if echo "$l" | grep -qE '[:.]443( |$)' then _apache_h_ok "listening on port 443" else _apache_h_warn "nothing listening on port 443 (fine without TLS sites)" end
+end
+
+fn _apache_h_probe(d, f)
+  if ! _apache_is_enabled $d then return 0 end
+  sn=$(_apache_field "$f" ServerName)
+  if test -z "$sn" then return 0 end
+  r=$(${APACHE_CURL:-curl} -s -o /dev/null -m 5 -H "Host: $sn" -w '%{http_code} %{time_total}' http://127.0.0.1/ 2>/dev/null)
+  code=$(echo "$r" | awk '{print $1}')
+  t=$(echo "$r" | awk '{print $2}')
+  if test -z "$code" || test "$code" = 000 then _apache_h_fail "$sn: no response from http://127.0.0.1/"
+  elif echo "$code" | grep -q '^5' then _apache_h_fail "$sn: HTTP $code (${t}s)"
+  else _apache_h_ok "$sn: HTTP $code (${t}s)" end
+end
+
+fn _apache_h_cert(d, f)
+  c=$(_apache_certfile $d)
+  if test -z "$c" then return 0 end
+  days=$(_apache_days_left "$c")
+  if test -z "$days" then _apache_h_warn "$d: cannot read certificate $c"; return 0 end
+  if test $days -lt 0 then _apache_h_fail "$d: certificate EXPIRED"
+  elif test $days -lt ${APACHE_CERT_WARN_DAYS:-21} then _apache_h_warn "$d: certificate expires in $days days (apache cert renew)"
+  else _apache_h_ok "$d: certificate valid for $days days" end
+end
+
+fn _apache_h_errors()
+  main=$(_apache_logfile "" error)
+  if ! test -f "$main" then _apache_h_ok "no error log yet ($main)"; return 0 end
+  n=$(tail -n 500 "$main" | grep -cE '\[([a-z_]+:)?(crit|alert|emerg)\]')
+  e=$(tail -n 500 "$main" | grep -cE '\[([a-z_]+:)?error\]')
+  if test "$n" -gt 0 then _apache_h_fail "$n critical entries in the last 500 lines of $main"
+  elif test "$e" -gt 50 then _apache_h_warn "$e errors in the last 500 lines of $main"
+  else _apache_h_ok "error log quiet ($e errors in the last 500 lines)" end
+end
+
+fn _apache_h_5xx()
+  acc=$(_apache_logfile "" access)
+  if ! test -f "$acc" then return 0 end
+  r=$(tail -n 1000 "$acc" | awk '{t++; if ($9 ~ /^5/) f++} END {if (t>0) printf "%d %d %d", t, f, f*100/t; else print "0 0 0"}')
+  tot=$(echo "$r" | awk '{print $1}'); pct=$(echo "$r" | awk '{print $3}')
+  if test "$tot" = 0 then return 0 end
+  if test $pct -ge 10 then _apache_h_fail "$pct% of the last $tot requests were 5xx"
+  elif test $pct -ge 1 then _apache_h_warn "$pct% of the last $tot requests were 5xx"
+  else _apache_h_ok "5xx rate $pct% over the last $tot requests" end
+end
+
+fn _apache_h_disk()
+  if ! test -d "$APACHE_LOGDIR" then return 0 end
+  p=$(df -P "$APACHE_LOGDIR" 2>/dev/null | awk 'NR==2{gsub("%","",$5); print $5}')
+  if test -z "$p" then return 0 end
+  if test $p -ge 95 then _apache_h_fail "log disk ${p}% full"
+  elif test $p -ge 85 then _apache_h_warn "log disk ${p}% full"
+  else _apache_h_ok "log disk ${p}% full" end
+end
+
+fn _apache_h_workers()
+  s=$(${APACHE_CURL:-curl} -s -m 3 http://127.0.0.1/server-status?auto 2>/dev/null)
+  if echo "$s" | grep -q BusyWorkers then
+    b=$(echo "$s" | awk -F': ' '$1=="BusyWorkers"{print $2}'); i=$(echo "$s" | awk -F': ' '$1=="IdleWorkers"{print $2}')
+    _apache_h_ok "workers: $b busy, $i idle (mod_status)"
+  end
+  m=$($APACHE_CTL -V 2>/dev/null | awk -F': *' '/Server MPM/{print $2}')
+  if test -n "$m" then _apache_h_ok "MPM: $m" end
+end
+
+fn apache_cmd_health()
+  out=$(mktemp)
+  echo -n "" > "$out"
+  for chk in _apache_h_service _apache_h_config _apache_h_ports do
+    r=$($chk); if test -n "$r" then echo "$r" >> "$out" end
+  end
+  r=$(_apache_foreach _apache_h_probe); if test -n "$r" then echo "$r" >> "$out" end
+  r=$(_apache_foreach _apache_h_cert); if test -n "$r" then echo "$r" >> "$out" end
+  for chk in _apache_h_errors _apache_h_5xx _apache_h_disk _apache_h_workers do
+    r=$($chk); if test -n "$r" then echo "$r" >> "$out" end
+  end
+  cat "$out"
+  nok=$(grep -c '^\[ OK \]' "$out"); nw=$(grep -c '^\[WARN\]' "$out"); nf=$(grep -c '^\[FAIL\]' "$out")
+  rm -f "$out"
+  echo "health: $nok ok, $nw warnings, $nf failures"
+  if test "$nf" -gt 0 then return 2 end
+  if test "$nw" -gt 0 then return 1 end
+  return 0
+end
+
+# `info apache` provider.
+fn apache_facts()
+  _apache_init || return 1
+  if _apache_running then echo "state=running" else echo "state=stopped" end
+  echo "style=$APACHE_STYLE"
+  echo "sites=$(_apache_count _apache_print_name)"
+  echo "sites_enabled=$(_apache_count _apache_print_enabled)"
+  rows=$(_apache_foreach _apache_cert_row)
+  mind=$(echo "$rows" | awk -F'|' '$3 ~ /^-?[0-9]+$/ {if (m=="" || $3<m) m=$3} END {print m}')
+  if test -n "$mind" then echo "cert_min_days=$mind" end
+end
+
+# ---------------------------------------------------------------- entry point
+
+fn apache_help()
+  echo "apache: manage Apache HTTPD 2.4"
+  echo ""
+  echo "  apache start|stop|restart|reload [--dry-run]   control the service (config is tested first)"
+  echo "  apache status                                  state, version, config and site counts"
+  echo "  apache test                                    configtest"
+  echo "  apache health                                  checks: service, config, ports, sites, certs, logs, disk"
+  echo "  apache sites                                   list virtual hosts"
+  echo "  apache add DOMAIN [--template static|proxy|redirect] [--root DIR] [--to URL] [--www] [--tls] [--email A] [--dry-run]"
+  echo "  apache edit DOMAIN [--no-reload]               edit in \$EDITOR; rolled back if the config test fails"
+  echo "  apache rm DOMAIN [--yes] [--dry-run]           remove (backed up)"
+  echo "  apache enable|disable DOMAIN [--dry-run]       switch a site on or off without deleting it"
+  echo "  apache cert [status]|get DOMAIN|renew          Let's Encrypt via certbot; warns before expiry"
+  echo "  apache logs [DOMAIN] [access|error] [-n N] [-f]   tail logs"
+  echo "  apache logs summary [DOMAIN] [-n LINES]        2xx/3xx/4xx/5xx counts and top failing URLs"
+  echo "  apache templates [show NAME [DOMAIN]]          list or preview templates"
+  echo "  info apache                                    facts for scripts and prompts"
+end
+
+fn apache(sub, a1, a2, a3, a4, a5, a6, a7)
+  if test -z "$sub" || test "$sub" = help || test "$sub" = --help then apache_help; return 0 end
+  _apache_init || return 1
+  if test "$sub" = start || test "$sub" = stop || test "$sub" = restart || test "$sub" = reload then apache_cmd_service $sub $a1 $a2
+  elif test "$sub" = status then apache_cmd_status
+  elif test "$sub" = test || test "$sub" = configtest then apache_cmd_test
+  elif test "$sub" = health then apache_cmd_health
+  elif test "$sub" = sites || test "$sub" = list then apache_cmd_sites
+  elif test "$sub" = add then apache_cmd_add $a1 $a2 $a3 $a4 $a5 $a6 $a7
+  elif test "$sub" = edit then apache_cmd_edit $a1 $a2 $a3
+  elif test "$sub" = rm || test "$sub" = remove then apache_cmd_rm $a1 $a2 $a3
+  elif test "$sub" = enable || test "$sub" = disable then apache_cmd_toggle $sub $a1 $a2
+  elif test "$sub" = cert then apache_cmd_cert $a1 $a2 $a3 $a4 $a5 $a6
+  elif test "$sub" = logs then apache_cmd_logs $a1 $a2 $a3 $a4 $a5 $a6
+  elif test "$sub" = templates then apache_cmd_templates $a1 $a2 $a3
+  elif test "$sub" = version then $APACHE_CTL -v
+  else echo "apache: unknown command '$sub' (try: apache help)"; return 2 end
+end
+
+info register apache apache_facts

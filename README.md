@@ -43,6 +43,7 @@ IntentShell combines seamless POSIX/Unix command passthrough with a built-in saf
 
 - **Modules, Hooks and System Info (`module`, `hook`, `info`)**
   - Modules are plain `ish` scripts kept in `~/.local/share/ish/modules/` (macOS also `~/Library/Application Support/ish/modules/`, Windows `%LOCALAPPDATA%\ish\modules\`) or system-wide in `/usr/local/share/ish/modules/` (`%ProgramFiles%\ish\modules\`): `module new NAME`, `module load NAME`, `module enable NAME` (load at startup), `module unload NAME`. They run with your privileges like `~/.ishrc`; nothing is downloaded, nothing loads unless enabled, per user (`module enable`, `module load` in your rc) or system-wide (`/etc/ish/modules.enabled`, `/etc/ish/config.intentshell`). See the safety notes in the docs.
+  - `modules/apache/module.ish` manages Apache HTTPD 2.4 (service, virtual hosts, Let's Encrypt, logs, health check): copy it into a module directory and run `apache help`. See [docs/src/apache.md](docs/src/apache.md).
   - Hooks let modules react to the core: `hook add chdir my_fn` (events: `startup`, `prompt`, `preexec`, `postexec`, `chdir`, `exit`).
   - `info` reads system facts (`os`, `cpu`, `memory`, `load`, `uptime`, `procs`, `disk`) as a table, `--json`, or one bare value (`info memory.used_pct`); modules add providers with `info register`.
 
