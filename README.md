@@ -155,6 +155,7 @@ Built in an `archlinux` container with `makepkg`; installs the man pages and reg
 
 - **Web docs** (mdBook sources in [`docs/`](docs/src/SUMMARY.md)): install, getting started, the language, builtins, configuration, safety and snapshots, and building from source. Build them with `mdbook build docs` (output in `docs/book/`) or read the Markdown directly.
 - **Man pages** (in [`man/`](man/)): `ish(1)`, `ish-config(5)`, and `ish-language(7)`, `ish-builtins(7)`, `ish-safety(7)`, `ish-intent(7)`, `ish-repl(7)`, `ish-modules(7)`. The RPM, the .deb, the Arch package and the macOS tarball install them; to read one straight from a checkout, run `man ./man/ish.1`.
+- **For contributors and AI agents:** [`AGENTS.md`](AGENTS.md), the [developer guide](docs/src/development.md) and the [hook system reference](docs/src/hooks.md).
 - `docs/check-docs.sh` checks that the docs still match the code (builtins, environment variables, version, packaging).
 
 ### Startup files

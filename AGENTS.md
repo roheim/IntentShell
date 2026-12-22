@@ -1,0 +1,45 @@
+# AGENTS.md
+
+Entry point for AI coding agents (and a quick start for humans). `CLAUDE.md`
+has the architecture overview; the full guides are `docs/src/development.md`
+(developer guide) and `docs/src/hooks.md` (hook system).
+
+## Do first
+
+```bash
+cargo build --release
+cargo test                         # one test: cargo test NAME_SUBSTRING
+docs/check-docs.sh                 # docs vs code consistency
+INTENTSHELL_HOME=$(mktemp -d) target/release/ish tests/features.ish
+```
+
+Never run tests or experiments against `~/.intentshell`; set `INTENTSHELL_HOME`
+to a temp dir.
+
+## Rules
+
+- Rust 2021, no async, deps only `libc`/`serde`/`serde_json`. Do not add crates.
+- All platform-specific code lives in `src/sys` (`unix.rs` and `windows.rs`).
+- Builtins print with `outln!`/`errln!` (`src/ioctx.rs`), never `println!`.
+- New builtin: add to `BUILTINS` and `run_builtin` in `src/builtins.rs`, then
+  document it in `docs/src/builtins.md` and `man/ish-builtins.7`.
+- New `INTENTSHELL_*` variable: document in `docs/src/configuration.md` and
+  `man/ish-config.5`.
+- Modules are `ish` scripts. No native plugins.
+- **Hooks: if a module needs new core behavior, add a new hook in
+  `src/hooks.rs` (`EVENTS` plus a `hooks::run` call). Never rename, move or
+  change the arguments of an existing hook. Make each new hook as flexible as
+  possible (full payload, fired on every path).** See `docs/src/hooks.md`.
+- Update `README.md`, the book page and the man page with any user-visible
+  change, and add a test in `tests/intentshell_tests.rs`.
+- Syntax is `if/then/elif/else/end`, `for/do/end`, `while/do/end`,
+  `fn name(a, b) ... end`. Functions get a copy of variables; use `export`.
+- Errors print `intentshell: ...` and return an `i32` status.
+- Do not commit to or push `master`; work on a branch and open a PR.
+
+## Where things are
+
+`main.rs` CLI/REPL, `exec.rs` evaluator, `builtins.rs`, `shell.rs` state,
+`risk.rs`/`explain.rs`/`dryrun.rs`/`snapshot.rs` safety layer, `intent.rs`
+planner, `modules.rs`/`hooks.rs`/`info.rs`/`sysinfo.rs` extensions, `rc.rs`
+startup files. The table is in `docs/src/development.md`.
