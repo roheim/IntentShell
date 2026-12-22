@@ -15,7 +15,8 @@ export MODULES_DIR=${MODULES_DIR:-$ROOT/modules}
 OUT=${OUT:-$ROOT/dist/modules-verify}
 PLATFORM=${ISH_ARCH_PLATFORM:-linux/amd64}
 mkdir -p "$OUT"
-mapfile -t NAMES < <(for d in "$MODULES_DIR"/*/; do [ -f "${d}module.ish" ] && basename "$d"; done)
+NAMES=()  # no mapfile: macOS ships bash 3.2
+for d in "$MODULES_DIR"/*/; do [ -f "${d}module.ish" ] && NAMES+=("$(basename "$d")"); done
 [ ${#NAMES[@]} -gt 0 ] || { echo "no modules in $MODULES_DIR" >&2; exit 1; }
 echo "modules: ${NAMES[*]}"
 
@@ -48,7 +49,7 @@ run_install_test() {
             [ -f "$f" ] || { echo "FAIL: $f missing"; exit 1; }
             m=$(stat -c %a "$f"); [ "$m" = 644 ] || { echo "FAIL: $f mode $m"; exit 1; }
             [ "$(stat -c %U "$f")" = root ] || { echo "FAIL: $f not root-owned"; exit 1; }
-            cmp "$f" "/mods/$n/module.ish"
+            [ "$(sha256sum <"$f")" = "$(sha256sum <"/mods/$n/module.ish")" ] || { echo "FAIL: $f differs from source"; exit 1; }   # no cmp in minimal images
         done
         [ ! -e /etc/ish/modules.enabled ] || { echo "FAIL: a module was enabled"; exit 1; }
         echo "ok: installed to /usr/lib/ish/modules, not enabled"

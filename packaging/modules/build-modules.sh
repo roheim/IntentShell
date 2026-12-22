@@ -229,7 +229,7 @@ build_arch() {   # runs as a non-root user (makepkg refuses root)
     stage_tree "$name" "$w/files" .
     cp "$ROOT/LICENSE" "$w/files/LICENSE"
     ( cd "$w/files" && tar -czf "$w/$pkg-$version.tar.gz" "$name" LICENSE )
-    ( cd "$w" && arch_pkgbuild "$name" local && PKGDEST="$out" makepkg -f --noconfirm )
+    ( cd "$w" && arch_pkgbuild "$name" local && PKGDEST="$out" makepkg -f --noconfirm --nodeps )  # intentshell is not in the builder's repos; depends= is still recorded
     rm -rf "$w"
 }
 
@@ -312,9 +312,9 @@ main() {
         esac
     done
     MODS=$MODULES_DIR
-    local found
-    # shellcheck disable=SC2046
-    mapfile -t found < <(discover "$MODS" ${names[@]+"${names[@]}"})
+    local found=() line
+    # no mapfile: macOS ships bash 3.2
+    while IFS= read -r line; do [ -n "$line" ] && found+=("$line"); done < <(discover "$MODS" ${names[@]+"${names[@]}"})
     if [ "$list" = 1 ]; then
         local n
         for n in ${found[@]+"${found[@]}"}; do
