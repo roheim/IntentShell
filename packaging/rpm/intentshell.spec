@@ -7,8 +7,8 @@
 # Source1 is the output of `cargo vendor` (a tarball with a top-level vendor/
 # directory) so the build needs no network access and works in mock/OBS/COPR.
 
-# Rust binaries often leave an empty debugsources list on older RPM (RHEL 8).
-%if 0%{?rhel} && 0%{?rhel} <= 8
+# Rust binaries leave an empty debugsources list on RHEL 8 and 9 (rpmbuild errors out).
+%if 0%{?rhel}
 %global debug_package %{nil}
 %endif
 

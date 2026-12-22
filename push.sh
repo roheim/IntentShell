@@ -92,7 +92,7 @@ while read -r ref; do
 done < <(git for-each-ref --format='%(refname)' "refs/remotes/$REMOTE/claude/")
 [ ${#pending[@]} -gt 0 ] || echo "  none"
 
-if [ "$ALL" = 1 ]; then MERGES+=("${pending[@]}"); fi
+if [ "$ALL" = 1 ]; then MERGES+=(${pending[@]+"${pending[@]}"}); fi
 
 # --- merges ----------------------------------------------------------------
 planned_merges=()
