@@ -29,15 +29,22 @@ impl Fixture {
             &format!(
                 r#"echo "$@" >> {r}/ctl.log
 case "$1" in
- configtest) if grep -rq BADDIRECTIVE {r}/etc/sites-available 2>/dev/null; then echo "AH00526: Invalid command 'BADDIRECTIVE'" >&2; exit 1; fi; echo "Syntax OK" >&2;;
+ configtest) if [ -e {r}/fail ] || grep -rq BADDIRECTIVE {r}/etc 2>/dev/null; then echo "AH00526: Invalid command 'BADDIRECTIVE'" >&2; exit 1; fi; echo "Syntax OK" >&2;;
  -v) echo "Server version: Apache/2.4.58 (Test)";;
  -V) echo "Server MPM:     event";;
- -M) echo " proxy_http_module (shared)";;
+ -M) cat {r}/modules.txt;;
  -k) if [ "$2" = start ]; then sleep 120 >/dev/null 2>&1 & echo $! > {r}/pid; fi
      if [ "$2" = stop ]; then kill $(cat {r}/pid) 2>/dev/null; rm -f {r}/pid; fi;;
 esac"#
             ),
         );
+        fs::write(
+            root.join("modules.txt"),
+            " proxy_module (shared)\n proxy_http_module (shared)\n proxy_balancer_module (shared)\n lbmethod_byrequests_module (shared)\n lbmethod_bybusyness_module (shared)\n lbmethod_bytraffic_module (shared)\n headers_module (shared)\n evasive20_module (shared)\n",
+        )
+        .unwrap();
+        script(&root.join("bin/a2enmod"), &format!(r#"echo "a2enmod $@" >> {r}/a2enmod.log; [ ! -e {r}/a2enmod.fail ]"#));
+        script(&root.join("bin/sudo"), &format!(r#"echo "sudo $@" >> {r}/sudo.log; exec "$@""#));
         script(&root.join("bin/certbot"), &format!(r#"echo "certbot $@" >> {r}/certbot.log"#));
         script(
             &root.join("bin/curl"),
@@ -58,6 +65,10 @@ esac"#
 
     /// Run ish script lines with the module loaded; returns (stdout+stderr, status).
     fn run(&self, lines: &str) -> (String, i32) {
+        self.run_with(lines, &[])
+    }
+
+    fn run_with(&self, lines: &str, extra: &[(&str, &str)]) -> (String, i32) {
         let r = self.root.display().to_string();
         let module = concat!(env!("CARGO_MANIFEST_DIR"), "/modules/apache/module.ish");
         let script = format!("module load {module} >/dev/null\n{lines}\n");
@@ -77,8 +88,11 @@ esac"#
             .env("APACHE_CERTBOT", format!("{r}/bin/certbot"))
             .env("APACHE_CURL", format!("{r}/bin/curl"))
             .env("EDITOR", format!("{r}/bin/editor"))
+            .env("APACHE_SUDO", "0")
+            .env("APACHE_A2ENMOD", format!("{r}/bin/a2enmod"))
             .env("APACHE_PORT", "59991")
             .env("APACHE_PORT_TLS", "59992")
+            .envs(extra.iter().copied())
             .output()
             .unwrap();
         let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -195,8 +209,11 @@ fn disable_enable_and_rm_keep_a_backup() {
     let (out, _) = f.run("apache rm example.com </dev/null");
     assert!(out.contains("cancelled"), "{out}");
     assert!(f.path("etc/sites-available/example.com.conf").exists());
+    f.run("apache block 1.2.3.4 example.com");
+    assert!(f.path("etc/ish-snippets/example.com.block.conf").exists());
     let (out, st) = f.run("apache rm example.com --yes");
     assert_eq!(st, 0, "{out}");
+    assert!(!f.path("etc/ish-snippets/example.com.block.conf").exists(), "snippets go with the site");
     assert!(!f.path("etc/sites-available/example.com.conf").exists());
     assert!(!f.path("etc/sites-enabled/example.com.conf").exists());
     assert!(f.path("www/example.com/public").exists(), "document root must survive rm");
@@ -361,4 +378,187 @@ fn health_strict_turns_warnings_into_a_status() {
     let (_, st) = f.run("apache health --strict");
     assert_eq!(st, 1);
     f.run("apache stop");
+}
+
+#[test]
+fn harden_adds_a_snippet_the_site_includes_and_can_be_undone() {
+    let f = Fixture::new("harden");
+    f.run("apache add a.com");
+    let (out, st) = f.run("apache harden a.com --dry-run");
+    assert_eq!(st, 0, "{out}");
+    assert!(out.contains("X-Frame-Options") && !f.path("etc/ish-snippets/a.com.harden.conf").exists());
+    let (out, st) = f.run("apache harden a.com");
+    assert_eq!(st, 0, "{out}");
+    let snip = fs::read_to_string(f.path("etc/ish-snippets/a.com.harden.conf")).unwrap();
+    assert!(snip.contains("X-Content-Type-Options") && snip.contains("ServerSignature Off"), "{snip}");
+    let vhost = fs::read_to_string(f.path("etc/sites-available/a.com.conf")).unwrap();
+    assert!(vhost.contains("IncludeOptional") && vhost.contains("ish-snippets/a.com.*.conf"), "{vhost}");
+    assert_eq!(vhost.matches("IncludeOptional").count(), 1, "include must not be duplicated: {vhost}");
+    let (out, _) = f.run("apache security a.com");
+    assert!(out.contains("[ OK ] a.com: X-Frame-Options set"), "{out}");
+    let (_, st) = f.run("apache harden a.com off");
+    assert_eq!(st, 0);
+    assert!(!f.path("etc/ish-snippets/a.com.harden.conf").exists());
+    // a failing config test undoes the change
+    fs::write(f.path("fail"), "").unwrap();
+    let (out, st) = f.run("apache harden a.com");
+    assert_ne!(st, 0, "{out}");
+    assert!(out.contains("undoing the harden change"), "{out}");
+    assert!(!f.path("etc/ish-snippets/a.com.harden.conf").exists());
+    // global hardening writes the Debian conf-available file and links it
+    fs::remove_file(f.path("fail")).unwrap();
+    let (_, st) = f.run("apache harden --global");
+    assert_eq!(st, 0);
+    assert!(fs::read_to_string(f.path("etc/conf-available/ish-harden.conf")).unwrap().contains("TraceEnable Off"));
+    assert!(f.path("etc/conf-enabled/ish-harden.conf").exists());
+}
+
+#[test]
+fn block_unblock_and_blocklist_per_site_and_everywhere() {
+    let f = Fixture::new("block");
+    f.run("apache add a.com\napache add b.com");
+    let (out, st) = f.run("apache block 1.2.3.4 a.com\napache block 10.0.0.0/8\napache blocklist");
+    assert_eq!(st, 0, "{out}");
+    let a = fs::read_to_string(f.path("etc/ish-snippets/a.com.block.conf")).unwrap();
+    assert!(a.contains("Require not ip 1.2.3.4") && a.contains("Require not ip 10.0.0.0/8"), "{a}");
+    let b = fs::read_to_string(f.path("etc/ish-snippets/b.com.block.conf")).unwrap();
+    assert!(b.contains("Require not ip 10.0.0.0/8") && !b.contains("1.2.3.4"), "{b}");
+    assert!(out.contains("a.com 1.2.3.4") && out.contains("b.com 10.0.0.0/8"), "{out}");
+    let (out, _) = f.run("apache block 1.2.3.4 a.com");
+    assert!(out.contains("already blocked"), "{out}");
+    let (out, st) = f.run("apache block not-an-ip a.com");
+    assert_ne!(st, 0);
+    assert!(out.contains("not an IP address"), "{out}");
+    f.run("apache unblock 10.0.0.0/8");
+    f.run("apache unblock 1.2.3.4 a.com");
+    assert!(!f.path("etc/ish-snippets/a.com.block.conf").exists());
+    assert!(!f.path("etc/ish-snippets/b.com.block.conf").exists());
+    let (out, _) = f.run("apache blocklist");
+    assert!(out.contains("nothing is blocked"), "{out}");
+    let (out, _) = f.run("apache block ::1 nosuch.com");
+    assert!(out.contains("no such site"), "{out}");
+}
+
+#[test]
+fn ratelimit_writes_mod_evasive_settings_and_validates_input() {
+    let f = Fixture::new("rate");
+    f.run("apache add a.com");
+    let (out, st) = f.run("apache ratelimit a.com --rate 10r/s --burst 5");
+    assert_eq!(st, 0, "{out}");
+    let snip = fs::read_to_string(f.path("etc/ish-snippets/a.com.ratelimit.conf")).unwrap();
+    assert!(snip.contains("DOSPageCount 15") && snip.contains("DOSPageInterval 1") && snip.contains("DOSHTTPStatus 429"), "{snip}");
+    let (out, _) = f.run("apache security a.com");
+    assert!(out.contains("[ OK ] a.com: rate limiting configured"), "{out}");
+    let (_, st) = f.run("apache ratelimit a.com --rate 600r/m");
+    assert_eq!(st, 0);
+    assert!(fs::read_to_string(f.path("etc/ish-snippets/a.com.ratelimit.conf")).unwrap().contains("DOSPageInterval 60"));
+    let (out, st) = f.run("apache ratelimit a.com --rate fast");
+    assert_ne!(st, 0);
+    assert!(out.contains("--rate needs"), "{out}");
+    f.run("apache ratelimit a.com off");
+    assert!(!f.path("etc/ish-snippets/a.com.ratelimit.conf").exists());
+    // a missing module is reported
+    fs::write(f.path("modules.txt"), " proxy_module\n").unwrap();
+    fs::write(f.path("a2enmod.fail"), "").unwrap();
+    let (out, _) = f.run("apache ratelimit a.com --rate 5r/s");
+    assert!(out.contains("mod_evasive"), "{out}");
+}
+
+#[test]
+fn load_balancer_template_and_lb_command() {
+    let f = Fixture::new("lb");
+    let (out, st) = f.run("apache add lb.com --lb 10.0.0.1:80,10.0.0.2:80=3 --method least_conn --www\napache sites");
+    assert_eq!(st, 0, "{out}");
+    let c = fs::read_to_string(f.path("etc/sites-available/lb.com.conf")).unwrap();
+    assert!(c.contains("BalancerMember http://10.0.0.1:80 loadfactor=1"), "{c}");
+    assert!(c.contains("BalancerMember http://10.0.0.2:80 loadfactor=3"), "{c}");
+    assert!(c.contains("lbmethod=bybusyness") && c.contains("ProxyPass / balancer://lb_com/"), "{c}");
+    assert!(c.contains("ServerAlias www.lb.com"), "{c}");
+    assert!(out.contains("lb") && out.contains("2 members"), "{out}");
+    // change the servers of a managed site, keeping the www alias
+    let (out, st) = f.run("apache lb lb.com 10.9.9.9:8080 --method bytraffic");
+    assert_eq!(st, 0, "{out}");
+    let c = fs::read_to_string(f.path("etc/sites-available/lb.com.conf")).unwrap();
+    assert!(c.contains("10.9.9.9:8080") && !c.contains("10.0.0.1") && c.contains("bytraffic") && c.contains("www.lb.com"), "{c}");
+    let (out, st) = f.run("apache lb lb.com not-a-server");
+    assert_ne!(st, 0);
+    assert!(out.contains("servers must look like"), "{out}");
+    // a hand-written site is never rewritten
+    fs::write(f.path("etc/sites-available/mine.com.conf"), "<VirtualHost *:80>\nServerName mine.com\n</VirtualHost>\n").unwrap();
+    let (out, st) = f.run("apache lb mine.com 10.0.0.1:80");
+    assert_ne!(st, 0);
+    assert!(out.contains("was not created by this module"), "{out}");
+    assert!(fs::read_to_string(f.path("etc/sites-available/mine.com.conf")).unwrap().contains("mine.com"));
+    // a failing test restores the previous file
+    let before = fs::read_to_string(f.path("etc/sites-available/lb.com.conf")).unwrap();
+    fs::write(f.path("fail"), "").unwrap();
+    let (_, st) = f.run("apache lb lb.com 10.1.1.1:80");
+    assert_ne!(st, 0);
+    assert_eq!(fs::read_to_string(f.path("etc/sites-available/lb.com.conf")).unwrap(), before);
+}
+
+#[test]
+fn security_audit_flags_weak_tls_and_open_proxies() {
+    let f = Fixture::new("sec");
+    let (out, st) = f.run("apache security");
+    assert_eq!(st, 0, "{out}");
+    assert!(out.contains("[WARN] ServerTokens is not Prod"), "{out}");
+    fs::write(
+        f.path("etc/sites-available/tls.conf"),
+        "<VirtualHost *:443>\nServerName tls.com\nSSLEngine on\nSSLProtocol all -SSLv3 +TLSv1\nProxyRequests On\nOptions Indexes\n</VirtualHost>\n",
+    )
+    .unwrap();
+    let (out, st) = f.run("apache security tls");
+    assert_eq!(st, 2, "{out}");
+    assert!(out.contains("[FAIL] tls: SSLProtocol enables"), "{out}");
+    assert!(out.contains("[FAIL] tls: ProxyRequests On"), "{out}");
+    assert!(out.contains("[WARN] tls: no HSTS header"), "{out}");
+    assert!(out.contains("directory listing is on"), "{out}");
+    fs::write(
+        f.path("etc/sites-available/tls.conf"),
+        "<VirtualHost *:443>\nServerName tls.com\nSSLEngine on\nSSLProtocol -all +TLSv1.2 +TLSv1.3\n</VirtualHost>\n",
+    )
+    .unwrap();
+    let (out, _) = f.run("apache security tls");
+    assert!(out.contains("[ OK ] tls: TLS protocols limited"), "{out}");
+    let (_, st) = f.run("apache security tls --strict");
+    assert_eq!(st, 1, "warnings make --strict fail");
+    let (out, st) = f.run("apache security nosuch");
+    assert_ne!(st, 0);
+    assert!(out.contains("no such site"), "{out}");
+}
+
+#[test]
+fn list_json_is_valid_and_complete() {
+    let f = Fixture::new("json");
+    f.run("apache add a.com --www\napache add b.com --proxy http://127.0.0.1:1\napache disable b.com");
+    let (out, st) = f.run("apache list --json");
+    assert_eq!(st, 0, "{out}");
+    let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap_or_else(|e| panic!("{e}: {out}"));
+    let a = v.as_array().unwrap();
+    assert_eq!(a.len(), 2);
+    assert_eq!(a[0]["site"], "a.com");
+    assert_eq!(a[0]["enabled"], true);
+    assert_eq!(a[0]["type"], "static");
+    assert!(a[0]["cert_days"].is_null());
+    assert_eq!(a[1]["site"], "b.com");
+    assert_eq!(a[1]["enabled"], false);
+    assert_eq!(a[1]["type"], "proxy");
+    let (out, _) = f.run("apache sites --json");
+    assert!(serde_json::from_str::<serde_json::Value>(out.trim()).is_ok(), "{out}");
+}
+
+#[test]
+fn privileged_steps_go_through_sudo_when_asked() {
+    let f = Fixture::new("sudo");
+    let path = format!("{}:{}", f.path("bin").display(), std::env::var("PATH").unwrap_or_default());
+    let (out, st) = f.run_with("apache add a.com\napache block 1.2.3.4 a.com\napache rm a.com --yes", &[("APACHE_SUDO", "1"), ("PATH", &path)]);
+    assert_eq!(st, 0, "{out}");
+    let log = fs::read_to_string(f.path("sudo.log")).unwrap_or_default();
+    assert!(log.contains("sudo sh -c") && log.contains("configtest"), "{log}");
+    assert!(!f.path("etc/sites-available/a.com.conf").exists());
+    // with APACHE_SUDO=0 nothing is elevated
+    let _ = fs::remove_file(f.path("sudo.log"));
+    f.run_with("apache add b.com", &[("APACHE_SUDO", "0"), ("PATH", &path)]);
+    assert!(!f.path("sudo.log").exists());
 }
