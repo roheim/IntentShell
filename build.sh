@@ -14,6 +14,12 @@
 #   ubuntu   .deb built on Ubuntu 24.04 (likewise)
 #   arch     .pkg.tar.zst for Arch Linux and derivatives, built in an archlinux container
 #            in Docker -> dist/arch/pkgs/
+#   modules  every module as its own package (the four targets below; "modules" is shorthand)
+#   modules-deb    ish-module-<name>_<ver>-1_all.deb per directory under modules/ -> dist/modules/deb/
+#   modules-rpm    ish-module-<name>-<ver>-1.noarch.rpm (Fedora, RHEL family, SUSE) -> dist/modules/rpm/
+#   modules-arch   ish-module-<name> .pkg.tar.zst -> dist/modules/arch/
+#   modules-macos  ish-module-<name>-<ver>-macos.tar.gz (+ .pkg on a Mac) -> dist/modules/macos/
+#   modules-aur    PKGBUILD + .SRCINFO per module for the AUR (opt-in, never published) -> dist/modules/aur/
 #
 # Options:
 #   -t, --target LIST   comma-separated targets (same as positional arguments)
@@ -25,16 +31,19 @@
 #
 # Targets that cannot run here (macos on Linux, RPM/deb targets without
 # docker) are skipped when you build "all", and fail when you name them.
-# "all" builds macos, fedora, rhel, sles, deb and arch (debian/ubuntu are opt-in).
+# "all" builds macos, fedora, rhel, sles, deb, arch and the four modules-* targets
+# (debian, ubuntu and modules-aur are opt-in).
 # RPM, deb and arch targets package `git archive HEAD`, so commit your changes first.
+# modules-* targets package the working tree and need no Rust: each module is a script.
 # Exit status is non-zero if any selected target failed.
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cd "$ROOT"
 DIST=${DIST:-$ROOT/dist}
-ALL_TARGETS=(macos fedora rhel sles deb arch)
-KNOWN_TARGETS=(macos fedora rhel sles deb debian ubuntu arch)
+MODULE_TARGETS=(modules-deb modules-rpm modules-arch modules-macos)
+ALL_TARGETS=(macos fedora rhel sles deb arch "${MODULE_TARGETS[@]}")
+KNOWN_TARGETS=(macos fedora rhel sles deb debian ubuntu arch "${MODULE_TARGETS[@]}" modules-aur)
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
     B=$'\033[1m'; G=$'\033[32m'; R=$'\033[31m'; Y=$'\033[33m'; N=$'\033[0m'
@@ -42,7 +51,7 @@ else
     B=; G=; R=; Y=; N=
 fi
 
-usage() { sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,36p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 log()  { printf '%s==>%s %s\n' "$B" "$N" "$*"; }
 die()  { printf '%serror:%s %s\n' "$R" "$N" "$*" >&2; exit 2; }
 
@@ -57,6 +66,11 @@ can_run() {
                 command -v rustup >/dev/null 2>&1 || { echo "--universal needs rustup for the extra target"; return 1; }
                 command -v lipo >/dev/null 2>&1 || { echo "lipo not found (install Xcode command line tools)"; return 1; }
             fi ;;
+        modules-*)
+            [ -n "$(ls "$ROOT"/modules/*/module.ish 2>/dev/null)" ] || { echo "no modules under modules/"; return 1; }
+            case $1 in modules-macos) ;; *)
+                command -v docker >/dev/null 2>&1 || { echo "needs docker"; return 1; } ;;
+            esac ;;
         fedora|rhel|sles|deb|debian|ubuntu|arch)
             command -v docker >/dev/null 2>&1 || { echo "needs docker"; return 1; }
             command -v git >/dev/null 2>&1 || { echo "git not found"; return 1; }
@@ -101,6 +115,11 @@ build_arch() {
     ARTIFACT="$DIST/arch/pkgs/"
 }
 
+build_modules() {
+    OUT=$DIST/modules/${1#modules-} "$ROOT/packaging/modules/build-modules.sh" --format "${1#modules-}" || return 1
+    ARTIFACT="$DIST/modules/${1#modules-}/"
+}
+
 # ---- argument parsing ---------------------------------------------------------
 UNIVERSAL=0; FAIL_FAST=0; LIST=0; REQUESTED=()
 while [ $# -gt 0 ]; do
@@ -112,7 +131,8 @@ while [ $# -gt 0 ]; do
         -x|--fail-fast) FAIL_FAST=1; shift ;;
         -h|--help) usage 0 ;;
         all) REQUESTED+=("${ALL_TARGETS[@]}"); shift ;;
-        macos|fedora|rhel|sles|deb|debian|ubuntu|arch) REQUESTED+=("$1"); shift ;;
+        modules) REQUESTED+=("${MODULE_TARGETS[@]}"); shift ;;
+        macos|fedora|rhel|sles|deb|debian|ubuntu|arch|modules-deb|modules-rpm|modules-arch|modules-macos|modules-aur) REQUESTED+=("$1"); shift ;;
         *) printf 'unknown argument: %s\n\n' "$1" >&2; usage 2 ;;
     esac
 done
@@ -154,7 +174,7 @@ for t in "${TARGETS[@]}"; do
         continue
     fi
     ARTIFACT=""; start=$SECONDS
-    case $t in macos) build_macos ;; deb|debian|ubuntu) build_deb "$t" ;; arch) build_arch ;; *) build_rpm "$t" ;; esac
+    case $t in macos) build_macos ;; deb|debian|ubuntu) build_deb "$t" ;; arch) build_arch ;; modules-*) build_modules "$t" ;; *) build_rpm "$t" ;; esac
     rc=$?
     took=$((SECONDS - start))
     if [ $rc -eq 0 ]; then

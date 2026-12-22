@@ -31,6 +31,10 @@ shadows a system-wide one of the same name:
 | macOS | `~/.local/share/ish/modules/` (or `$XDG_DATA_HOME/ish/modules/`), `~/Library/Application Support/ish/modules/` | `/usr/local/share/ish/modules/`, `/Library/Application Support/ish/modules/` |
 | Windows | `%LOCALAPPDATA%\ish\modules\` | `%ProgramFiles%\ish\modules\`, `%ProgramData%\ish\modules\` |
 
+Modules that ship with the project are available as separate packages,
+`ish-module-<name>`, that install into the system-wide directory without enabling
+anything (see [Building](building.md#module-packages)).
+
 Between the two come `$INTENTSHELL_HOME/modules` (by default
 `~/.intentshell/modules`) and any directories in `INTENTSHELL_MODULE_PATH`
 (colon-separated, or semicolon-separated on Windows). `module path` prints the
