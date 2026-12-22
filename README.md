@@ -94,7 +94,7 @@ ish -c "files --json"          # one command
 
 What works natively: the language, pipelines and redirection, all builtins (including `files`, `procs`, `disk`, `env`, snapshots and `undo`), `explain`, `dry-run` and the safety layer, which also understands Windows commands (`del /s`, `rd /s /q`, `Remove-Item -Recurse`, `robocopy /mir`, `icacls`, `reg delete`, `iwr ... | iex`, ...). The offline intent planner works; live LLM providers use `curl.exe`, which ships with Windows 10 1803 and later.
 
-What differs: there are no Unix tools unless you install them (`ls`, `cat`, `grep` ... come with Git for Windows or MSYS2, or use the IntentShell builtins and PowerShell/cmd programs). Unix permission bits do not exist (only the read-only attribute is saved and restored by snapshots), and symlink creation needs Developer Mode or an elevated prompt. Native Windows support is new: please report problems.
+What differs: there are no Unix tools unless you install them (`ls`, `cat`, `grep` ... come with Git for Windows or MSYS2, or use the IntentShell builtins and PowerShell/cmd programs). Unix permission bits do not exist (only the read-only attribute is saved and restored by snapshots), and symlink creation needs Developer Mode or an elevated prompt. On Windows a backslash is a path separator, so `cd C:\Users\me` works; it only escapes characters that are special to the shell (space, quotes, `$`, `|`, `*`, ...), and globs use `/`. Native Windows support is new: please report problems.
 
 **WSL2:** install a distribution (`wsl --install -d Ubuntu`) and follow the Linux instructions, keeping projects on the Linux filesystem (`~/`) rather than `/mnt/c`.
 

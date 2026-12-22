@@ -265,6 +265,12 @@ fn lex_word(chars: &[char], i: &mut usize) -> Result<Word, LexError> {
                     *i += 2;
                     continue;
                 }
+                if !backslash_escapes(next) {
+                    // Windows path separator, e.g. C:\Users\me
+                    lit.push('\\');
+                    *i += 1;
+                    continue;
+                }
                 lit.push(next);
                 *i += 2;
             }
@@ -333,7 +339,13 @@ fn lex_double_quoted(chars: &[char], i: &mut usize) -> Result<Vec<WordPart>, Lex
         if c == '\\' && *i + 1 < chars.len() {
             let next = chars[*i + 1];
             match next {
-                '"' | '\\' | '$' | '`' => {
+                '"' | '$' | '`' => {
+                    lit.push(next);
+                    *i += 2;
+                    continue;
+                }
+                // On Windows a doubled backslash is kept as written (UNC paths).
+                '\\' if !cfg!(windows) => {
                     lit.push(next);
                     *i += 2;
                     continue;
@@ -556,4 +568,17 @@ pub fn needs_continuation(input: &str) -> bool {
             depth > 0
         }
     }
+}
+
+/// Does an unquoted backslash escape `next`? On Unix it always does. On
+/// Windows the backslash is a path separator, so it only escapes characters
+/// that are special to the shell.
+fn backslash_escapes(next: char) -> bool {
+    if !cfg!(windows) {
+        return true;
+    }
+    matches!(
+        next,
+        ' ' | '\t' | '"' | '\'' | '$' | '`' | '|' | '&' | ';' | '<' | '>' | '(' | ')' | '*' | '?' | '[' | ']' | '#'
+    )
 }
