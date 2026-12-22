@@ -199,6 +199,20 @@ pub fn cpu_utilisation(a: &[CpuTimes], b: &[CpuTimes]) -> Vec<(String, String)> 
         .collect()
 }
 
+/// macOS per-core ticks `[user, system, idle, nice]` as `/proc/stat`-style times: `cpuN` plus the `cpu` aggregate first.
+pub fn ticks_to_cpu_times(cores: &[[u64; 4]]) -> Vec<CpuTimes> {
+    let times = |name: String, t: [u64; 4]| CpuTimes { name, busy: t[0] + t[1] + t[3], total: t.iter().sum() };
+    let mut sum = [0u64; 4];
+    for c in cores {
+        for (s, v) in sum.iter_mut().zip(c) {
+            *s += v;
+        }
+    }
+    let mut out = vec![times("cpu".to_string(), sum)];
+    out.extend(cores.iter().enumerate().map(|(i, c)| times(format!("cpu{i}"), *c)));
+    out
+}
+
 /// Average of the `cpu MHz` lines of `/proc/cpuinfo`.
 pub fn parse_cpuinfo_mhz(text: &str) -> Option<f64> {
     let v: Vec<f64> = text
@@ -242,12 +256,26 @@ pub fn cpuperf_facts() -> Result<Kv, String> {
         return Ok(order_cpuperf(out));
     }
     if cfg!(target_os = "macos") {
-        let text = run_text("top", &["-l", "2", "-n", "0", "-s", "0"]).ok_or_else(|| "could not run top".to_string())?;
-        let (user, sys, idle) = parse_top_cpu_line(&text).ok_or_else(|| "could not parse top output".to_string())?;
-        out.push(kv("util_pct", pct_str(100.0 - idle)));
-        out.push(kv("user_pct", pct_str(user)));
-        out.push(kv("system_pct", pct_str(sys)));
-        out.push(kv("idle_pct", pct_str(idle)));
+        if let Some(a) = crate::sys::cpu_ticks_per_core() {
+            let ms = sleep_sample();
+            let b = crate::sys::cpu_ticks_per_core().unwrap_or_else(|| a.clone());
+            let util = cpu_utilisation(&ticks_to_cpu_times(&a), &ticks_to_cpu_times(&b));
+            if let Some((_, p)) = util.iter().find(|(n, _)| n == "cpu") {
+                out.push(kv("util_pct", p));
+            }
+            out.push(kv("sample_ms", ms));
+            for (n, p) in util.iter().filter(|(n, _)| n != "cpu") {
+                out.push(kv(&format!("{n}_pct"), p));
+            }
+        } else {
+            // Mach call failed: total only, from top
+            let text = run_text("top", &["-l", "2", "-n", "0", "-s", "0"]).ok_or_else(|| "could not run top".to_string())?;
+            let (user, sys, idle) = parse_top_cpu_line(&text).ok_or_else(|| "could not parse top output".to_string())?;
+            out.push(kv("util_pct", pct_str(100.0 - idle)));
+            out.push(kv("user_pct", pct_str(user)));
+            out.push(kv("system_pct", pct_str(sys)));
+            out.push(kv("idle_pct", pct_str(idle)));
+        }
         if let Some(p) = run_text("sysctl", &["-n", "hw.physicalcpu"]) {
             out.push(kv("physical_cores", p));
         }
@@ -464,6 +492,16 @@ mod tests {
         let u = cpu_utilisation(&a, &b);
         assert_eq!(u[0], ("cpu".to_string(), "50.0".to_string()));
         assert_eq!(u[1], ("cpu0".to_string(), "0.0".to_string()));
+    }
+
+    #[test]
+    fn macos_ticks_become_per_core_utilisation() {
+        let a = ticks_to_cpu_times(&[[10, 10, 80, 0], [0, 0, 100, 0]]);
+        let b = ticks_to_cpu_times(&[[30, 20, 150, 0], [0, 0, 200, 0]]);
+        let u = cpu_utilisation(&a, &b);
+        assert_eq!(u[0], ("cpu".to_string(), "15.0".to_string())); // 30 busy of 200
+        assert_eq!(u[1], ("cpu0".to_string(), "30.0".to_string()));
+        assert_eq!(u[2], ("cpu1".to_string(), "0.0".to_string()));
     }
 
     #[test]

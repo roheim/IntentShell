@@ -188,7 +188,7 @@ $ info all --json         # every provider
 | `procs` | `count`, `top_cpu_command`, `top_cpu_pid`, `top_cpu_pct` |
 | `disk` | `mount`, `filesystem`, `size`, `used`, `avail`, `use_pct`, `count` (the root file system) |
 | `disks` | `count`, `total_bytes`, `used_bytes`, `avail_bytes`, `used_pct`, then per mount `mountN_path`, `mountN_filesystem`, `mountN_size_bytes`, `mountN_used_bytes`, `mountN_avail_bytes`, `mountN_used_pct` |
-| `cpuperf` | `util_pct` (all cores), `cpuN_pct` per core, `sample_ms`, `freq_mhz`, `max_freq_mhz`; macOS: `user_pct`, `system_pct`, `idle_pct`, `physical_cores` (no per-core split) |
+| `cpuperf` | `util_pct` (all cores), `cpuN_pct` per core, `sample_ms`, `freq_mhz`, `max_freq_mhz`; macOS also `physical_cores` |
 | `diskio` | `read_bytes_per_sec`, `write_bytes_per_sec`, `total_bytes_per_sec`, `read_iops`, `write_iops`, `iops`, `read_latency_ms`, `write_latency_ms`, `busy_pct`, `devices`, `DEV_read_bytes_per_sec`, `DEV_write_bytes_per_sec`, `DEV_busy_pct`; macOS reports only `total_bytes_per_sec` and `iops` |
 | `network` | `interfaces`, `rx_bytes`, `tx_bytes`, `rx_bytes_per_sec`, `tx_bytes_per_sec`, `errors`, `names`, `listening_ports`, `listening_port_list`, per interface `IF_rx_bytes`, `IF_tx_bytes`, `IF_addr` |
 | `thermal` | `max_temp_c`, `sensors`, `fans`, per sensor `CHIP_LABEL_c`, per fan `CHIP_fanN_rpm`; macOS: `cpu_speed_limit_pct`, `throttled` |
@@ -220,8 +220,7 @@ $ info diskio --json      # throughput, IOPS and latency, per device too
 Providers that need a tool or hardware that is not there (`containers` without
 Docker or Podman, `gpu` without a GPU, `thermal` in most VMs) return an error,
 which `info all` prints and skips. On macOS `thermal` cannot read temperatures
-or fans without `sudo`, so it reports thermal throttling instead; `cpuperf`
-has no per-core split; `diskio` has no read/write split. On Windows `thermal`
+or fans without `sudo`, so it reports thermal throttling instead, and `diskio` has no read/write split. On Windows `thermal`
 needs administrator rights, `updates` reports only `reboot_required`, and
 `logins` has no failed-login count. `updates` reads the package manager's local
 cache and never touches the network, so the count is as fresh as the last
