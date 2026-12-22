@@ -43,6 +43,8 @@ IntentShell combines seamless POSIX/Unix command passthrough with a built-in saf
 
 - **Modules, Hooks and System Info (`module`, `hook`, `info`)**
   - Modules are plain `ish` scripts kept in `~/.local/share/ish/modules/` (macOS also `~/Library/Application Support/ish/modules/`, Windows `%LOCALAPPDATA%\ish\modules\`) or system-wide in `/usr/local/share/ish/modules/` (`%ProgramFiles%\ish\modules\`): `module new NAME`, `module load NAME`, `module enable NAME` (load at startup), `module unload NAME`. They run with your privileges like `~/.ishrc`; nothing is downloaded, nothing loads unless enabled, per user (`module enable`, `module load` in your rc) or system-wide (`/etc/ish/modules.enabled`, `/etc/ish/config.intentshell`). See the safety notes in the docs.
+  - A bundled `nginx` module (`modules/nginx/`, copy it into a module directory) manages NGINX: `ngx start|stop|restart|status|health`, `ngx add|edit|rm|enable|disable DOMAIN` from static/proxy/redirect/load-balancer templates, Let's Encrypt via certbot, per-domain log summaries, a security audit, rate limiting and IP blocking. Every change is tested with `nginx -t` and rolled back on failure; `--dry-run` previews it. See `docs/src/nginx.md`.
+  - `modules/apache/module.ish` manages Apache HTTPD 2.4 (service, virtual hosts, Let's Encrypt, logs, health check): copy it into a module directory and run `apache help`. See [docs/src/apache.md](docs/src/apache.md).
   - Hooks let modules react to the core: `hook add chdir my_fn` (events: `startup`, `prompt`, `preexec`, `postexec`, `chdir`, `exit`).
   - `info` reads system facts (`os`, `cpu`, `memory`, `load`, `uptime`, `procs`, `disk`) as a table, `--json`, or one bare value (`info memory.used_pct`); modules add providers with `info register`.
 
@@ -150,6 +152,17 @@ sudo pacman -U dist/arch/pkgs/intentshell-*.pkg.tar.zst
 
 Built in an `archlinux` container with `makepkg`; installs the man pages and registers the shell in `/etc/shells`. See
 [`packaging/arch/README.md`](packaging/arch/README.md) for details.
+
+### Install a module package
+
+Each module (`modules/<name>/`, such as `nginx` and `apache`) is packaged separately as `ish-module-<name>`, so you only install the ones you want:
+
+```bash
+./build.sh modules                    # deb, rpm, arch and macOS packages for every module -> dist/modules/
+sudo apt install ./dist/modules/deb/ish-module-nginx_*_all.deb    # or dnf/zypper/pacman -U, or sudo tar -xzf ...-macos.tar.gz -C /usr/local
+```
+
+The packages depend on `intentshell`, install into the system module directory and do not enable anything; run `module enable nginx` in ish. A new directory under `modules/` is picked up automatically. See [`packaging/modules/README.md`](packaging/modules/README.md).
 
 ### Documentation
 

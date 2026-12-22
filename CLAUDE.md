@@ -44,6 +44,8 @@ Input flows: **lexer → parser (AST) → exec**, with expansion, risk, and snap
 - `intent.rs`: `?` goal / natural-language planning. `plan_offline` is a deterministic planner that must keep working with no network; live LLM providers (OpenAI, Anthropic, Ollama, custom URL) are selected via `INTENTSHELL_LLM_*` and keys like `OPENAI_API_KEY`. `looks_like_natural_language` decides auto-detection.
 - REPL UI: `editor.rs` (raw-mode termios line editor, keybindings, ghost suggestions, Ctrl+R), `highlight.rs`, `complete.rs`, `history.rs`, `ansi.rs` (honors `NO_COLOR`).
 
+- Module packaging: `packaging/modules/build-modules.sh` (driven by `./build.sh modules*`) builds one `ish-module-<name>` package per directory under `modules/` (deb, noarch rpm, Arch, macOS tarball/pkg, AUR files), reading name/version/description from `module.ish` headers; no per-module packaging files. `verify.sh` install-tests them in containers.
+
 ## Conventions
 
 - Errors from the evaluator are printed with the `intentshell:` prefix and return an `i32` exit status; status codes (2 for parse errors, 127 for missing script) mirror shell conventions.
