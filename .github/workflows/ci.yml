@@ -19,6 +19,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release --locked
       - run: cargo test --locked
+      - name: Smoke test the Windows binary
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $out = ./target/release/ish.exe -c "echo hello"
+          if ($out -ne "hello") { throw "echo: got '$out'" }
+          ./target/release/ish.exe -c "files --json" | ConvertFrom-Json | Out-Null
+          $e = ./target/release/ish.exe --explain "del /s /q build" | Out-String
+          if ($e -notmatch "DANGEROUS") { throw "explain did not flag del /s /q" }
+          $d = ./target/release/ish.exe -c "echo a | files --json" | Out-String
+          ./target/release/ish.exe -c "procs --json" | ConvertFrom-Json | Out-Null
+          ./target/release/ish.exe -c "disk --json" | ConvertFrom-Json | Out-Null
 
   windows-package:
     name: Windows zip package
