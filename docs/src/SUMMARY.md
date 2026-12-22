@@ -20,7 +20,11 @@
 - [Builtin commands](builtins.md)
 - [Structured tables and JSON](tables.md)
 - [Modules, hooks and system info](modules.md)
+<<<<<<< HEAD
   - [The nginx module](nginx.md)
+=======
+  - [Apache HTTPD module](apache.md)
+>>>>>>> origin/claude/project-thread-3rldlp
 - [Differences from POSIX sh](limitations.md)
 
 # Safety and intent
