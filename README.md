@@ -156,6 +156,17 @@ sudo pacman -U dist/arch/pkgs/intentshell-*.pkg.tar.zst
 Built in an `archlinux` container with `makepkg`; installs the man pages and registers the shell in `/etc/shells`. See
 [`packaging/arch/README.md`](packaging/arch/README.md) for details.
 
+### Install a module package
+
+Each module (`modules/<name>/`, such as `nginx` and `apache`) is packaged separately as `ish-module-<name>`, so you only install the ones you want:
+
+```bash
+./build.sh modules                    # deb, rpm, arch and macOS packages for every module -> dist/modules/
+sudo apt install ./dist/modules/deb/ish-module-nginx_*_all.deb    # or dnf/zypper/pacman -U, or sudo tar -xzf ...-macos.tar.gz -C /usr/local
+```
+
+The packages depend on `intentshell`, install into the system module directory and do not enable anything; run `module enable nginx` in ish. A new directory under `modules/` is picked up automatically. See [`packaging/modules/README.md`](packaging/modules/README.md).
+
 ### Documentation
 
 - **Web docs** (mdBook sources in [`docs/`](docs/src/SUMMARY.md)): install, getting started, the language, builtins, configuration, safety and snapshots, and building from source. Build them with `mdbook build docs` (output in `docs/book/`) or read the Markdown directly.

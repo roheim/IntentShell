@@ -109,6 +109,24 @@ $ sudo pacman -U dist/arch/pkgs/intentshell-*.pkg.tar.zst
 runs as an unprivileged user in the container. Override the image with
 `ISH_ARCH_IMAGE`. Details: `packaging/arch/README.md`.
 
+## Module packages
+
+Every directory under `modules/` is packaged on its own as `ish-module-<name>`
+(deb, noarch rpm, Arch, and a macOS tarball or `.pkg`). They depend on
+`intentshell`, install into the system module directory (`/usr/lib/ish/modules`
+on Linux, `/usr/local/share/ish/modules` on macOS) and do not enable the module.
+
+```console
+$ ./build.sh modules                              # all formats, into dist/modules/
+$ packaging/modules/build-modules.sh --format deb nginx
+$ packaging/modules/verify.sh                     # build and install-test in distro containers
+```
+
+The set of modules comes from the directory listing and each package's name,
+version and description from the `# version:` and `# description:` header lines
+of `module.ish`, so a new module needs no packaging changes. Details:
+`packaging/modules/README.md`.
+
 ## Continuous integration
 
 `packaging/rpm/github-workflow.yml.example`,
