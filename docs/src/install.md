@@ -9,12 +9,31 @@ All packages install the man pages too (see [Man pages](man-pages.md)).
 | Fedora, RHEL, Rocky, AlmaLinux, CentOS Stream | [RPM](#fedora-rhel-and-suse-rpm) |
 | SLES, openSUSE Leap, Tumbleweed | [RPM](#fedora-rhel-and-suse-rpm) |
 | Debian, Ubuntu, Linux Mint, LMDE | [DEB](#debian-ubuntu-and-linux-mint-deb) |
+| Windows 10/11 | [Zip](#windows) (native) or WSL2 with a Linux package |
 | Anything else with Rust | [From source](building.md) |
 
 The packages are built by the scripts in this repository (`build.sh`,
 `packaging/rpm/build-rpm.sh`, `packaging/deb/build-deb.sh`). Builds are
 described in [Building from source](building.md). The commands below use the
 file names those scripts produce.
+
+## Windows
+
+`powershell -ExecutionPolicy Bypass -File .\build-windows.ps1` on a machine with
+Rust installed writes `dist\windows\ish-<version>-windows-<arch>.zip`, which
+holds `ish.exe`, the licence and the README (the CI workflow publishes the same
+zip as a build artifact). Unzip it somewhere and add that folder to `PATH`.
+
+```powershell
+Expand-Archive ish-0.2.0-windows-x86_64.zip -DestinationPath $env:LOCALAPPDATA\ish
+[Environment]::SetEnvironmentVariable("Path", "$env:Path;$env:LOCALAPPDATA\ish\ish-0.2.0-windows-x86_64", "User")
+```
+
+Differences from Linux and macOS: Unix tools such as `ls` and `grep` are not
+installed by default, Unix permission bits are not saved by snapshots (only the
+read-only attribute), and symbolic links need Developer Mode. The safety layer
+recognises Windows commands such as `del`, `rd /s`, `Remove-Item`, `robocopy`
+and `reg delete`. You can also run the Linux package inside WSL2.
 
 ## macOS
 

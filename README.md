@@ -80,24 +80,23 @@ ish --version                 # Show version
 
 Artifacts go to `dist/`. The macOS tarball contains `ish`, the license, the README and `man/man{1,5,7}/`; copy the pages into a directory on your `MANPATH` (for example `/usr/local/share/man`) to use `man ish`. macOS builds natively and needs Rust; the RPM and deb targets need Docker and a committed tree.
 
-### Windows (via WSL2)
+### Windows
 
-IntentShell has no native Windows build: it relies on POSIX terminal, pipe and signal APIs. It runs unchanged inside WSL2, which gives you a real Linux environment on Windows 10/11.
+IntentShell runs natively on Windows 10 and 11 (Windows Terminal recommended) and unchanged inside WSL2.
+
+**Native:** download the `ish-<version>-windows-x86_64.zip` build (or build it yourself, see below), unzip it, and put the folder on your `PATH`.
 
 ```powershell
-wsl --install -d Ubuntu          # one-time, from an administrator PowerShell
+.\build-windows.ps1            # needs Rust; writes dist\windows\ish-<version>-windows-<arch>.zip
+ish                            # interactive shell
+ish -c "files --json"          # one command
 ```
 
-Then, inside the Ubuntu shell:
+What works natively: the language, pipelines and redirection, all builtins (including `files`, `procs`, `disk`, `env`, snapshots and `undo`), `explain`, `dry-run` and the safety layer, which also understands Windows commands (`del /s`, `rd /s /q`, `Remove-Item -Recurse`, `robocopy /mir`, `icacls`, `reg delete`, `iwr ... | iex`, ...). The offline intent planner works; live LLM providers use `curl.exe`, which ships with Windows 10 1803 and later.
 
-```bash
-sudo apt install -y build-essential curl git
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-git clone https://github.com/roheim/IntentShell.git && cd IntentShell
-cargo build --release && ./target/release/ish
-```
+What differs: there are no Unix tools unless you install them (`ls`, `cat`, `grep` ... come with Git for Windows or MSYS2, or use the IntentShell builtins and PowerShell/cmd programs). Unix permission bits do not exist (only the read-only attribute is saved and restored by snapshots), and symlink creation needs Developer Mode or an elevated prompt. Native Windows support is new: please report problems.
 
-Tips: keep your projects on the Linux filesystem (`~/`) rather than `/mnt/c`, which is much slower and does not preserve Unix permissions, so snapshots and `undo` are more reliable there. Windows Terminal gives the best line-editing experience. A native port is possible but not planned yet.
+**WSL2:** install a distribution (`wsl --install -d Ubuntu`) and follow the Linux instructions, keeping projects on the Linux filesystem (`~/`) rather than `/mnt/c`.
 
 ### Install from RPM (Fedora 44, RHEL-family, SUSE)
 

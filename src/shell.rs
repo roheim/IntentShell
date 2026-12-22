@@ -271,7 +271,7 @@ impl Shell {
 
 pub fn is_executable(path: &std::path::Path) -> bool {
     match std::fs::metadata(path) {
-        Ok(meta) => meta.is_file() && crate::sys::is_executable_meta(&meta),
+        Ok(meta) => crate::sys::is_executable(path, &meta),
         Err(_) => false,
     }
 }

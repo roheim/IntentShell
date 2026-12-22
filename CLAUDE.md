@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-IntentShell is a POSIX-ish interactive shell for macOS/Linux written in Rust (edition 2021, no async). The library crate is `intentshell` (`src/lib.rs`) and the binary is `ish` (`src/main.rs`). Dependencies are only `libc`, `serde`, and `serde_json`; the line editor, SHA-256, and HTTP-free offline planner are all hand-rolled, so prefer extending existing modules over adding crates. Unix-only: all `libc` / `std::os::unix` use lives in `src/sys` (the platform layer), and stdout/stderr/stdin routing for builtins goes through `src/ioctx.rs` (`outln!`, `errln!`, scoped redirects) rather than `dup2`.
+IntentShell is a POSIX-ish interactive shell for macOS/Linux written in Rust (edition 2021, no async). The library crate is `intentshell` (`src/lib.rs`) and the binary is `ish` (`src/main.rs`). Dependencies are only `libc`, `serde`, and `serde_json`; the line editor, SHA-256, and HTTP-free offline planner are all hand-rolled, so prefer extending existing modules over adding crates. Runs on Linux, macOS and native Windows: all `libc` / `std::os::unix` use lives in `src/sys` (the platform layer, with `unix.rs` and `windows.rs` backends; the Windows one declares its few kernel32 calls itself), and stdout/stderr/stdin routing for builtins goes through `src/ioctx.rs` (`outln!`, `errln!`, scoped redirects) rather than `dup2`.
 
 ## Commands
 

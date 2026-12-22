@@ -117,10 +117,18 @@ pub fn file_mode(meta: &Metadata) -> Option<u32> {
     Some(meta.permissions().mode())
 }
 
-/// Is the file marked executable?
-pub fn is_executable_meta(meta: &Metadata) -> bool {
-    meta.permissions().mode() & 0o111 != 0
+/// Is this an executable file? (`meta` is the metadata of `path`.)
+pub fn is_executable(_path: &Path, meta: &Metadata) -> bool {
+    meta.is_file() && meta.permissions().mode() & 0o111 != 0
 }
+
+/// Permission bits as shown by `files` (octal on Unix).
+pub fn mode_display(meta: &Metadata) -> String {
+    format!("{:03o}", meta.permissions().mode() & 0o777)
+}
+
+/// One-time terminal setup at startup (nothing to do on Unix).
+pub fn init_terminal() {}
 
 /// Set Unix permission bits.
 pub fn set_file_mode(path: &Path, mode: u32) -> io::Result<()> {

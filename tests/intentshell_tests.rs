@@ -163,6 +163,7 @@ fn snapshot_and_undo_restore_deleted_and_overwritten_files() {
     shell.snapshots.restore_tx(&snap.id, false).unwrap();
 
     assert_eq!(fs::read(&file_a).unwrap(), b"original content 123");
+    #[cfg(unix)]
     assert_eq!(
         intentshell::sys::file_mode(&fs::metadata(&file_b).unwrap()).unwrap() & 0o777,
         0o755
@@ -188,6 +189,7 @@ fn dryrun_never_deletes_files() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "needs Unix tools such as sh, cat, grep")]
 fn eval_script_executes_vars_funcs_loops_and_undo() {
     let work = make_temp_dir("eval");
     let home = make_temp_dir("eval-home");
@@ -230,6 +232,7 @@ fn eval_script_executes_vars_funcs_loops_and_undo() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "needs Unix tools such as sh, cat, grep")]
 fn binary_cli_smoke_tests() {
     let bin = env!("CARGO_BIN_EXE_ish");
 
@@ -349,6 +352,7 @@ fn ish_c(home: &std::path::Path, cwd: &std::path::Path, script: &str) -> String 
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "needs Unix tools such as sh, cat, grep")]
 fn redirects_and_pipes_route_through_logical_streams() {
     let home = make_temp_dir("io-home");
     let work = make_temp_dir("io-work");

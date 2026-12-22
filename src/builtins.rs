@@ -357,7 +357,7 @@ fn eval_test(args: &[String]) -> bool {
             "-s" => fs::metadata(&args[1]).map(|m| m.len() > 0).unwrap_or(false),
             "-L" => fs::symlink_metadata(&args[1]).map(|m| m.file_type().is_symlink()).unwrap_or(false),
             "-x" => fs::metadata(&args[1])
-                .map(|m| sys::is_executable_meta(&m))
+                .map(|m| sys::is_executable(std::path::Path::new(&args[1]), &m))
                 .unwrap_or(false),
             _ => false,
         },
@@ -798,12 +798,12 @@ fn cmd_files(args: &[String]) -> i32 {
             paint(&format!("{name}/"), &format!("{BOLD}{BRIGHT_CYAN}"))
         } else if ft.is_symlink() {
             paint(&name, MAGENTA)
-        } else if sys::is_executable_meta(&meta) {
+        } else if sys::is_executable(&entry.path(), &meta) {
             paint(&name, BRIGHT_GREEN)
         } else {
             name.clone()
         };
-        let mode = format!("{:03o}", sys::file_mode(&meta).unwrap_or(0) & 0o777);
+        let mode = sys::mode_display(&meta);
         let size = if ft.is_dir() { "-".to_string() } else { format_bytes(meta.len()) };
         let mtime = meta
             .modified()

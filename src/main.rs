@@ -12,6 +12,7 @@ use intentshell::lexer::needs_continuation;
 use intentshell::shell::Shell;
 
 fn main() {
+    intentshell::sys::init_terminal();
     init_color();
     let args: Vec<String> = env::args().collect();
 

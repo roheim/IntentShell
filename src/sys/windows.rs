@@ -1,0 +1,231 @@
+//! Windows backend for the platform layer.
+//!
+//! Only a handful of kernel32 functions are needed, so they are declared
+//! here directly instead of pulling in a bindings crate.
+
+use std::ffi::c_void;
+use std::fs::{self, File, Metadata};
+use std::io;
+use std::os::windows::io::{AsHandle, FromRawHandle, RawHandle};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus, Stdio};
+
+type Handle = *mut c_void;
+type Bool = i32;
+type Dword = u32;
+
+const STD_INPUT_HANDLE: Dword = -10i32 as Dword;
+const STD_OUTPUT_HANDLE: Dword = -11i32 as Dword;
+
+const ENABLE_PROCESSED_INPUT: Dword = 0x0001;
+const ENABLE_LINE_INPUT: Dword = 0x0002;
+const ENABLE_ECHO_INPUT: Dword = 0x0004;
+const ENABLE_VIRTUAL_TERMINAL_INPUT: Dword = 0x0200;
+const ENABLE_PROCESSED_OUTPUT: Dword = 0x0001;
+const ENABLE_VIRTUAL_TERMINAL_PROCESSING: Dword = 0x0004;
+
+const CTRL_C_EVENT: Dword = 0;
+const CTRL_BREAK_EVENT: Dword = 1;
+const CP_UTF8: u32 = 65001;
+
+type HandlerRoutine = unsafe extern "system" fn(Dword) -> Bool;
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetStdHandle(which: Dword) -> Handle;
+    fn GetConsoleMode(h: Handle, mode: *mut Dword) -> Bool;
+    fn SetConsoleMode(h: Handle, mode: Dword) -> Bool;
+    fn SetConsoleCtrlHandler(handler: Option<HandlerRoutine>, add: Bool) -> Bool;
+    fn SetConsoleOutputCP(cp: u32) -> Bool;
+    fn SetConsoleCP(cp: u32) -> Bool;
+    fn CreatePipe(read: *mut Handle, write: *mut Handle, attrs: *mut c_void, size: Dword) -> Bool;
+}
+
+// ---- pipes and standard streams ---------------------------------------------
+
+/// Create an anonymous pipe: `(read end, write end)`. The handles are not
+/// inheritable; the standard library makes a handle inheritable when it is
+/// passed to a child through `Stdio`.
+pub fn pipe_pair() -> io::Result<(File, File)> {
+    let mut r: Handle = std::ptr::null_mut();
+    let mut w: Handle = std::ptr::null_mut();
+    let ok = unsafe { CreatePipe(&mut r, &mut w, std::ptr::null_mut(), 0) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    unsafe { Ok((File::from_raw_handle(r as RawHandle), File::from_raw_handle(w as RawHandle))) }
+}
+
+/// A `Stdio` that refers to this process's real stdout (used for `2>&1`
+/// when stdout itself is not redirected).
+pub fn stdout_stdio() -> io::Result<Stdio> {
+    Ok(Stdio::from(io::stdout().as_handle().try_clone_to_owned()?))
+}
+
+// ---- terminal ---------------------------------------------------------------
+
+fn get_mode(h: Handle) -> Option<Dword> {
+    let mut m: Dword = 0;
+    if unsafe { GetConsoleMode(h, &mut m) } != 0 {
+        Some(m)
+    } else {
+        None
+    }
+}
+
+/// One-time terminal setup: UTF-8 code page and ANSI escape processing for
+/// colored output.
+pub fn init_terminal() {
+    unsafe {
+        SetConsoleOutputCP(CP_UTF8);
+        SetConsoleCP(CP_UTF8);
+        let out = GetStdHandle(STD_OUTPUT_HANDLE);
+        if let Some(m) = get_mode(out) {
+            SetConsoleMode(out, m | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+        }
+    }
+}
+
+/// Puts the console into raw VT mode and restores the previous modes on drop.
+pub struct RawModeGuard {
+    stdin: Handle,
+    stdout: Handle,
+    orig_in: Dword,
+    orig_out: Option<Dword>,
+}
+
+impl RawModeGuard {
+    pub fn enter() -> io::Result<Self> {
+        unsafe {
+            let stdin = GetStdHandle(STD_INPUT_HANDLE);
+            let stdout = GetStdHandle(STD_OUTPUT_HANDLE);
+            let orig_in = get_mode(stdin).ok_or_else(io::Error::last_os_error)?;
+            let raw_in = (orig_in & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT))
+                | ENABLE_VIRTUAL_TERMINAL_INPUT;
+            if SetConsoleMode(stdin, raw_in) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let orig_out = get_mode(stdout);
+            if let Some(m) = orig_out {
+                SetConsoleMode(stdout, m | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+            }
+            Ok(Self { stdin, stdout, orig_in, orig_out })
+        }
+    }
+}
+
+impl Drop for RawModeGuard {
+    fn drop(&mut self) {
+        unsafe {
+            SetConsoleMode(self.stdin, self.orig_in);
+            if let Some(m) = self.orig_out {
+                SetConsoleMode(self.stdout, m);
+            }
+        }
+    }
+}
+
+// ---- signals and processes --------------------------------------------------
+
+unsafe extern "system" fn ctrl_handler(event: Dword) -> Bool {
+    // Swallow Ctrl-C / Ctrl-Break in the shell itself; the foreground child
+    // sharing the console still receives the event and terminates.
+    (event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT) as Bool
+}
+
+/// Keep Ctrl-C from terminating the shell.
+pub fn ignore_sigint_in_shell() {
+    unsafe {
+        SetConsoleCtrlHandler(Some(ctrl_handler), 1);
+    }
+}
+
+/// Children keep the default Ctrl-C behaviour (a console handler is not
+/// inherited), so nothing to do.
+pub fn restore_sigint_in_child(_command: &mut Command) {}
+
+/// Shell-style exit code.
+pub fn exit_status_code(status: ExitStatus) -> i32 {
+    status.code().unwrap_or(1)
+}
+
+// ---- file permissions and symlinks -----------------------------------------
+
+/// Windows has no Unix permission bits.
+pub fn file_mode(_meta: &Metadata) -> Option<u32> {
+    None
+}
+
+/// Is this an executable file? Decided by extension against `PATHEXT`.
+pub fn is_executable(path: &Path, meta: &Metadata) -> bool {
+    if !meta.is_file() {
+        return false;
+    }
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    let ext = format!(".{}", ext.to_ascii_lowercase());
+    pathext().iter().any(|e| e.eq_ignore_ascii_case(&ext))
+}
+
+/// `rw` or `r-` depending on the read-only attribute.
+pub fn mode_display(meta: &Metadata) -> String {
+    if meta.permissions().readonly() { "r-" } else { "rw" }.to_string()
+}
+
+/// Apply the read-only attribute from Unix-style mode bits.
+pub fn set_file_mode(path: &Path, mode: u32) -> io::Result<()> {
+    let mut perms = fs::metadata(path)?.permissions();
+    perms.set_readonly(mode & 0o200 == 0);
+    fs::set_permissions(path, perms)
+}
+
+/// Create a symbolic link at `link` pointing to `target` (needs Developer
+/// Mode or an elevated prompt).
+pub fn symlink(target: &str, link: &Path) -> io::Result<()> {
+    let resolved = link.parent().map(|p| p.join(target)).unwrap_or_else(|| PathBuf::from(target));
+    if resolved.is_dir() {
+        std::os::windows::fs::symlink_dir(target, link)
+    } else {
+        std::os::windows::fs::symlink_file(target, link)
+    }
+}
+
+// ---- paths and environment --------------------------------------------------
+
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+}
+
+/// The root of the current drive.
+pub fn root_dir() -> PathBuf {
+    std::env::current_dir()
+        .ok()
+        .and_then(|d| d.ancestors().last().map(|p| p.to_path_buf()))
+        .unwrap_or_else(|| PathBuf::from("C:\\"))
+}
+
+pub fn is_path_like(word: &str) -> bool {
+    word.contains('/') || word.contains('\\')
+}
+
+fn pathext() -> Vec<String> {
+    match std::env::var("PATHEXT") {
+        Ok(v) if !v.is_empty() => v.split(';').filter(|s| !s.is_empty()).map(|s| s.to_ascii_lowercase()).collect(),
+        _ => vec![".com".into(), ".exe".into(), ".bat".into(), ".cmd".into()],
+    }
+}
+
+/// File names to try for command `cmd` in PATH directory `dir`: the name as
+/// given, then with each `PATHEXT` extension appended.
+pub fn executable_candidates(dir: &Path, cmd: &str) -> Vec<PathBuf> {
+    let mut v = vec![dir.join(cmd)];
+    if Path::new(cmd).extension().is_none() {
+        for ext in pathext() {
+            v.push(dir.join(format!("{cmd}{ext}")));
+        }
+    }
+    v
+}

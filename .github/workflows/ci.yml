@@ -13,9 +13,24 @@ jobs:
       fail-fast: false
       matrix:
         # ubuntu-latest is also the closest stand-in for WSL2 (Ubuntu) users.
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release --locked
       - run: cargo test --locked
+
+  windows-package:
+    name: Windows zip package
+    runs-on: windows-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build zip
+        shell: pwsh
+        run: ./build-windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ish-windows
+          path: dist/windows/*.zip
