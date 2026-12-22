@@ -11,18 +11,41 @@ To make a builtin-based setting permanent, put the command in a startup file.
 
 ## Startup files
 
-Before the first command of every run (`ish`, `ish -c`, `ish script`, piped
-input), `ish` runs these files in order, if they exist:
+Before the first command, `ish` runs these files in this order, if they exist:
 
-1. `~/.intentshellrc`
-2. `$INTENTSHELL_HOME/config.intentshell` (by default
-   `~/.intentshell/config.intentshell`)
+| Order | File | Runs for |
+|---|---|---|
+| 1 | `~/.intentshellrc` (older name, still read) | every run |
+| 2 | `$INTENTSHELL_HOME/config.intentshell` (by default `~/.intentshell/config.intentshell`) | every run |
+| 3 | `~/.ish_profile` | interactive login shells |
+| 4 | `~/.ishrc`, or if that does not exist `$XDG_CONFIG_HOME/ish/ishrc` (by default `~/.config/ish/ishrc`) | interactive shells |
 
-They are not read for `--explain` and `--dry-run`. A missing file is ignored.
-An error inside one is reported but does not stop the shell.
+A later file wins, so `~/.ishrc` can override anything set earlier. "Every run"
+means the interactive shell, `ish -c`, `ish script` and piped input. A login
+shell is one started with `--login` / `-l`, or by `login` or a terminal that
+prefixes its name with `-`. On Windows `~` is `%USERPROFILE%`.
 
-Because startup files also run before scripts and `ish -c`, anything they print
-shows up in the output of those too. Silence noisy builtins with
+Put aliases, helper functions and other things you only want while
+typing into `~/.ishrc`. Put settings that scripts should also see into
+`config.intentshell`.
+
+Three flags change this. They must come before `-c` or the script name:
+
+| Flag | Effect |
+|---|---|
+| `--norc` | Read no startup files at all. |
+| `--rcfile FILE` | Run `FILE` in place of `~/.ishrc` and the XDG file. Because you asked for it, it also runs for `-c`, scripts and piped input. |
+| `--login`, `-l` | Act as a login shell (adds `~/.ish_profile` when interactive). |
+
+The `rc` builtin lists every file that was considered and whether it was loaded
+(`rc --json` for scripts).
+
+Startup files are not read for `--explain` and `--dry-run`. A missing file is
+ignored (except one named with `--rcfile`, which is reported). An error inside
+one is reported but does not stop the shell.
+
+Because the "every run" files also run before scripts and `ish -c`, anything
+they print shows up in the output of those too. Silence noisy builtins with
 `> /dev/null`:
 
 ```ish
@@ -69,8 +92,8 @@ end
 | `OLLAMA_HOST` | Base URL of an Ollama server. | `http://127.0.0.1:11434` when the `ollama` provider is chosen |
 | `NO_COLOR` | If set, never use colors. Colors are also off when output is not a terminal. | unset |
 
-`HOME` (for `~`, the default state directory and `.intentshellrc`) and `PATH`
-are read as usual.
+`HOME` (for `~`, the default state directory and the startup files; `USERPROFILE`
+on Windows), `XDG_CONFIG_HOME` (for `ish/ishrc`) and `PATH` are read as usual.
 
 > **Keys and custom URLs.** With `INTENTSHELL_LLM_URL` set, the `auto` provider
 > uses it first and sends `OPENAI_API_KEY` to it as a bearer token. Only point

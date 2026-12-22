@@ -21,26 +21,64 @@ which change a setting for the running shell.
 .PP
 To make a builtin-based setting permanent, put the command into a startup file.
 .SH STARTUP FILES
-When
+Before the first command,
 .B ish
-starts to run a
-.B \-c
-command, a script, input piped to it, or the interactive shell, it runs these
-files in this order if they exist and are regular files:
+runs, in this order, those of the following files that exist and are regular
+files:
 .TP
 .I $HOME/.intentshellrc
-.TQ
+The older name, still read.
+Every run.
+.TP
 .I $INTENTSHELL_HOME/config.intentshell
-.PP
+Every run.
 .I INTENTSHELL_HOME
 defaults to
 .IR $HOME/.intentshell .
+.TP
+.I $HOME/.ish_profile
+Interactive login shells only.
+.TP
+.I $HOME/.ishrc
+Interactive shells only.
+If it does not exist,
+.I $XDG_CONFIG_HOME/ish/ishrc
+is run instead
+.RI "(" XDG_CONFIG_HOME
+defaults to
+.IR $HOME/.config ).
+.PP
+\(lqEvery run\(rq means the interactive shell,
+.BR "ish \-c" ,
+scripts and piped input.
+A later file wins.
+A login shell is one started with
+.B \-\-login
+or
+.BR \-l ,
+or with a name beginning with
+.BR \- .
+On Windows the home directory is
+.BR %USERPROFILE% .
+.PP
+.B \-\-norc
+reads no startup files.
+.BI \-\-rcfile " file"
+runs
+.I file
+in place of
+.I .ishrc
+and the XDG file, in every kind of run.
+The
+.B rc
+builtin shows which files were considered and loaded.
 The startup files are not read for
 .B \-\-explain
 and
-.BR \-\-dry\-run ,
-and a missing or unreadable file is ignored silently.
-Errors inside them are reported but do not stop the shell.
+.BR \-\-dry\-run .
+A missing file is ignored, except one named with
+.BR \-\-rcfile .
+Errors inside a file are reported but do not stop the shell.
 .PP
 The files are plain
 .B ish
@@ -171,8 +209,12 @@ Colors are also off when standard output is not a terminal.
 .B HOME
 Used for
 .BR ~ ,
-for the default state directory and for
-.IR .intentshellrc .
+for the default state directory and for the startup files.
+.TP
+.B XDG_CONFIG_HOME
+Directory searched for
+.IR ish/ishrc .
+Only an absolute path is used.
 .TP
 .B PATH
 Used to find programs and for completion.
@@ -192,6 +234,14 @@ Startup script.
 .TP
 .I $HOME/.intentshellrc
 Startup script, run before the one above.
+.TP
+.I $HOME/.ish_profile
+Startup script for interactive login shells.
+.TP
+.I $HOME/.ishrc
+.TQ
+.I $XDG_CONFIG_HOME/ish/ishrc
+Startup script for interactive shells.
 .TP
 .I $INTENTSHELL_HOME/history
 Command history.

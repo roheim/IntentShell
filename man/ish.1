@@ -6,6 +6,11 @@ ish \- intent-aware, snapshot-safe shell for macOS and Linux
 .SH SYNOPSIS
 .B ish
 .br
+.RB [ \-\-norc ]
+.RB [ \-\-rcfile
+.IR file ]
+.RB [ \-l ]
+.br
 .B ish \-c
 .I command
 .RI [ name
@@ -71,9 +76,30 @@ See
 .BR ish\-language (7)
 for the exact language.
 .SH OPTIONS
-Only the first argument is examined.
+The startup-file options
+.BR \-\-norc ,
+.B \-\-rcfile
+and
+.B \-\-login
+may come first, in any order.
+After them only the first argument is examined.
 Anything that is not one of the options below is taken to be the name of a
 script file.
+.TP
+.B \-\-norc
+Read no startup files.
+.TP
+.BI \-\-rcfile " file"
+Run
+.I file
+in place of
+.IR ~/.ishrc ,
+also for
+.BR \-c ,
+scripts and piped input.
+.TP
+.BR \-l ", " \-\-login
+Act as a login shell.
 .TP
 .BR \-v ", " \-\-version
 Print the version, for example
@@ -179,6 +205,15 @@ runs, in this order, those of the following files that exist:
 .I $INTENTSHELL_HOME/config.intentshell
 (default
 .IR ~/.intentshell/config.intentshell )
+.TP
+.I $HOME/.ish_profile
+Interactive login shells only.
+.TP
+.I $HOME/.ishrc
+Interactive shells only; if absent,
+.I $XDG_CONFIG_HOME/ish/ishrc
+(default
+.IR ~/.config/ish/ishrc ).
 .PP
 They are ordinary
 .B ish
@@ -281,6 +316,12 @@ holds one JSON record per transaction.
 .I ~/.intentshell/config.intentshell
 .TQ
 .I ~/.intentshellrc
+.TQ
+.I ~/.ish_profile
+.TQ
+.I ~/.ishrc
+.TQ
+.I ~/.config/ish/ishrc
 Startup files.
 .SH EXAMPLES
 Run a command string and print a table as JSON:

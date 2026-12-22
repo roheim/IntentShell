@@ -89,6 +89,8 @@ pub struct Shell {
     pub last_command: String,
     pub prev_dir: Option<PathBuf>,
     pub script_name: String,
+    /// Startup files considered by the last `load_rc` (shown by the `rc` builtin).
+    pub rc_report: Vec<crate::rc::RcEntry>,
 }
 
 impl Shell {
@@ -123,6 +125,7 @@ impl Shell {
             last_command: String::new(),
             prev_dir: None,
             script_name: "intentshell".to_string(),
+            rc_report: Vec::new(),
         };
 
         // Friendly default aliases
@@ -133,18 +136,13 @@ impl Shell {
         shell
     }
 
+    /// Load startup files with the default options (see `crate::rc`).
     pub fn load_rc(&mut self) {
-        let candidates = [
-            crate::sys::home_dir().map(|h| h.join(".intentshellrc")),
-            Some(self.intentshell_home.join("config.intentshell")),
-        ];
-        for path in candidates.into_iter().flatten() {
-            if path.is_file() {
-                if let Ok(content) = std::fs::read_to_string(&path) {
-                    let _ = crate::exec::eval_script(self, &content);
-                }
-            }
-        }
+        self.load_rc_with(&crate::rc::RcOptions::default());
+    }
+
+    pub fn load_rc_with(&mut self, opts: &crate::rc::RcOptions) {
+        crate::rc::load(self, opts);
     }
 
     pub fn cwd(&self) -> PathBuf {

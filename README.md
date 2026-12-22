@@ -146,6 +146,16 @@ Built in an `archlinux` container with `makepkg`; installs the man pages and reg
 - **Man pages** (in [`man/`](man/)): `ish(1)`, `ish-config(5)`, and `ish-language(7)`, `ish-builtins(7)`, `ish-safety(7)`, `ish-intent(7)`, `ish-repl(7)`. The RPM, the .deb, the Arch package and the macOS tarball install them; to read one straight from a checkout, run `man ./man/ish.1`.
 - `docs/check-docs.sh` checks that the docs still match the code (builtins, environment variables, version, packaging).
 
+### Startup files
+
+| File | Runs for |
+|---|---|
+| `~/.intentshellrc` (older name), then `~/.intentshell/config.intentshell` | every run, including `-c` and scripts |
+| `~/.ish_profile` | interactive login shells |
+| `~/.ishrc` (or `~/.config/ish/ishrc`) | interactive shells |
+
+`ish --norc` reads none of them, `ish --rcfile FILE` uses `FILE` instead of `~/.ishrc`, and the `rc` builtin shows which ones loaded. Details: [configuration](docs/src/configuration.md#startup-files).
+
 ### Environment Variables
 
 | Variable | Description | Default |

@@ -93,6 +93,7 @@ These are described in [Risk levels, explain and dry run](safety.md),
 | `ai [status \| provider [NAME] \| model [NAME] \| auto [on\|off] \| ask QUERY...]` | Control the intent planner. `status` is the default. |
 | `history [--json] [QUERY]`, `history clear` | Show the last 40 history entries, or the 40 best fuzzy matches. |
 | `help` | A command summary. |
+| `rc [--json]` | List the [startup files](configuration.md#startup-files) considered for this shell and whether each was loaded. |
 | `intentshell [version]` | Diagnostics: version, platform, home directory, snapshot state and store size, provider, history size. `intentshell version` prints just the version. |
 
 ## Structured table builtins
