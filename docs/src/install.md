@@ -9,11 +9,13 @@ All packages install the man pages too (see [Man pages](man-pages.md)).
 | Fedora, RHEL, Rocky, AlmaLinux, CentOS Stream | [RPM](#fedora-rhel-and-suse-rpm) |
 | SLES, openSUSE Leap, Tumbleweed | [RPM](#fedora-rhel-and-suse-rpm) |
 | Debian, Ubuntu, Linux Mint, LMDE | [DEB](#debian-ubuntu-and-linux-mint-deb) |
+| Arch Linux, Manjaro, EndeavourOS | [pacman package](#arch-linux-pacman) |
 | Windows 10/11 | [Zip](#windows) (native) or WSL2 with a Linux package |
 | Anything else with Rust | [From source](building.md) |
 
 The packages are built by the scripts in this repository (`build.sh`,
-`packaging/rpm/build-rpm.sh`, `packaging/deb/build-deb.sh`). Builds are
+`packaging/rpm/build-rpm.sh`, `packaging/deb/build-deb.sh`,
+`packaging/arch/build-arch.sh`). Builds are
 described in [Building from source](building.md). The commands below use the
 file names those scripts produce.
 
@@ -89,6 +91,16 @@ Debian 12 and newer, Ubuntu 22.04 and newer, Linux Mint 21 and newer, and LMDE.
 Distro-native builds for Debian 13 and Ubuntu 24.04 are available as the
 `debian` and `ubuntu` targets. The package registers `/usr/bin/ish` in
 `/etc/shells` through `add-shell` and removes it on remove and purge.
+
+## Arch Linux (pacman)
+
+```console
+$ sudo pacman -U dist/arch/pkgs/intentshell-*.pkg.tar.zst
+```
+
+Built by `./build.sh arch` in an `archlinux` container, so it uses current Arch
+Rust. The package installs `/usr/bin/ish`, the man pages, the licence and the
+README, and adds `/usr/bin/ish` to `/etc/shells` (removed again on uninstall).
 
 ## Making ish your login shell
 

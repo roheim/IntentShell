@@ -72,13 +72,13 @@ ish --version                 # Show version
 ### Build all targets
 
 ```bash
-./build.sh                  # macOS tarball + Fedora, RHEL, SLES RPMs + a .deb (skips what this machine can't build)
+./build.sh                  # macOS tarball + Fedora, RHEL, SLES RPMs + a .deb + an Arch package (skips what this machine can't build)
 ./build.sh macos --universal  # arm64 + x86_64 binary
 ./build-macos.sh [--universal]  # the macOS build on its own (what build.sh macos runs)
 ./build.sh fedora rhel      # just some targets; ./build.sh --list shows what is available
 ```
 
-Artifacts go to `dist/`. The macOS tarball contains `ish`, the license, the README and `man/man{1,5,7}/`; copy the pages into a directory on your `MANPATH` (for example `/usr/local/share/man`) to use `man ish`. macOS builds natively and needs Rust; the RPM and deb targets need Docker and a committed tree.
+Artifacts go to `dist/`. The macOS tarball contains `ish`, the license, the README and `man/man{1,5,7}/`; copy the pages into a directory on your `MANPATH` (for example `/usr/local/share/man`) to use `man ish`. macOS builds natively and needs Rust; the RPM, deb and Arch targets need Docker and a committed tree.
 
 ### Windows
 
@@ -117,10 +117,20 @@ sudo apt install ./dist/deb/compat/debs/intentshell_*_amd64.deb
 One package covers Debian 12+, Ubuntu 22.04+, Linux Mint 21+ and LMDE, and installs the man pages. See
 [`packaging/deb/README.md`](packaging/deb/README.md) for details.
 
+### Install on Arch Linux (and Manjaro, EndeavourOS)
+
+```bash
+./build.sh arch                        # or: packaging/arch/build-arch.sh
+sudo pacman -U dist/arch/pkgs/intentshell-*.pkg.tar.zst
+```
+
+Built in an `archlinux` container with `makepkg`; installs the man pages and registers the shell in `/etc/shells`. See
+[`packaging/arch/README.md`](packaging/arch/README.md) for details.
+
 ### Documentation
 
 - **Web docs** (mdBook sources in [`docs/`](docs/src/SUMMARY.md)): install, getting started, the language, builtins, configuration, safety and snapshots, and building from source. Build them with `mdbook build docs` (output in `docs/book/`) or read the Markdown directly.
-- **Man pages** (in [`man/`](man/)): `ish(1)`, `ish-config(5)`, and `ish-language(7)`, `ish-builtins(7)`, `ish-safety(7)`, `ish-intent(7)`, `ish-repl(7)`. The RPM, the .deb and the macOS tarball install them; to read one straight from a checkout, run `man ./man/ish.1`.
+- **Man pages** (in [`man/`](man/)): `ish(1)`, `ish-config(5)`, and `ish-language(7)`, `ish-builtins(7)`, `ish-safety(7)`, `ish-intent(7)`, `ish-repl(7)`. The RPM, the .deb, the Arch package and the macOS tarball install them; to read one straight from a checkout, run `man ./man/ish.1`.
 - `docs/check-docs.sh` checks that the docs still match the code (builtins, environment variables, version, packaging).
 
 ### Environment Variables
