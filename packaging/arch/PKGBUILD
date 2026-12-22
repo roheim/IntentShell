@@ -1,0 +1,56 @@
+# Maintainer: roheim <297956+roheim@users.noreply.github.com>
+#
+# PKGBUILD for IntentShell (ish). Build with packaging/arch/build-arch.sh (in an
+# Arch container, from any host with Docker) or run `makepkg -s` on an Arch
+# machine from a directory that holds this file, intentshell.install and
+# intentshell-$pkgver.tar.gz (what `git archive` produces).
+#
+# For an AUR-style package that downloads a release instead, replace source with
+#   source=("$pkgname-$pkgver.tar.gz::https://github.com/roheim/IntentShell/archive/v$pkgver.tar.gz")
+# and set a real checksum with `updpkgsums`.
+
+pkgname=intentshell
+pkgver=0.3.0
+pkgrel=1
+pkgdesc='Intent-aware, snapshot-safe, AI-native shell (ish)'
+arch=('x86_64' 'aarch64')
+url='https://github.com/roheim/IntentShell'
+license=('GPL-2.0-only')
+depends=('glibc' 'gcc-libs')
+makedepends=('cargo')
+optdepends=('curl: live LLM providers for the intent planner')
+install=intentshell.install
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --release --frozen
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  # Keep the tests away from the real ~/.intentshell.
+  export INTENTSHELL_HOME="$srcdir/ish-test-home"
+  cargo test --release --frozen
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 target/release/ish "$pkgdir/usr/bin/ish"
+  install -Dm644 man/ish.1 "$pkgdir/usr/share/man/man1/ish.1"
+  install -Dm644 man/ish-config.5 "$pkgdir/usr/share/man/man5/ish-config.5"
+  install -Dm644 -t "$pkgdir/usr/share/man/man7" man/ish-*.7
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

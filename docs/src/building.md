@@ -43,7 +43,7 @@ interactive line editor (needs a terminal) or live language-model providers
 ## Everything at once: build.sh
 
 ```console
-$ ./build.sh                       # macOS tarball, Fedora/RHEL/SLES RPMs, one .deb
+$ ./build.sh                       # macOS tarball, Fedora/RHEL/SLES RPMs, one .deb, an Arch package
 $ ./build.sh macos --universal     # arm64 + x86_64 binary
 $ ./build.sh fedora rhel           # just some targets
 $ ./build.sh --list                # what can run on this machine
@@ -57,9 +57,10 @@ $ ./build.sh --list                # what can run on this machine
 | `sles` | `dist/rpm/sles/rpms/` | openSUSE Leap 15.6 container |
 | `deb` | `dist/deb/compat/debs/` | Ubuntu 22.04 container; installs on Debian 12+, Ubuntu 22.04+, Mint 21+ |
 | `debian`, `ubuntu` | `dist/deb/<target>/debs/` | distro-native builds, opt-in |
+| `arch` | `dist/arch/pkgs/` | archlinux container (`makepkg`); for Arch, Manjaro, EndeavourOS |
 
 Targets that cannot run on the current machine are skipped when you ask for
-"all", and fail when you name them. RPM and DEB builds package `git archive
+"all", and fail when you name them. RPM, DEB and Arch builds package `git archive
 HEAD`, so **commit first**; uncommitted changes are not included.
 
 ## RPM packages
@@ -88,10 +89,22 @@ $ sudo apt install ./dist/deb/compat/debs/intentshell_*_amd64.deb
 `debian/manpages` and installed by `dh_installman`. Details:
 `packaging/deb/README.md`.
 
+## Arch package
+
+```console
+$ packaging/arch/build-arch.sh                   # or --target host on an Arch machine
+$ sudo pacman -U dist/arch/pkgs/intentshell-*.pkg.tar.zst
+```
+
+`packaging/arch/PKGBUILD` builds from the `git archive HEAD` tarball; `makepkg`
+runs as an unprivileged user in the container. Override the image with
+`ISH_ARCH_IMAGE`. Details: `packaging/arch/README.md`.
+
 ## Continuous integration
 
 `packaging/rpm/github-workflow.yml.example`,
-`packaging/deb/github-workflow.yml.example` and
+`packaging/deb/github-workflow.yml.example`,
+`packaging/arch/github-workflow.yml.example` and
 `docs/github-workflow.yml.example` are ready-made GitHub Actions workflows. Copy
 them to `.github/workflows/` to enable them.
 
@@ -99,7 +112,8 @@ them to `.github/workflows/` to enable them.
 
 1. Bump `version` in `Cargo.toml`.
 2. Update `Version:` and `%changelog` in `packaging/rpm/intentshell.spec`, and
-   add an entry on top of `packaging/deb/debian/changelog`.
+   add an entry on top of `packaging/deb/debian/changelog`, and set `pkgver`
+   in `packaging/arch/PKGBUILD`.
 3. Update the version in the `.TH` line of each man page and in
    `docs/book.toml`'s text if it appears there. `docs/check-docs.sh` checks the
    man pages.

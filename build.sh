@@ -12,6 +12,8 @@
 #            in Docker) -> dist/deb/compat/debs/
 #   debian   .deb built on Debian 13 (only needed if you want a distro-native build)
 #   ubuntu   .deb built on Ubuntu 24.04 (likewise)
+#   arch     .pkg.tar.zst for Arch Linux and derivatives, built in an archlinux container
+#            in Docker -> dist/arch/pkgs/
 #
 # Options:
 #   -t, --target LIST   comma-separated targets (same as positional arguments)
@@ -23,16 +25,16 @@
 #
 # Targets that cannot run here (macos on Linux, RPM/deb targets without
 # docker) are skipped when you build "all", and fail when you name them.
-# "all" builds macos, fedora, rhel, sles and deb (debian/ubuntu are opt-in).
-# RPM and deb targets package `git archive HEAD`, so commit your changes first.
+# "all" builds macos, fedora, rhel, sles, deb and arch (debian/ubuntu are opt-in).
+# RPM, deb and arch targets package `git archive HEAD`, so commit your changes first.
 # Exit status is non-zero if any selected target failed.
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cd "$ROOT"
 DIST=${DIST:-$ROOT/dist}
-ALL_TARGETS=(macos fedora rhel sles deb)
-KNOWN_TARGETS=(macos fedora rhel sles deb debian ubuntu)
+ALL_TARGETS=(macos fedora rhel sles deb arch)
+KNOWN_TARGETS=(macos fedora rhel sles deb debian ubuntu arch)
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
     B=$'\033[1m'; G=$'\033[32m'; R=$'\033[31m'; Y=$'\033[33m'; N=$'\033[0m'
@@ -40,7 +42,7 @@ else
     B=; G=; R=; Y=; N=
 fi
 
-usage() { sed -n '2,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 log()  { printf '%s==>%s %s\n' "$B" "$N" "$*"; }
 die()  { printf '%serror:%s %s\n' "$R" "$N" "$*" >&2; exit 2; }
 
@@ -55,7 +57,7 @@ can_run() {
                 command -v rustup >/dev/null 2>&1 || { echo "--universal needs rustup for the extra target"; return 1; }
                 command -v lipo >/dev/null 2>&1 || { echo "lipo not found (install Xcode command line tools)"; return 1; }
             fi ;;
-        fedora|rhel|sles|deb|debian|ubuntu)
+        fedora|rhel|sles|deb|debian|ubuntu|arch)
             command -v docker >/dev/null 2>&1 || { echo "needs docker"; return 1; }
             command -v git >/dev/null 2>&1 || { echo "git not found"; return 1; }
             git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1 || { echo "not a git checkout"; return 1; } ;;
@@ -90,6 +92,14 @@ build_deb() {
     ARTIFACT="$DIST/deb/$dtarget/debs/"
 }
 
+build_arch() {
+    if [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ]; then
+        printf '%swarning:%s uncommitted changes are NOT included (the package uses git archive HEAD)\n' "$Y" "$N"
+    fi
+    OUT=$DIST/arch "$ROOT/packaging/arch/build-arch.sh" || return 1
+    ARTIFACT="$DIST/arch/pkgs/"
+}
+
 # ---- argument parsing ---------------------------------------------------------
 UNIVERSAL=0; FAIL_FAST=0; LIST=0; REQUESTED=()
 while [ $# -gt 0 ]; do
@@ -101,7 +111,7 @@ while [ $# -gt 0 ]; do
         -x|--fail-fast) FAIL_FAST=1; shift ;;
         -h|--help) usage 0 ;;
         all) REQUESTED+=("${ALL_TARGETS[@]}"); shift ;;
-        macos|fedora|rhel|sles|deb|debian|ubuntu) REQUESTED+=("$1"); shift ;;
+        macos|fedora|rhel|sles|deb|debian|ubuntu|arch) REQUESTED+=("$1"); shift ;;
         *) printf 'unknown argument: %s\n\n' "$1" >&2; usage 2 ;;
     esac
 done
@@ -143,7 +153,7 @@ for t in "${TARGETS[@]}"; do
         continue
     fi
     ARTIFACT=""; start=$SECONDS
-    case $t in macos) build_macos ;; deb|debian|ubuntu) build_deb "$t" ;; *) build_rpm "$t" ;; esac
+    case $t in macos) build_macos ;; deb|debian|ubuntu) build_deb "$t" ;; arch) build_arch ;; *) build_rpm "$t" ;; esac
     rc=$?
     took=$((SECONDS - start))
     if [ $rc -eq 0 ]; then

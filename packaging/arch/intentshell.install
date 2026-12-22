@@ -1,0 +1,16 @@
+# Register ish as a valid login shell (chsh requires it to be in /etc/shells).
+post_install() {
+  [ -f /etc/shells ] || : > /etc/shells
+  grep -qxF /usr/bin/ish /etc/shells || echo /usr/bin/ish >> /etc/shells
+}
+
+# pacman runs only post_upgrade (not post_remove) on an upgrade.
+post_upgrade() {
+  post_install
+}
+
+# Only on full removal.
+post_remove() {
+  [ -f /etc/shells ] && sed -i '\|^/usr/bin/ish$|d' /etc/shells
+  return 0
+}
