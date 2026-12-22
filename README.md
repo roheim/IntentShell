@@ -47,7 +47,7 @@ IntentShell combines seamless POSIX/Unix command passthrough with a built-in saf
   - `modules/apache/module.ish` manages Apache HTTPD 2.4 (service, virtual hosts, Let's Encrypt, logs, health check): copy it into a module directory and run `apache help`. See [docs/src/apache.md](docs/src/apache.md).
   - `modules/mongodb/` manages MongoDB (command `mdb`): `mdb start|stop|restart|status|check`, `mdb health`, `mdb perf`, `mdb ops|slow|killop`, `mdb repl`, `mdb dbs|colls|indexes`, `mdb users|roles`, `mdb config set` (checked and rolled back), `mdb logs`, `mdb backup|restore`. Passwords never reach a command line, `--json` and `--dry-run` work throughout. See [docs/src/mongodb.md](docs/src/mongodb.md).
   - Hooks let modules react to the core: `hook add chdir my_fn` (events: `startup`, `prompt`, `preexec`, `postexec`, `chdir`, `exit`).
-  - `info` reads system facts (`os`, `cpu`, `memory`, `load`, `uptime`, `procs`, `disk`) as a table, `--json`, or one bare value (`info memory.used_pct`); modules add providers with `info register`.
+  - `info` reads system facts (`os`, `cpu`, `memory`, `load`, `uptime`, `procs`, `disk`, and `disks` for every mount, `cpuperf` for per-core and total CPU use, `diskio` for throughput, IOPS and latency, `network`, `thermal`, `battery`, `services`, `updates`, `logins`, `containers`, `gpu`) as a table, `--json`, or one bare value (`info memory.used_pct`); modules add providers with `info register`.
 
 - **Modern Interactive REPL (pure `libc` termios on macOS & Linux)**
   - Live syntax highlighting with risk coloring and intent detection
@@ -169,6 +169,7 @@ The packages depend on `intentshell`, install into the system module directory a
 
 - **Web docs** (mdBook sources in [`docs/`](docs/src/SUMMARY.md)): install, getting started, the language, builtins, configuration, safety and snapshots, and building from source. Build them with `mdbook build docs` (output in `docs/book/`) or read the Markdown directly.
 - **Man pages** (in [`man/`](man/)): `ish(1)`, `ish-config(5)`, and `ish-language(7)`, `ish-builtins(7)`, `ish-safety(7)`, `ish-intent(7)`, `ish-repl(7)`, `ish-modules(7)`. The RPM, the .deb, the Arch package and the macOS tarball install them; to read one straight from a checkout, run `man ./man/ish.1`.
+- **For contributors and AI agents:** [`AGENTS.md`](AGENTS.md), the [developer guide](docs/src/development.md) and the [hook system reference](docs/src/hooks.md).
 - `docs/check-docs.sh` checks that the docs still match the code (builtins, environment variables, version, packaging).
 
 ### Startup files
@@ -194,6 +195,7 @@ The packages depend on `intentshell`, install into the system module directory a
 | `INTENTSHELL_LLM_URL` | Custom OpenAI-compatible chat completions endpoint | unset |
 | `INTENTSHELL_THEME` | Color theme name (see `theme list`) | `default` |
 | `INTENTSHELL_MODULE_PATH` | Extra directories searched for modules | unset |
+| `INTENTSHELL_INFO_SAMPLE_MS` | Sampling interval of the rate-based `info` providers (`cpuperf`, `diskio`, `network`), 20 to 5000 | `250` |
 | `INTENTSHELL_MODULES` | `0`/`off` skips auto-loading enabled modules | `1` (ON) |
 | `NO_COLOR` | Disable ANSI colors | unset |
 

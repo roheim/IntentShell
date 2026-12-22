@@ -20,6 +20,7 @@
 - [Builtin commands](builtins.md)
 - [Structured tables and JSON](tables.md)
 - [Modules, hooks and system info](modules.md)
+  - [The hook system](hooks.md)
   - [The nginx module](nginx.md)
   - [Apache HTTPD module](apache.md)
   - [The mongodb module](mongodb.md)
@@ -34,5 +35,6 @@
 # Project
 
 - [Building from source](building.md)
+- [Developer guide](development.md)
 - [Man pages](man-pages.md)
 - [Maintaining this documentation](maintaining.md)

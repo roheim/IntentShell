@@ -121,6 +121,8 @@ file).
 
 ## Hooks
 
+The full reference, including how to add a core event, is [The hook system](hooks.md).
+
 ```console
 $ hook events                     # the events the core fires
 $ hook add chdir my_on_cd         # run my_on_cd after every cd
@@ -194,11 +196,45 @@ $ info all --json         # every provider
 | `uptime` | `seconds`, `human` |
 | `procs` | `count`, `top_cpu_command`, `top_cpu_pid`, `top_cpu_pct` |
 | `disk` | `mount`, `filesystem`, `size`, `used`, `avail`, `use_pct`, `count` (the root file system) |
+| `disks` | `count`, `total_bytes`, `used_bytes`, `avail_bytes`, `used_pct`, then per mount `mountN_path`, `mountN_filesystem`, `mountN_size_bytes`, `mountN_used_bytes`, `mountN_avail_bytes`, `mountN_used_pct` |
+| `cpuperf` | `util_pct` (all cores), `cpuN_pct` per core, `sample_ms`, `freq_mhz`, `max_freq_mhz`; macOS also `physical_cores` |
+| `diskio` | `read_bytes_per_sec`, `write_bytes_per_sec`, `total_bytes_per_sec`, `read_iops`, `write_iops`, `iops`, `read_latency_ms`, `write_latency_ms`, `busy_pct`, `devices`, `DEV_read_bytes_per_sec`, `DEV_write_bytes_per_sec`, `DEV_busy_pct`; macOS reports only `total_bytes_per_sec` and `iops` |
+| `network` | `interfaces`, `rx_bytes`, `tx_bytes`, `rx_bytes_per_sec`, `tx_bytes_per_sec`, `errors`, `names`, `listening_ports`, `listening_port_list`, per interface `IF_rx_bytes`, `IF_tx_bytes`, `IF_addr` |
+| `thermal` | `max_temp_c`, `sensors`, `fans`, per sensor `CHIP_LABEL_c`, per fan `CHIP_fanN_rpm`; macOS: `cpu_speed_limit_pct`, `throttled` |
+| `battery` | `present`, `percent`, `status`, `ac_online`, `health_pct`, `cycle_count`, `power_watts`, `time_remaining` (as far as the platform reports them) |
+| `services` | `manager`, `failed_count`, `failed` (first 20 names), `state` (systemd), `total` (launchd, Windows) |
+| `updates` | `manager`, `pending_count`, `security_count`, `reboot_required` |
+| `logins` | `sessions`, `unique_users`, `users`, `failed_count` (when `lastb` is readable) |
+| `containers` | `runtime`, `total`, `running`, `cpu_pct`, per running container `cN_name`, `cN_image`, `cN_cpu_pct`, `cN_mem_bytes` |
+| `gpu` | `count`, per GPU `gpuN_name`, `gpuN_util_pct`, `gpuN_mem_used_bytes`, `gpuN_mem_total_bytes`, `gpuN_temp_c` |
 
 Keys ending in `_bytes` are byte counts, shown in the table as `15.7 GB` but
 returned raw by `info NAME.KEY` and `--json`. Keys ending in `_pct` are
-percentages without the `%`. `procs` and `disk` are the data behind the
+percentages without the `%`; `_per_sec` keys are rates (shown as `1.2 MB/s`) and `_c` keys are degrees Celsius. `procs` and `disk` are the data behind the
 `procs` and `disk` tables; use those for the full listing.
+
+The rate keys (`cpuperf`, `diskio`, `network`) are measured: the kernel
+counters are read twice, `INTENTSHELL_INFO_SAMPLE_MS` apart (default 250,
+limit 20 to 5000), and the difference becomes the rate. `info cpuperf` therefore
+takes about a quarter of a second, and `info all` adds the samples up.
+`cpuperf` reports every core (`cpu0_pct`, `cpu1_pct`, ...) and the total
+(`util_pct`):
+
+```console
+$ info cpuperf.util_pct   # all cores together
+$ info cpuperf.cpu3_pct   # one core
+$ info diskio --json      # throughput, IOPS and latency, per device too
+```
+
+Providers that need a tool or hardware that is not there (`containers` without
+Docker or Podman, `gpu` without a GPU, `thermal` in most VMs) return an error,
+which `info all` prints and skips. On macOS `thermal` cannot read temperatures
+or fans without `sudo`, so it reports thermal throttling instead, and `diskio` has no read/write split. On Windows `thermal`
+needs administrator rights, `updates` reports only `reboot_required`, and
+`logins` has no failed-login count. `updates` reads the package manager's local
+cache and never touches the network, so the count is as fresh as the last
+`apt update` or `dnf makecache`. `logins.failed_count` needs read access to
+`/var/log/btmp`.
 
 Where the data comes from: `/proc` on Linux; `sysctl` and `vm_stat` on macOS;
 PowerShell (`Get-CimInstance`) on Windows. A fact the platform cannot supply is

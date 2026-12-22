@@ -162,3 +162,40 @@ pub fn is_path_like(word: &str) -> bool {
 pub fn executable_candidates(dir: &Path, cmd: &str) -> Vec<std::path::PathBuf> {
     vec![dir.join(cmd)]
 }
+
+// ---- per-core CPU ticks (macOS) ------------------------------------------------
+
+/// Cumulative scheduler ticks per logical CPU as `[user, system, idle, nice]`,
+/// read with Mach `host_processor_info`. Only macOS has this; elsewhere `None`.
+#[cfg(target_os = "macos")]
+pub fn cpu_ticks_per_core() -> Option<Vec<[u64; 4]>> {
+    unsafe {
+        let mut count: libc::natural_t = 0;
+        let mut info: libc::processor_info_array_t = std::ptr::null_mut();
+        let mut info_count: libc::mach_msg_type_number_t = 0;
+        #[allow(deprecated)]
+        let host = libc::mach_host_self();
+        let rc = libc::host_processor_info(host, libc::PROCESSOR_CPU_LOAD_INFO, &mut count, &mut info, &mut info_count);
+        if rc != 0 || info.is_null() {
+            return None;
+        }
+        let states = libc::CPU_STATE_MAX as usize;
+        let mut out = Vec::with_capacity(count as usize);
+        for i in 0..count as usize {
+            let base = i * states;
+            if base + states > info_count as usize {
+                break;
+            }
+            let t = |s: libc::c_int| *info.add(base + s as usize) as u32 as u64;
+            out.push([t(libc::CPU_STATE_USER), t(libc::CPU_STATE_SYSTEM), t(libc::CPU_STATE_IDLE), t(libc::CPU_STATE_NICE)]);
+        }
+        #[allow(deprecated)]
+        libc::vm_deallocate(libc::mach_task_self(), info as libc::vm_address_t, info_count as libc::vm_size_t * std::mem::size_of::<libc::integer_t>());
+        Some(out)
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn cpu_ticks_per_core() -> Option<Vec<[u64; 4]>> {
+    None
+}
