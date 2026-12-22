@@ -458,3 +458,81 @@ fn theme_builtin_lists_selects_and_rejects() {
     assert!(intentshell::builtins::is_builtin("theme"));
     assert_eq!(intentshell::theme::active().name, "default");
 }
+
+/// A fake home with every startup file, each appending its own name to `$ORDER`.
+fn rc_fixture(tag: &str) -> std::path::PathBuf {
+    let home = make_temp_dir(tag);
+    let xdg = home.join(".config").join("ish");
+    fs::create_dir_all(&xdg).unwrap();
+    fs::create_dir_all(home.join("state")).unwrap();
+    for (path, name) in [
+        (home.join(".intentshellrc"), "legacy"),
+        (home.join("state").join("config.intentshell"), "config"),
+        (home.join(".ish_profile"), "profile"),
+        (home.join(".ishrc"), "ishrc"),
+        (xdg.join("ishrc"), "xdg"),
+        (home.join("other.ish"), "other"),
+    ] {
+        fs::write(path, format!("ORDER=\"$ORDER {name}\"\n")).unwrap();
+    }
+    home
+}
+
+fn rc_order(home: &std::path::Path, interactive: bool, opts: intentshell::rc::RcOptions) -> String {
+    let mut shell = Shell::new(interactive);
+    shell.intentshell_home = home.join("state");
+    intentshell::rc::load_from(&mut shell, &opts, Some(home), Some(&home.join(".config")));
+    shell.get_var("ORDER").unwrap_or_default().trim().to_string()
+}
+
+#[test]
+fn rc_files_load_order_and_flags() {
+    use intentshell::rc::RcOptions;
+    let home = rc_fixture("rc-order");
+    let login = RcOptions { login: true, ..Default::default() };
+    let norc = RcOptions { norc: true, login: true, rcfile: Some(home.join("other.ish")) };
+    let rcfile = RcOptions { rcfile: Some(home.join("other.ish")), ..Default::default() };
+
+    assert_eq!(rc_order(&home, true, RcOptions::default()), "legacy config ishrc");
+    assert_eq!(rc_order(&home, true, login.clone()), "legacy config profile ishrc");
+    assert_eq!(rc_order(&home, false, login), "legacy config");
+    assert_eq!(rc_order(&home, true, rcfile.clone()), "legacy config other");
+    assert_eq!(rc_order(&home, false, rcfile), "legacy config other");
+    assert_eq!(rc_order(&home, true, norc), "");
+
+    // The XDG file is used only when ~/.ishrc is absent.
+    fs::remove_file(home.join(".ishrc")).unwrap();
+    assert_eq!(rc_order(&home, true, RcOptions::default()), "legacy config xdg");
+
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn rc_flags_and_builtin_via_binary() {
+    let home = rc_fixture("rc-bin");
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_ish"))
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("INTENTSHELL_HOME", home.join("state"))
+            .env_remove("ORDER")
+            .args(args)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let other = home.join("other.ish");
+    let other = other.to_str().unwrap();
+
+    assert_eq!(run(&["-c", "echo $ORDER"]).trim(), "legacy config");
+    assert_eq!(run(&["--norc", "-c", "echo x$ORDER"]).trim(), "x");
+    assert_eq!(run(&["--rcfile", other, "-c", "echo $ORDER"]).trim(), "legacy config other");
+
+    let report = run(&["-c", "rc --json"]);
+    assert!(report.contains(".ishrc"), "report: {report}");
+    assert!(report.contains("skipped (not interactive)"), "report: {report}");
+    assert!(report.contains("loaded"), "report: {report}");
+
+    let _ = fs::remove_dir_all(&home);
+}

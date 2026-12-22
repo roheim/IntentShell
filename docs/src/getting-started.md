@@ -146,8 +146,9 @@ HELLO, ADA!
 
 ## Make it yours
 
-Put aliases, functions and settings into `~/.intentshell/config.intentshell`.
-It is an ordinary `ish` script run at startup:
+Put aliases and functions into `~/.ishrc`. It is an ordinary `ish` script run
+when an interactive shell starts (see
+[Configuration](configuration.md#startup-files) for the other startup files):
 
 ```ish
 alias gs='git status -sb'

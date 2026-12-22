@@ -1,0 +1,143 @@
+//! Startup file ("rc") discovery and loading.
+//!
+//! Load order (each step is skipped when its file does not exist):
+//!
+//! 1. `~/.intentshellrc` — legacy, every run
+//! 2. `$INTENTSHELL_HOME/config.intentshell` — settings, every run
+//! 3. `~/.ish_profile` — login shells only (`--login`), interactive only
+//! 4. the interactive rc — interactive shells only: `--rcfile FILE` if given,
+//!    otherwise the first existing of `~/.ishrc` and
+//!    `$XDG_CONFIG_HOME/ish/ishrc` (default `~/.config/ish/ishrc`)
+//!
+//! `--rcfile FILE` is an explicit request, so it also runs for `-c`, scripts
+//! and piped input. `--norc` skips everything above.
+
+use std::env;
+use std::path::{Path, PathBuf};
+
+use crate::shell::Shell;
+
+#[derive(Debug, Clone, Default)]
+pub struct RcOptions {
+    /// `--norc`: load no startup files at all.
+    pub norc: bool,
+    /// `--rcfile FILE`: replaces the `~/.ishrc` / XDG lookup.
+    pub rcfile: Option<PathBuf>,
+    /// `--login` / `-l`: also read `~/.ish_profile` (interactive only).
+    pub login: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RcStatus {
+    Loaded,
+    /// The file ran but reported a non-zero status.
+    Failed(i32),
+    Missing,
+    /// Not applicable to this run, with the reason.
+    Skipped(&'static str),
+}
+
+impl RcStatus {
+    pub fn label(&self) -> String {
+        match self {
+            RcStatus::Loaded => "loaded".to_string(),
+            RcStatus::Failed(c) => format!("error (status {c})"),
+            RcStatus::Missing => "not found".to_string(),
+            RcStatus::Skipped(why) => format!("skipped ({why})"),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct RcEntry {
+    pub path: PathBuf,
+    pub kind: &'static str,
+    pub status: RcStatus,
+}
+
+/// `$XDG_CONFIG_HOME` if it is an absolute path, else `<home>/.config`.
+fn xdg_config_home(home: Option<&Path>) -> Option<PathBuf> {
+    match env::var_os("XDG_CONFIG_HOME") {
+        Some(v) if Path::new(&v).is_absolute() => Some(PathBuf::from(v)),
+        _ => home.map(|h| h.join(".config")),
+    }
+}
+
+/// Load startup files into `shell` and record what happened in `shell.rc_report`.
+pub fn load(shell: &mut Shell, opts: &RcOptions) {
+    let home = crate::sys::home_dir();
+    let config_home = xdg_config_home(home.as_deref());
+    load_from(shell, opts, home.as_deref(), config_home.as_deref());
+}
+
+/// [`load`] with the home and config directories given explicitly.
+pub fn load_from(shell: &mut Shell, opts: &RcOptions, home: Option<&Path>, config_home: Option<&Path>) {
+    let interactive = shell.config.interactive;
+    let mut report: Vec<RcEntry> = Vec::new();
+
+    // Plan: (path, kind, skip reason).
+    let mut plan: Vec<(PathBuf, &'static str, Option<&'static str>)> = Vec::new();
+    let norc = if opts.norc { Some("--norc") } else { None };
+    if let Some(h) = &home {
+        plan.push((h.join(".intentshellrc"), "legacy", norc));
+    }
+    plan.push((shell.intentshell_home.join("config.intentshell"), "config", norc));
+    if let Some(h) = &home {
+        let why = norc.or(if !interactive {
+            Some("not interactive")
+        } else if !opts.login {
+            Some("not a login shell")
+        } else {
+            None
+        });
+        plan.push((h.join(".ish_profile"), "profile", why));
+    }
+    match &opts.rcfile {
+        Some(p) => plan.push((PathBuf::from(crate::expand::expand_tilde(&p.to_string_lossy())), "rcfile", norc)),
+        None => {
+            let why = norc.or(if interactive { None } else { Some("not interactive") });
+            if let Some(h) = &home {
+                plan.push((h.join(".ishrc"), "ishrc", why));
+            }
+            if let Some(c) = config_home {
+                plan.push((c.join("ish").join("ishrc"), "ishrc", why));
+            }
+        }
+    }
+
+    let mut ishrc_loaded = false;
+    for (path, kind, skip) in plan {
+        let explicit = kind == "rcfile";
+        let status = if let Some(why) = skip {
+            RcStatus::Skipped(why)
+        } else if kind == "ishrc" && ishrc_loaded {
+            RcStatus::Skipped("an earlier ishrc was loaded")
+        } else if !path.is_file() {
+            if explicit {
+                eprintln!("intentshell: --rcfile: {}: no such file", path.display());
+            }
+            RcStatus::Missing
+        } else {
+            match std::fs::read_to_string(&path) {
+                Ok(content) => {
+                    if kind == "ishrc" {
+                        ishrc_loaded = true;
+                    }
+                    match crate::exec::eval_script(shell, &content) {
+                        0 => RcStatus::Loaded,
+                        c => RcStatus::Failed(c),
+                    }
+                }
+                Err(e) => {
+                    eprintln!("intentshell: {}: {e}", path.display());
+                    RcStatus::Failed(1)
+                }
+            }
+        };
+        report.push(RcEntry { path, kind, status });
+    }
+
+    // Startup files must not leak their exit status into `$?`.
+    shell.last_status = 0;
+    shell.rc_report = report;
+}

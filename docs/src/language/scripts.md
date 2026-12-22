@@ -33,11 +33,11 @@ Other ways to run code:
 
 ## Behavior to know about
 
-- **Startup files run first.** `~/.intentshell/config.intentshell` and
-  `~/.intentshellrc` run before every script, `ish -c` and piped input. A script
-  can therefore depend on your aliases and settings. To get a clean run, set
-  `INTENTSHELL_HOME` to an empty directory, and make sure `~/.intentshellrc`
-  does not exist (or point `HOME` somewhere else).
+- **Some startup files run first.** `~/.intentshellrc` and
+  `~/.intentshell/config.intentshell` run before every script, `ish -c` and piped
+  input (`~/.ishrc` does not: it is for interactive shells). A script can
+  therefore depend on what those two define. For a clean run use
+  `ish --norc script.ish`. See [Configuration](../configuration.md#startup-files).
 - **Plans are not run.** In a script, a [`?` goal](../intent.md) is printed as a
   plan and never executed.
 - **No confirmation prompts.** Commands run as written. Automatic snapshots

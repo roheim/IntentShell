@@ -19,6 +19,8 @@ const BUILTINS: &[&str] = &[
     "explain", "dryrun", "plan", "snap", "undo", "tx", "ai", "history", "theme", "help", "intentshell",
     // Structured table builtins
     "files", "procs", "disk", "env",
+    // Startup files
+    "rc",
 ];
 
 pub fn all_builtins() -> &'static [&'static str] {
@@ -112,6 +114,7 @@ pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
             }
         }
         "snap" => cmd_snap(shell, args),
+        "rc" => cmd_rc(shell, args),
         "undo" => cmd_undo(shell, args),
         "tx" => cmd_tx(shell, args),
         "ai" => cmd_ai(shell, args),
@@ -886,6 +889,20 @@ fn cmd_disk(args: &[String]) -> i32 {
     0
 }
 
+fn cmd_rc(shell: &Shell, args: &[String]) -> i32 {
+    let json = args.iter().any(|a| a == "--json");
+    let mut tbl = Table::new(vec!["File", "Kind", "Status"]);
+    for e in &shell.rc_report {
+        tbl.add_row(vec![e.path.display().to_string(), e.kind.to_string(), e.status.label()]);
+    }
+    if json {
+        outln!("{}", serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default());
+    } else {
+        out!("{}", tbl.render());
+    }
+    0
+}
+
 fn cmd_env(args: &[String]) -> i32 {
     let json = args.iter().any(|a| a == "--json");
     let filter = args.iter().find(|a| !a.starts_with('-')).map(|s| s.to_lowercase());
@@ -1043,6 +1060,7 @@ fn cmd_help() -> i32 {
     outln!("  {} [id]           Roll back last auto-snapshotted file transaction", paint("undo", BRIGHT_GREEN));
     outln!("  {} <subcmd>       Snapshots: save [label], list, restore <id>, drop <id>, on/off", paint("snap", BRIGHT_GREEN));
     outln!("  {} [show <id>]      Inspect recorded filesystem transactions (--json)", paint("tx", BRIGHT_GREEN));
+    outln!("  {} [--json]            Startup files considered, and whether they loaded", paint("rc", CYAN));
     outln!("  {} <subcmd>         AI planner: status, provider, model, auto, ask", paint("ai", BRIGHT_MAGENTA));
     outln!("  {} [query]     Search command history (--json, clear)", paint("history", CYAN));
     outln!("  {} [name]        List or switch color themes (list, preview NAME, --json)", paint("theme", CYAN));

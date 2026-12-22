@@ -9,12 +9,19 @@ use intentshell::exec::eval_script;
 use intentshell::explain::explain_command;
 use intentshell::intent::provider_status;
 use intentshell::lexer::needs_continuation;
+use intentshell::rc::RcOptions;
 use intentshell::shell::Shell;
 
 fn main() {
     intentshell::sys::init_terminal();
     init_color();
-    let args: Vec<String> = env::args().collect();
+    let (rc_opts, args) = match parse_rc_flags(env::args().collect()) {
+        Ok(v) => v,
+        Err(msg) => {
+            eprintln!("intentshell: {msg}");
+            std::process::exit(2);
+        }
+    };
 
     if args.len() > 1 {
         match args[1].as_str() {
@@ -39,7 +46,7 @@ fn main() {
             }
             "-c" => {
                 let mut shell = Shell::new(false);
-                shell.load_rc();
+                shell.load_rc_with(&rc_opts);
                 if let Some(cmd) = args.get(2) {
                     if args.len() > 3 {
                         shell.script_name = args[3].clone();
@@ -56,7 +63,7 @@ fn main() {
                 let mut shell = Shell::new(false);
                 shell.script_name = script_path.to_string();
                 shell.positional_args = args[2..].to_vec();
-                shell.load_rc();
+                shell.load_rc_with(&rc_opts);
                 match fs::read_to_string(script_path) {
                     Ok(content) => {
                         let code = eval_script(&mut shell, &content);
@@ -74,7 +81,7 @@ fn main() {
     // Non-interactive stdin piped into intentshell
     if !io::stdin().is_terminal() {
         let mut shell = Shell::new(false);
-        shell.load_rc();
+        shell.load_rc_with(&rc_opts);
         let mut input = String::new();
         let _ = io::stdin().read_to_string(&mut input);
         let code = eval_script(&mut shell, &input);
@@ -83,7 +90,7 @@ fn main() {
 
     // Interactive REPL
     let mut shell = Shell::new(true);
-    shell.load_rc();
+    shell.load_rc_with(&rc_opts);
     intentshell::sys::ignore_sigint_in_shell();
     print_banner(&shell);
 
@@ -137,6 +144,36 @@ fn main() {
     }
 }
 
+/// Pull the startup-file flags (`--norc`, `--rcfile FILE`, `--login`/`-l`) off
+/// the front of the argument list; everything after them is left untouched.
+fn parse_rc_flags(args: Vec<String>) -> Result<(RcOptions, Vec<String>), String> {
+    let mut opts = RcOptions {
+        // `login` and terminal emulators mark a login shell with `-ish`.
+        login: args[0].starts_with('-'),
+        ..Default::default()
+    };
+    let mut rest = vec![args[0].clone()];
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--norc" => opts.norc = true,
+            "--login" | "-l" => opts.login = true,
+            "--rcfile" => {
+                i += 1;
+                let Some(f) = args.get(i) else {
+                    return Err("--rcfile requires a file name".to_string());
+                };
+                opts.rcfile = Some(f.into());
+            }
+            a if a.starts_with("--rcfile=") => opts.rcfile = Some(a["--rcfile=".len()..].into()),
+            _ => break,
+        }
+        i += 1;
+    }
+    rest.extend(args[i..].iter().cloned());
+    Ok((opts, rest))
+}
+
 fn print_banner(shell: &Shell) {
     let st = provider_status(shell);
     let snap = if shell.config.auto_snapshot { "ON" } else { "OFF" };
@@ -163,4 +200,10 @@ fn print_cli_help() {
     println!("  ish --explain <cmd>       Explain a command without running it");
     println!("  ish --dry-run <cmd>       Preview filesystem impact without running it");
     println!("  ish --version             Show version");
+    println!();
+    println!("STARTUP FILES (flags go before -c / the script):");
+    println!("  --norc                    Read no startup files");
+    println!("  --rcfile <file>           Use <file> instead of ~/.ishrc");
+    println!("  -l, --login               Also read ~/.ish_profile (interactive)");
+    println!("  Inside ish, `rc` shows which files were considered and loaded.");
 }

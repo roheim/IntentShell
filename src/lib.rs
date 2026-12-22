@@ -15,6 +15,7 @@ pub mod history;
 pub mod intent;
 pub mod lexer;
 pub mod parser;
+pub mod rc;
 pub mod risk;
 pub mod sha256;
 pub mod shell;

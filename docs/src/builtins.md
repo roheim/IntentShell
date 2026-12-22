@@ -94,6 +94,7 @@ These are described in [Risk levels, explain and dry run](safety.md),
 | `history [--json] [QUERY]`, `history clear` | Show the last 40 history entries, or the 40 best fuzzy matches. |
 | `theme [list \| show \| preview NAME \| NAME] [--json]` | List the ten color themes (the active one is starred), show the current one, preview one, or switch to one. See [Color themes](configuration.md#color-themes). |
 | `help` | A command summary. |
+| `rc [--json]` | List the [startup files](configuration.md#startup-files) considered for this shell and whether each was loaded. |
 | `intentshell [version]` | Diagnostics: version, platform, home directory, snapshot state and store size, provider, history size. `intentshell version` prints just the version. |
 
 ## Structured table builtins
