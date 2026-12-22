@@ -116,6 +116,7 @@ Environment variables read when the module loads:
 | `NGX_LOG_DIR` | per-domain logs | `/var/log/nginx` (Homebrew's `var/log/nginx`) |
 | `NGX_CERT_DIR` | certificates | `/etc/letsencrypt/live` |
 | `NGX_CERTBOT` | certbot command | `$CERTBOT_BIN`, else `certbot` |
+| `NGX_DF` | df command (disk check in `health`) | `df` |
 | `NGX_PID` | pid file | from the config or the build |
 | `NGX_SERVICE` | `systemd`, `brew` or `direct` | detected |
 | `NGX_SUDO` | `0` never, `1` always | `sudo` when not root (not for brew) |

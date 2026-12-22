@@ -1319,7 +1319,7 @@ fn _ngx_health_lines()
     echo "warn|$NGX_CONF does not seem to include $eb/, so enabled domains may not be loaded"
   end
   # disk space where the logs go
-  use=$(df -P "$NGX_LOG_DIR" 2>/dev/null | awk 'NR == 2 { gsub(/%/, "", $5); print $5 }')
+  use=$(${NGX_DF:-df} -P "$NGX_LOG_DIR" 2>/dev/null | awk 'NR == 2 { gsub(/%/, "", $5); print $5 }')
   if test -n "$use" then
     if test "$use" -ge 97 then echo "fail|log disk is ${use}% full"
     elif test "$use" -ge 90 then echo "warn|log disk is ${use}% full"

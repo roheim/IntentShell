@@ -30,7 +30,7 @@ done
 case $mode in
   ver) echo "nginx version: nginx/1.99.0" >&2 ;;
   test)
-    if grep -Rq BROKEN "$D/sites-enabled" 2>/dev/null; then
+    if cat "$D"/sites-enabled/* 2>/dev/null | grep -q BROKEN; then
       echo "nginx: [emerg] unknown directive \"BROKEN\" in $D/sites-enabled" >&2
       echo "nginx: configuration file $D/nginx.conf test failed" >&2
       exit 1
@@ -86,6 +86,7 @@ impl Rig {
         .unwrap();
         write_exec(&dir.join("nginx"), STUB_NGINX);
         write_exec(&dir.join("certbot"), STUB_CERTBOT);
+        write_exec(&dir.join("df"), "#!/bin/sh\nprintf 'Filesystem 1024-blocks Used Available Capacity Mounted\\n/dev/x 100 10 90 10%% /\\n'\n");
         Rig { dir }
     }
 
@@ -103,6 +104,7 @@ impl Rig {
             .env("NGX_LOG_DIR", self.dir.join("logs"))
             .env("NGX_CERT_DIR", self.dir.join("certs"))
             .env("NGX_CERTBOT", self.dir.join("certbot"))
+            .env("NGX_DF", self.dir.join("df"))
             .env("NGX_PID", self.dir.join("nginx.pid"))
             .env("NGX_SERVICE", "direct")
             .env("NGX_SUDO", "0")
@@ -525,6 +527,7 @@ fn real_nginx_serves_a_domain_and_passes_the_health_check() {
             .env("NGX_BIN", &nginx)
             .env("NGX_CONF", rig.dir.join("nginx.conf"))
             .env("NGX_PREFIX", &d)
+            .env("NGX_DF", rig.dir.join("df"))
             .env("NGX_ROOT", &d)
             .env("NGX_LOG_DIR", rig.dir.join("logs"))
             .env("NGX_PID", rig.dir.join("nginx.pid"))
