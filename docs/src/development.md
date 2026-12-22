@@ -1,0 +1,156 @@
+# Developer guide
+
+For people and AI coding agents who change IntentShell itself. For using the
+shell see the rest of this book; for the build commands see
+[Building from source](building.md); for hooks see [The hook
+system](hooks.md). `AGENTS.md` in the repository root is the short version of
+this page for agents.
+
+## Ground rules
+
+- Rust edition 2021, no async. Dependencies are only `libc` (Unix), `serde` and
+  `serde_json`. The line editor, SHA-256, the HTTP client and the offline
+  planner are hand-written. Extend existing modules instead of adding crates.
+- It must build and pass its tests on Linux, macOS and Windows (CI runs all
+  three). Keep platform-specific code out of the core, see below.
+- Extensions are `ish` scripts, never native plugins.
+- If a module needs something from the core, **add a new hook; never change an
+  existing one**, and make the new hook as flexible as possible. See
+  [Adding a new core event](hooks.md#adding-a-new-core-event).
+- When behavior changes, update the code, its tests, `README.md`, the book page
+  and the man page together, then run `docs/check-docs.sh`.
+
+## How a command line is processed
+
+```text
+text -> lexer -> parser (AST) -> exec
+                                  |-- expand   variables, $(...), ~, globs
+                                  |-- risk     SAFE / CAUTION / DANGEROUS
+                                  |-- snapshot content-addressed backup before mutation
+                                  |-- builtins in-process, otherwise a child process
+                                  `-- hooks    named events other code listens to
+```
+
+Every entry point in `src/main.rs` (`-c`, a script path, `--explain`,
+`--dry-run`, piped stdin, the REPL) ends in `exec::eval_script(&mut Shell,
+&str)`. `Shell` (`src/shell.rs`) is the single mutable state object passed
+everywhere: variables, functions, aliases, jobs, `last_status`, `Config`,
+history, the snapshot store, hooks and info providers.
+
+## Source layout
+
+| Path | Role |
+|---|---|
+| `src/main.rs` | CLI dispatch, the REPL loop, prompt, `finish` (exit) |
+| `src/lib.rs` | the `intentshell` library crate; tests link against it |
+| `lexer.rs`, `parser.rs`, `ast.rs` | tokens, syntax tree, multi-line continuation |
+| `expand.rs`, `arith.rs` | expansion and `$(( ))` arithmetic |
+| `exec.rs` | the evaluator: pipelines, lists, redirections, jobs, auto snapshots, intent routing |
+| `builtins.rs` | every builtin: the `BUILTINS` list and `run_builtin` |
+| `table.rs` | table and `--json` rendering for structured builtins |
+| `risk.rs`, `explain.rs`, `dryrun.rs` | the safety layer, each usable alone |
+| `snapshot.rs`, `sha256.rs` | snapshot store, transactions, `undo` |
+| `intent.rs`, `http.rs` | `?` planning, offline planner, LLM providers |
+| `modules.rs`, `hooks.rs`, `info.rs`, `sysinfo.rs` | extensions: `module`, `hook`, `info` |
+| `rc.rs` | startup files and enabled modules |
+| `editor.rs`, `highlight.rs`, `complete.rs`, `history.rs`, `theme.rs`, `ansi.rs` | REPL UI |
+| `ioctx.rs` | where builtins write: `outln!`, `errln!`, scoped redirects and capture |
+| `sys/` | the platform layer (`unix.rs`, `windows.rs`) |
+| `winvocab.rs` | Windows command vocabulary for risk and explain |
+| `tests/intentshell_tests.rs` | the Rust test suite (library API) |
+| `tests/features.ish` | end-to-end feature script run by the real binary |
+| `docs/`, `man/` | this book and the man pages |
+| `packaging/` | rpm, deb, arch, aur; `build.sh`, `build-macos.sh`, `build-windows.ps1` |
+
+## Conventions
+
+- Evaluator errors print with the `intentshell:` prefix and return an `i32`
+  status. Use 2 for parse and usage errors and 127 for a missing script, as
+  shells do.
+- Builtins write through `outln!`, `out!` and `errln!` from `ioctx.rs`, not
+  `println!`, so that redirects, pipes and `$(...)` capture work.
+- All `libc` and `std::os::unix` use lives in `src/sys`. Add a function to both
+  backends (`unix.rs`, `windows.rs`) rather than `cfg`-ing in the caller.
+- Color goes through `ansi.rs`, which honors `NO_COLOR`.
+- Language syntax is `if/then/elif/else/end`, `for/do/end`, `while/do/end` and
+  `fn name(a, b) ... end`. It is not POSIX (`fi`, `done`).
+- Functions get a copy of the variables; publish a value with `export`.
+
+## Recipes
+
+### Add a builtin
+
+1. Add the name to `BUILTINS` in `src/builtins.rs` and a match arm in
+   `run_builtin`. Completion and highlighting read that list.
+2. For a table, build a `table::Table` so `--json` comes for free.
+3. Document it in `docs/src/builtins.md` (as a backticked name, the checker
+   looks for `` `name `` ) and in `man/ish-builtins.7`.
+4. Add a test, and a line to `tests/features.ish` if documentation depends on
+   it.
+
+### Add an environment variable
+
+Read it where `Config::default()` (or the owning module) does, then mention it
+in `docs/src/configuration.md` and `man/ish-config.5`. The checker fails if
+the code reads a `VAR` that either file does not mention.
+
+### Add a hook
+
+See [Adding a new core event](hooks.md#adding-a-new-core-event).
+
+### Add an info provider
+
+Built-in providers live in `src/info.rs` (dispatch) and `src/sysinfo.rs`
+(per-platform collection and pure parsers). Keep parsers pure so they can be
+unit-tested without a real machine. Providers that only a module needs belong
+in that module (`info register`).
+
+### Write a module
+
+A module is an `ish` script: `NAME.ish` or `NAME/module.ish` in a module
+directory ([Modules](modules.md)). It defines functions, `hook add`s them and may
+`info register` a provider. Everything it registers is tracked for
+`module unload`. Use `$MODULE_DIR` (copy it at load time) for files that ship
+with the module.
+
+## Testing
+
+```console
+$ cargo test                        # everything
+$ cargo test hooks_run_in_order     # one test, by name substring
+$ INTENTSHELL_HOME=$(mktemp -d) target/release/ish tests/features.ish
+```
+
+Tests use the library directly (`Shell::new(false)`, `eval_script`,
+`parse_script`) and create their own temp directories. Never let a test touch
+`~/.intentshell`; give the shell its own state directory (`INTENTSHELL_HOME`,
+or the `module_shell` helper in the test file for module and hook tests).
+`features.ish` must be run with `INTENTSHELL_HOME` set for the same reason.
+
+When a test fails, re-run just that test while fixing. `cargo clippy` and
+`cargo fmt` are the lint defaults; there is no formatting gate in CI.
+
+CI (`.github/workflows/ci.yml`) runs `cargo build --release --locked` and
+`cargo test --locked` on Ubuntu, macOS and Windows, plus a Windows smoke test
+and packaging jobs.
+
+## Documentation
+
+`docs/check-docs.sh` checks that builtins, environment variables, versions,
+`SUMMARY.md` and man page packaging agree with the code. It cannot read prose,
+so search the book and man pages for old values when you change a rule. Details
+are in [Maintaining this documentation](maintaining.md).
+
+## Packaging
+
+`./build.sh` builds release artifacts for each target (macOS tarball, RPM for
+Fedora, RHEL and SLES, DEB, Arch, AUR). The container-based targets package
+`git archive HEAD`, so commit first. Each format has a README under
+`packaging/`. A man page added to `man/` must also be added to the RPM spec and
+`packaging/deb/debian/manpages`; the checker verifies this.
+
+## Pull requests
+
+Keep a change focused, include tests, and update the docs in the same PR. Run
+`cargo test` and `docs/check-docs.sh` before pushing. Pushes to `master` and
+tags are done by the maintainer.

@@ -121,6 +121,8 @@ file).
 
 ## Hooks
 
+The full reference, including how to add a core event, is [The hook system](hooks.md).
+
 ```console
 $ hook events                     # the events the core fires
 $ hook add chdir my_on_cd         # run my_on_cd after every cd
