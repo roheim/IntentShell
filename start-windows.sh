@@ -3,7 +3,7 @@
 #
 #   ./start-windows.sh [ish options | script.ish ...]
 #
-# Runs target/release/ish.exe, building it first with `cargo build --release`
+# Runs target/release/ish.exe, building it first with build-windows.ps1
 # when it is missing or older than the sources. Every argument is passed
 # straight to ish, so `./start-windows.sh -c "files --json"` and
 # `./start-windows.sh script.ish` work; with no arguments you get the interactive
@@ -21,8 +21,10 @@ if [ -z "${ISH_BIN:-}" ]; then
     fi
     if [ "$stale" = 1 ]; then
         command -v cargo >/dev/null 2>&1 || { echo "start-windows.sh: cargo not found; install Rust from https://rustup.rs (MSVC or GNU toolchain)" >&2; exit 127; }
-        echo "start-windows.sh: building ish..." >&2
-        (cd "$ROOT" && cargo build --release --locked) >&2
+        PS=$(command -v powershell.exe || command -v pwsh.exe || command -v pwsh || true)
+        [ -n "$PS" ] || { echo "start-windows.sh: PowerShell not found; cannot run build-windows.ps1" >&2; exit 127; }
+        echo "start-windows.sh: building ish with build-windows.ps1..." >&2
+        (cd "$ROOT" && "$PS" -NoProfile -ExecutionPolicy Bypass -File ./build-windows.ps1) >&2
     fi
 fi
 exec "$BIN" "$@"

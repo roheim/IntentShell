@@ -3,7 +3,7 @@
 #
 #   ./start-macos.sh [ish options | script.ish ...]
 #
-# Runs target/release/ish, building it first with `cargo build --release`
+# Runs target/release/ish, building it first with build-macos.sh (the "macos" target)
 # when it is missing or older than the sources. Every argument is passed
 # straight to ish, so `./start-macos.sh -c "files --json"` and
 # `./start-macos.sh script.ish` work; with no arguments you get the interactive
@@ -21,8 +21,8 @@ if [ -z "${ISH_BIN:-}" ]; then
     fi
     if [ "$stale" = 1 ]; then
         command -v cargo >/dev/null 2>&1 || { echo "start-macos.sh: cargo not found; install Rust from https://rustup.rs" >&2; exit 127; }
-        echo "start-macos.sh: building ish..." >&2
-        (cd "$ROOT" && cargo build --release --locked) >&2
+        echo "start-macos.sh: building ish with build-macos.sh..." >&2
+        "$ROOT/build-macos.sh" macos >&2
     fi
 fi
 exec "$BIN" "$@"
