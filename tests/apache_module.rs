@@ -71,7 +71,7 @@ esac"#
 
     fn run_with(&self, lines: &str, extra: &[(&str, &str)]) -> (String, i32) {
         let r = self.root.display().to_string();
-        let module = concat!(env!("CARGO_MANIFEST_DIR"), "/modules/apache/module.ish");
+        let module = env!("CARGO_BIN_EXE_ish-module-apache");
         let script = format!("module load {module} >/dev/null\n{lines}\n");
         let out = Command::new(env!("CARGO_BIN_EXE_ish"))
             .arg("--norc")
@@ -228,7 +228,7 @@ fn flat_layouts_enable_by_renaming() {
     let f = Fixture::new("flat");
     let r = f.root.display().to_string();
     fs::create_dir_all(f.path("etc/conf.d")).unwrap();
-    let module = concat!(env!("CARGO_MANIFEST_DIR"), "/modules/apache/module.ish");
+    let module = env!("CARGO_BIN_EXE_ish-module-apache");
     let out = Command::new(env!("CARGO_BIN_EXE_ish"))
         .args(["--norc", "-c"])
         .arg(format!("module load {module} >/dev/null\napache add a.com\napache disable a.com\napache sites\napache enable a.com"))

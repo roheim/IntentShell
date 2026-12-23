@@ -24,3 +24,15 @@ path = "modules/math/main.rs"
 [[bin]]
 name = "ish-module-git"
 path = "modules/git/main.rs"
+
+[[bin]]
+name = "ish-module-nginx"
+path = "modules/nginx/main.rs"
+
+[[bin]]
+name = "ish-module-apache"
+path = "modules/apache/main.rs"
+
+[[bin]]
+name = "ish-module-mongodb"
+path = "modules/mongodb/main.rs"

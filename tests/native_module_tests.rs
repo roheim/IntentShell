@@ -96,3 +96,29 @@ fn native_module_can_run_script_in_the_shell() {
     let _ = std::fs::remove_dir_all(&home);
     assert!(out.contains("got=hello"), "{out}");
 }
+
+#[test]
+fn embedded_module_manifest_and_info() {
+    let bin = env!("CARGO_BIN_EXE_ish-module-nginx");
+    let m = Command::new(bin).arg("--ish-manifest").output().unwrap();
+    let text = String::from_utf8_lossy(&m.stdout);
+    assert!(text.contains("command: ngx") && text.contains("info: nginx") && text.contains("env: NGX_"), "{text}");
+    let home = std::env::temp_dir().join(format!("ish-native-info-{}", std::process::id()));
+    let out = ish(&home, &format!("module load {bin}\ninfo nginx"));
+    let _ = std::fs::remove_dir_all(&home);
+    assert!(out.contains("running"), "{out}");
+}
+
+#[test]
+fn event_sink_receives_custom_events() {
+    use intentshell::shell::Shell;
+    let file = std::env::temp_dir().join(format!("ish-sink-{}", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let mut shell = Shell::new(false);
+    shell.event_sink = Some(file.clone());
+    intentshell::hooks::run(&mut shell, "demo:ev", &["a".to_string(), "b".to_string()]);
+    intentshell::hooks::run(&mut shell, "startup", &[]);
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let _ = std::fs::remove_file(&file);
+    assert_eq!(text, "demo:ev\ta\tb\n");
+}
