@@ -335,6 +335,16 @@ fn native_rewrite(
     nargs.extend_from_slice(&args[1..]);
     let mut nassigns = assigns.to_vec();
     nassigns.push(("INTENTSHELL_HOME".to_string(), shell.intentshell_home.display().to_string()));
+    // Settings: shell variables named MODULE_* (e.g. MATH_PREC for module `math`)
+    // reach the module even when they were not exported.
+    if let Some(m) = shell.modules.iter().find(|m| m.commands.contains(&args[0])) {
+        let prefix = format!("{}_", m.name.to_uppercase().replace(['-', '.'], "_"));
+        for (k, v) in &shell.vars {
+            if k.starts_with(&prefix) && !nassigns.iter().any(|(n, _)| n == k) {
+                nassigns.push((k.clone(), v.clone()));
+            }
+        }
+    }
     nassigns.push((
         "ISH_MODULE_DIR".to_string(),
         bin.parent().map(|p| p.display().to_string()).unwrap_or_default(),

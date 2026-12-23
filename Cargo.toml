@@ -15,3 +15,8 @@ serde_json = "1.0"
 [[bin]]
 name = "ish"
 path = "src/main.rs"
+
+# Native (binary) modules: one `ish-module-NAME` executable each.
+[[bin]]
+name = "ish-module-math"
+path = "modules/math/main.rs"

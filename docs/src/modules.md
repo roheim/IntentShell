@@ -330,6 +330,6 @@ command: mycmd2
 
 Each `command:` becomes a command. Typing `mycmd a b` runs `BIN mycmd a b` with
 `INTENTSHELL_HOME` and `ISH_MODULE_DIR` set, so it works in pipelines and redirections.
-Functions and builtins take precedence over module commands. `module unload` removes the
+Shell variables named `NAME_*` (for module `name`) are also passed, so settings work whether or not they were exported. Functions and builtins take precedence over module commands. `module unload` removes the
 commands; `module info NAME` lists them. Native modules do not register hooks or info
 providers yet.
