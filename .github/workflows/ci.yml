@@ -19,9 +19,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release --locked
       - run: cargo test --locked
-      - name: Test the backup module
+      - name: Test the standalone modules
         if: runner.os != 'Windows'
-        run: cargo test --locked --manifest-path modules/backup/Cargo.toml
+        shell: bash
+        run: |
+          for m in modules/*/Cargo.toml; do cargo test --locked --manifest-path "$m"; done
+      - name: Package every module
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          OUT=dist/ci-modules packaging/modules/build-modules.sh --format macos
+          want=$(ls -d modules/*/main.rs modules/*/src/main.rs | wc -l)
+          got=$(ls dist/ci-modules/*.tar.gz | wc -l)
+          test "$got" -eq "$want" || { echo "packaged $got of $want modules"; exit 1; }
       - name: Smoke test the Windows binary
         if: runner.os == 'Windows'
         shell: pwsh

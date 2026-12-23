@@ -4,8 +4,9 @@
 #   packaging/modules/build-modules.sh --format deb|rpm|arch|macos|aur [options] [MODULE ...]
 #   packaging/modules/build-modules.sh --list
 #
-# Every directory under modules/ that holds a main.rs (a native module) or a
-# module.ish (a script module) becomes its own package named ish-module-<name>,
+# Every directory under modules/ that holds a main.rs or its own Cargo.toml with
+# src/main.rs (a native module), or a module.ish (a script module), becomes its
+# own package named ish-module-<name>,
 # so a new module needs no packaging changes. Nothing here is listed per
 # module: for a native module the description and version come from
 # `ish-module-NAME --ish-manifest`; for a script module from the
@@ -15,7 +16,8 @@
 # as NAME/module.bin, and is architecture specific (amd64/arm64 ...). Build the
 # binaries first (`cargo build --release`; they are found in MODULE_BIN_DIR, default
 # target/release) on the oldest system you support, and package on the same
-# architecture. A script module package is architecture independent. Both depend
+# architecture. Standalone crates are built by this script (when cargo is on the
+# PATH) and copied there as ish-module-NAME. A script module package is architecture independent. Both depend
 # on the core `intentshell` package and install into the system-wide module path
 # the shell searches (/usr/lib/ish/modules on Linux, and /usr/local/share/ish/modules
 # on macOS). It never enables the module: the user runs `module enable NAME` in ish.
@@ -65,7 +67,7 @@ IMAGE_RPM=${ISH_MODULE_IMAGE_RPM:-docker.io/library/almalinux:9}
 IMAGE_ARCH=${ISH_MODULE_IMAGE_ARCH:-docker.io/library/archlinux:latest}
 PLATFORM_ARCH=${ISH_ARCH_PLATFORM:-linux/amd64}   # the archlinux image is amd64-only
 
-usage() { sed -n '2,50p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,53p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 die()   { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 # ---- module metadata ----------------------------------------------------------
@@ -79,18 +81,43 @@ header_field() {
         { exit }' "$1"
 }
 
+# A native module is either a [[bin]] of the root package (modules/NAME/main.rs)
+# or a standalone crate (modules/NAME/Cargo.toml + src/main.rs).
+is_standalone() { [ -f "$1/Cargo.toml" ] && [ -f "$1/src/main.rs" ]; }
+is_native()     { [ -f "$1/main.rs" ] || is_standalone "$1"; }
+is_module()     { is_native "$1" || [ -f "$1/module.ish" ]; }
+
+# crate_bin CARGO_TOML: the name of the crate's (first) [[bin]].
+crate_bin() {
+    awk -F'"' '/^\[\[bin\]\]/ { bin = 1; next } /^\[/ { bin = 0 } bin && /^name[ \t]*=/ { print $2; exit }' "$1"
+}
+
+# build_standalone NAME DEST: compile the standalone crate $MODS/NAME and copy its
+# binary to DEST. Its target directory is outside the module, so a read-only
+# source mount works.
+build_standalone() {
+    local name=$1 dest=$2 crate=$MODS/$1 target bin
+    bin=$(crate_bin "$crate/Cargo.toml")
+    [ -n "$bin" ] || die "$name: Cargo.toml needs a [[bin]] with a name"
+    target=${TMPDIR:-/tmp}/ish-module-target/$name
+    cargo build --release --locked --manifest-path "$crate/Cargo.toml" --target-dir "$target" \
+        || die "cargo build failed for module $name"
+    mkdir -p "$(dirname "$dest")"
+    install -m755 "$target/release/$bin" "$dest"
+}
+
 # discover DIR [NAME...]: print the module names to package, one per line.
 discover() {
     local dir=$1 d n; shift
     if [ $# -gt 0 ]; then
         for n in "$@"; do
-            [ -f "$dir/$n/main.rs" ] || [ -f "$dir/$n/module.ish" ] || die "no module '$n' (expected $dir/$n/main.rs or module.ish)"
+            is_module "$dir/$n" || die "no module '$n' (expected $dir/$n/main.rs, Cargo.toml + src/main.rs, or module.ish)"
             printf '%s\n' "$n"
         done
         return
     fi
     for d in "$dir"/*/; do
-        [ -f "${d}main.rs" ] || [ -f "${d}module.ish" ] || continue
+        is_module "${d%/}" || continue
         basename "$d"
     done
 }
@@ -116,7 +143,7 @@ load_meta() {
     [[ $name =~ ^[a-z0-9][a-z0-9._-]*$ ]] \
         || die "module name '$name' must be lowercase letters, digits, '.', '_' or '-'"
     pkg=ish-module-${name//_/-}
-    if [ -f "$MODS/$name/main.rs" ]; then
+    if is_native "$MODS/$name"; then
         kind=native
         bin=$BIN_DIR/ish-module-$name
         [ -x "$bin" ] || die "$name: $bin not found; build it first (cargo build --release)"
@@ -135,7 +162,7 @@ load_meta() {
     [ -n "$desc" ] || desc="IntentShell module $name"
     desc=${desc//$'\r'/}
     native=0
-    [ -f "$MODS/$name/main.rs" ] && native=1
+    [ "$kind" = native ] && native=1
     return 0
 }
 
@@ -161,6 +188,10 @@ ensure_rust() {
 build_native() {
     local name=$1 src
     [ -x "$NATIVE_OUT/$name/module.bin" ] && return 0
+    if is_standalone "$MODS/$name"; then
+        build_standalone "$name" "$NATIVE_OUT/$name/module.bin"
+        return 0
+    fi
     src=$(mktemp -d)
     ( cd "$ROOT" && tar --exclude=./target --exclude=./.git --exclude=./dist -cf - . ) | tar -xf - -C "$src"
     ( cd "$src" && cargo build --release --locked --bin "ish-module-$name" ) || die "cargo build failed for module $name"
@@ -312,15 +343,21 @@ arch_pkgbuild() {
         fi
         printf "arch=(%s)\nurl='%s'\nlicense=('GPL-2.0-only')\ndepends=('%s')\n" "$archs" "$URL" "$dep"
         [ "$kind" = native ] && [ "$mode" = aur ] && printf "makedepends=('cargo')\n"
+        printf "options=('!debug')\n"  # no empty -debug companion packages
         if [ "$mode" = aur ]; then
             tag=${ISH_MODULE_TAG:-v$(awk -F'"' '/^version *=/ {print $2; exit}' "$ROOT/Cargo.toml")}
             printf '_tag=%s\n' "$tag"
             printf 'source=("ish-${_tag}.tar.gz::$url/archive/refs/tags/${_tag}.tar.gz")\n'
             printf "sha256sums=('SKIP')  # run updpkgsums once the tag exists\n"
             if [ "$kind" = native ]; then
-                printf '\nbuild() {\n  cd "$srcdir/IntentShell-${_tag#v}"\n  cargo build --release --locked --bin ish-module-%s\n}\n' "$name"
+                local how="--bin ish-module-$name" built="ish-module-$name"
+                if is_standalone "$MODS/$name"; then
+                    how="--manifest-path modules/$name/Cargo.toml --target-dir target"
+                    built=$(crate_bin "$MODS/$name/Cargo.toml")
+                fi
+                printf '\nbuild() {\n  cd "$srcdir/IntentShell-${_tag#v}"\n  cargo build --release --locked %s\n}\n' "$how"
                 printf '\npackage() {\n  cd "$srcdir/IntentShell-${_tag#v}"\n'
-                printf '  install -Dm755 target/release/ish-module-%s "$pkgdir/usr/lib/ish/modules/%s/module.bin"\n' "$name" "$name"
+                printf '  install -Dm755 target/release/%s "$pkgdir/usr/lib/ish/modules/%s/module.bin"\n' "$built" "$name"
             else
                 printf '\npackage() {\n  cd "$srcdir/IntentShell-${_tag#v}"\n'
                 printf '  find modules/%s -type f -exec install -Dm644 {} "$pkgdir/usr/lib/ish/{}" \\;\n' "$name"
@@ -410,7 +447,7 @@ inner() {
         # package the binaries built here, not the host's (another OS or a newer libc)
         BIN_DIR=/tmp/ish-bins; mkdir -p "$BIN_DIR"
         for name in "$@"; do
-            if [ -f "$MODS/$name/main.rs" ]; then
+            if is_native "$MODS/$name"; then
                 ensure_rust; build_native "$name"
                 install -m755 "$NATIVE_OUT/$name/module.bin" "$BIN_DIR/ish-module-$name"
             fi
@@ -443,11 +480,17 @@ main() {
         esac
     done
     MODS=$MODULES_DIR
-    local found=() line
+    local found=() line n
     # no mapfile: macOS ships bash 3.2
     while IFS= read -r line; do [ -n "$line" ] && found+=("$line"); done < <(discover "$MODS" ${names[@]+"${names[@]}"})
+    # standalone crates are not covered by `cargo build` at the root: build them
+    # here so their manifests can be read. Without cargo, a prebuilt binary is used.
+    if command -v cargo >/dev/null 2>&1; then
+        for n in ${found[@]+"${found[@]}"}; do
+            if is_standalone "$MODS/$n"; then build_standalone "$n" "$BIN_DIR/ish-module-$n"; fi
+        done
+    fi
     if [ "$list" = 1 ]; then
-        local n
         for n in ${found[@]+"${found[@]}"}; do
             load_meta "$n"
             printf '%-24s %-10s %s\n' "$pkg" "$version" "$desc"
@@ -457,7 +500,6 @@ main() {
     [ -n "$format" ] || usage 1
     case $format in deb|rpm|arch|macos|aur) ;; *) die "unknown format '$format' (deb, rpm, arch, macos, aur)" ;; esac
     [ ${#found[@]} -gt 0 ] || { echo "no modules found in $MODS (nothing to package)"; return 0; }
-    local n
     for n in "${found[@]}"; do load_meta "$n"; done   # validate everything before building anything
 
     local out=${OUT:-$ROOT/dist/modules/$format}
@@ -466,13 +508,13 @@ main() {
 
     if [ "$format" = macos ]; then
         for n in "${found[@]}"; do
-            if [ -f "$MODS/$n/main.rs" ] && [ -z "$NATIVE_OUT" ]; then
+            if is_native "$MODS/$n" && [ -z "$NATIVE_OUT" ]; then
                 command -v cargo >/dev/null 2>&1 || die "module $n is native: need cargo (https://rustup.rs)"
                 NATIVE_OUT=$(mktemp -d)
             fi
         done
         for n in "${found[@]}"; do
-            [ -f "$MODS/$n/main.rs" ] && build_native "$n"
+            if is_native "$MODS/$n"; then build_native "$n"; fi
             build_macos "$n" "$out"
         done
         if [ -n "$NATIVE_OUT" ]; then rm -rf "$NATIVE_OUT"; fi

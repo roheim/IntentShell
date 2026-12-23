@@ -346,10 +346,13 @@ name). The binary's own path is also run as given, which is how hooks and info p
 
 ### Bundled native modules
 
-The bundled `math`, `git`, `nginx`, `apache`, `mongodb`, `postgres` and `mysql` modules are
-native. In the repository each is a directory under `modules/` with `main.rs`, the Rust source,
+The bundled modules are all native: `math`, `git`, `nginx`, `apache`, `mongodb`, `postgres`,
+`mysql`, `docker`, `ssh`, `backup`, `netdiag`, `redis` and `services`. Most are a directory under `modules/` with `main.rs`, the Rust source,
 built as `[[bin]] name = "ish-module-NAME"` in the root `Cargo.toml`. `modules/dbcommon/lib.rs` is
 shared code that the two database modules include with `#[path]`.
+
+`backup`, `netdiag`, `redis` and `services` are standalone crates instead (`modules/NAME/Cargo.toml`
+with `src/main.rs`, not part of the shell's build). The module packager builds them itself.
 
 `cargo build --release` produces `target/release/ish-module-NAME`; copy it to
 `NAME/module.bin` in a module directory. `./build.sh modules` does the work for packages: it

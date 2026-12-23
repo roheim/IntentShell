@@ -2,7 +2,9 @@
 
 Every module under `modules/` ships as its **own** install package, separate from
 the core `intentshell` package. `build-modules.sh` is driven by the directory
-listing: add `modules/<name>/main.rs` (a native binary) or `modules/<name>/module.ish` (a script) and the next build produces
+listing: add `modules/<name>/main.rs` (a native binary), a standalone crate
+(`modules/<name>/Cargo.toml` + `src/main.rs`, with a `Cargo.lock`) or
+`modules/<name>/module.ish` (a script) and the next build produces
 `ish-module-<name>` in every format. Nothing in the packaging is per module.
 
 ```bash
@@ -27,7 +29,8 @@ Output lands in `dist/modules/<format>/`.
 
 - A native module package is per architecture (amd64/arm64, x86_64/aarch64) and
   holds `module.bin`; build the binaries first (`cargo build --release --bins`,
-  or point `MODULE_BIN_DIR` at them). Script modules stay architecture independent. Sources come from the working tree (not `git archive`).
+  or point `MODULE_BIN_DIR` at them). Standalone crates are built by the
+  script itself and copied there. Script modules stay architecture independent. Sources come from the working tree (not `git archive`).
 - Name, version and description come from `module.bin --ish-manifest`, or the
   `# version:`/`# description:` header lines of `module.ish`. A missing version fails the build.
 - Each package depends on `intentshell`. Set `ISH_MODULE_CORE_MIN=0.5.0` to
