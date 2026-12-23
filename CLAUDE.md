@@ -14,13 +14,16 @@ See also `AGENTS.md` (agent quick start), `docs/src/development.md` (developer g
 cargo build --release          # binary at target/release/ish
 cargo run -- -c "files --json" # run a command string
 cargo run -- script.ish        # run a script
+./start-linux.sh               # build if stale, then start (also start-macos.sh, start-windows.sh)
+docs/check-docs.sh             # docs vs code consistency
+INTENTSHELL_HOME=$(mktemp -d) target/release/ish tests/features.ish   # end-to-end script
 cargo run -- --explain "rm -rf dist"
 cargo run -- --dry-run "rm *.log"
-cargo test                     # all tests (single integration file: tests/intentshell_tests.rs)
+cargo test                     # all tests (tests/intentshell_tests.rs plus one *_module_tests.rs per bundled module)
 cargo test snapshot_and_undo   # run one test by name substring
 ```
 
-There is no lint/CI config; `cargo clippy` and `cargo fmt` are the defaults. Tests use the library API directly (`Shell::new(false)`, `eval_script`, `parse_script`, etc.) and create temp dirs under `std::env::temp_dir()` rather than touching `~/.intentshell`; set `INTENTSHELL_HOME` if a test needs an isolated state dir.
+CI (`.github/workflows/`) builds and tests on Linux, macOS and Windows, runs CodeQL, publishes the docs and builds release assets on `v*` tags; its clippy/rustfmt job is advisory. `cargo clippy` and `cargo fmt` are the defaults. Tests use the library API directly (`Shell::new(false)`, `eval_script`, `parse_script`, etc.) and create temp dirs under `std::env::temp_dir()` rather than touching `~/.intentshell`; set `INTENTSHELL_HOME` if a test needs an isolated state dir.
 
 ## Architecture
 
@@ -49,4 +52,4 @@ Input flows: **lexer → parser (AST) → exec**, with expansion, risk, and snap
 ## Conventions
 
 - Errors from the evaluator are printed with the `intentshell:` prefix and return an `i32` exit status; status codes (2 for parse errors, 127 for missing script) mirror shell conventions.
-- Feature docs, env var table, and keybindings live in `README.md`; update it when adding user-facing behavior.
+- Feature docs, env var table, and keybindings live in `README.md`; update it when adding user-facing behavior, together with the book page (`docs/src/`) and man page (`man/`), and run `docs/check-docs.sh`. Bundled modules (`modules/nginx`, `apache`, `git`, `mongodb`, `math`) each have a book page and tests in `tests/`.

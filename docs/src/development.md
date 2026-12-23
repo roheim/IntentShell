@@ -51,7 +51,9 @@ history, the snapshot store, hooks and info providers.
 | `risk.rs`, `explain.rs`, `dryrun.rs` | the safety layer, each usable alone |
 | `snapshot.rs`, `sha256.rs` | snapshot store, transactions, `undo` |
 | `intent.rs`, `http.rs` | `?` planning, offline planner, LLM providers |
-| `modules.rs`, `hooks.rs`, `info.rs`, `sysinfo.rs` | extensions: `module`, `hook`, `info` |
+| `modules.rs`, `hooks.rs`, `info.rs` | extensions: `module`, `hook`, `info` |
+| `sysinfo.rs`, `sysperf.rs`, `sysextra.rs` | `info` data: basic facts, space and performance, and the extra providers |
+| `modules/<name>/` | bundled modules (`nginx`, `apache`, `git`, `mongodb`, `math`), each a `module.ish` plus helper files |
 | `rc.rs` | startup files and enabled modules |
 | `editor.rs`, `highlight.rs`, `complete.rs`, `history.rs`, `theme.rs`, `ansi.rs` | REPL UI |
 | `ioctx.rs` | where builtins write: `outln!`, `errln!`, scoped redirects and capture |
@@ -59,8 +61,11 @@ history, the snapshot store, hooks and info providers.
 | `winvocab.rs` | Windows command vocabulary for risk and explain |
 | `tests/intentshell_tests.rs` | the Rust test suite (library API) |
 | `tests/features.ish` | end-to-end feature script run by the real binary |
+| `tests/*_module_tests.rs`, `tests/apache_module.rs` | per-module tests against stubs and fakes (`tests/fixtures/`); `tests/mongodb-container.sh` runs mongodb against a real server |
 | `docs/`, `man/` | this book and the man pages |
-| `packaging/` | rpm, deb, arch, aur; `build.sh`, `build-windows.ps1` |
+| `packaging/` | rpm, deb, arch, aur and per-module packages |
+| `build.sh`, `build-macos.sh`, `build-linux.sh`, `build-windows.ps1`, `start-*.sh`, `push.sh` | build, launch and publish scripts |
+| `.github/` | workflows, issue and pull request templates, `CODEOWNERS`, Dependabot |
 
 ## Conventions
 
@@ -137,11 +142,14 @@ or the `module_shell` helper in the test file for module and hook tests).
 `features.ish` must be run with `INTENTSHELL_HOME` set for the same reason.
 
 When a test fails, re-run just that test while fixing. `cargo clippy` and
-`cargo fmt` are the lint defaults; there is no formatting gate in CI.
+`cargo fmt` are the lint defaults. CI runs them in an advisory job
+(`continue-on-error`), so they do not block a merge yet, but keep new code clean.
 
 CI (`.github/workflows/ci.yml`) runs `cargo build --release --locked` and
-`cargo test --locked` on Ubuntu, macOS and Windows, plus a Windows smoke test
-and packaging jobs.
+`cargo test --locked` on Ubuntu, macOS and Windows, plus a Windows smoke test,
+the lint job and a Windows zip build. `codeql.yml` scans the code, `docs.yml`
+checks and publishes these docs, and `release.yml` builds the release assets
+when a `v*` tag is pushed. See [Building from source](building.md#continuous-integration).
 
 ## Documentation
 
@@ -152,8 +160,10 @@ are in [Maintaining this documentation](maintaining.md).
 
 ## Packaging
 
-`./build.sh` builds release artifacts for each target (macOS tarball, RPM for
-Fedora, RHEL and SLES, DEB, Arch, AUR). The container-based targets package
+`./build.sh` builds release artifacts for each target (macOS `.dmg` and tarball,
+RPM for Fedora, RHEL and SLES, DEB, Arch, AUR, and one package per module).
+`build-macos.sh` and `build-linux.sh` are shortcuts for the macOS and Linux sets.
+A new directory under `modules/` is packaged automatically. The container-based targets package
 `git archive HEAD`, so commit first. Each format has a README under
 `packaging/`. A man page added to `man/` must also be added to the RPM spec and
 `packaging/deb/debian/manpages`; the checker verifies this.
@@ -161,5 +171,8 @@ Fedora, RHEL and SLES, DEB, Arch, AUR). The container-based targets package
 ## Pull requests
 
 Keep a change focused, include tests, and update the docs in the same PR. Run
-`cargo test` and `docs/check-docs.sh` before pushing. Pushes to `master` and
-tags are done by the maintainer.
+`cargo test` and `docs/check-docs.sh` before pushing, and fill in the pull
+request template (`.github/pull_request_template.md`). Pushes to `master` and
+tags are done by the maintainer. Report security problems as described in
+`SECURITY.md`, not in a public issue; issue templates cover bugs, features and
+misclassified risk levels.

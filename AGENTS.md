@@ -11,6 +11,7 @@ cargo build --release
 cargo test                         # one test: cargo test NAME_SUBSTRING
 docs/check-docs.sh                 # docs vs code consistency
 INTENTSHELL_HOME=$(mktemp -d) target/release/ish tests/features.ish
+./start-linux.sh                   # build if stale and start (start-macos.sh, start-windows.sh)
 ```
 
 Never run tests or experiments against `~/.intentshell`; set `INTENTSHELL_HOME`
@@ -31,7 +32,10 @@ to a temp dir.
   change the arguments of an existing hook. Make each new hook as flexible as
   possible (full payload, fired on every path).** See `docs/src/hooks.md`.
 - Update `README.md`, the book page and the man page with any user-visible
-  change, and add a test in `tests/intentshell_tests.rs`.
+  change, and add a test in `tests/intentshell_tests.rs` (module tests are in
+  `tests/<name>_module_tests.rs`). A new directory under `modules/` needs a
+  `# description:` and `# version:` header, a book page and a `SUMMARY.md` line;
+  packaging picks it up by itself.
 - Syntax is `if/then/elif/else/end`, `for/do/end`, `while/do/end`,
   `fn name(a, b) ... end`. Functions get a copy of variables; use `export`.
 - Errors print `intentshell: ...` and return an `i32` status.

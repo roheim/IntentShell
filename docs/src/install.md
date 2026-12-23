@@ -11,7 +11,8 @@ All packages install the man pages too (see [Man pages](man-pages.md)).
 | Debian, Ubuntu, Linux Mint, LMDE | [DEB](#debian-ubuntu-and-linux-mint-deb) |
 | Arch Linux, Manjaro, EndeavourOS | [pacman package](#arch-linux-pacman) |
 | Windows 10/11 | [Zip](#windows) (native) or WSL2 with a Linux package |
-| Anything else with Rust | [From source](building.md) |
+| Anything else with Rust | [From source](building.md), or the `start-*.sh` launchers |
+| Service modules (nginx, apache, git, mongodb, math) | [Module packages](#module-packages) |
 
 The packages are built by the scripts in this repository (`build.sh`,
 `packaging/rpm/build-rpm.sh`, `packaging/deb/build-deb.sh`,
@@ -110,6 +111,37 @@ $ sudo pacman -U dist/arch/pkgs/intentshell-*.pkg.tar.zst
 Built by `./build.sh arch` in an `archlinux` container, so it uses current Arch
 Rust. The package installs `/usr/bin/ish`, the man pages, the licence and the
 README, and adds `/usr/bin/ish` to `/etc/shells` (removed again on uninstall).
+
+## Module packages
+
+Each bundled module is packaged separately as `ish-module-<name>`, so you only
+install the ones you want. Build them with `./build.sh modules` (output in
+`dist/modules/`), then:
+
+```console
+$ sudo apt install ./dist/modules/deb/ish-module-nginx_*_all.deb     # Debian, Ubuntu, Mint
+$ sudo dnf install dist/modules/rpm/ish-module-nginx-*.noarch.rpm    # or zypper install
+$ sudo pacman -U dist/modules/arch/ish-module-nginx-*.pkg.tar.zst
+$ sudo tar -xzf dist/modules/macos/ish-module-nginx-*-macos.tar.gz -C /usr/local
+```
+
+The packages depend on `intentshell`, install into the system module directory
+(`/usr/lib/ish/modules` on Linux, `/usr/local/share/ish/modules` on macOS) and
+do not enable anything. In `ish`, run `module enable nginx` to load it at
+startup. See [Modules](modules.md) and [Building from source](building.md#module-packages).
+
+## Trying it without installing
+
+From a source checkout, a launcher builds `ish` when it is missing or older
+than the sources, then starts it. Arguments go straight to `ish`:
+
+```console
+$ ./start-linux.sh                    # or ./start-macos.sh
+$ ./start-linux.sh -c "files --json"
+$ ./start-windows.sh                  # Git Bash or MSYS2
+```
+
+Set `ISH_BIN` to run a different binary without building.
 
 ## Making ish your login shell
 

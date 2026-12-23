@@ -7,6 +7,8 @@ The documentation lives next to the code, in three places:
 | This book | `docs/src/*.md`, configured by `docs/book.toml` |
 | Man pages | `man/*.1`, `man/*.5`, `man/*.7` |
 | Quick start and command list | `README.md` |
+| Module pages | `docs/src/<module>.md`, one per bundled module, plus the list in `SUMMARY.md` and `README.md` |
+| Contributor and agent guidance | `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `docs/src/development.md`, `docs/src/hooks.md` |
 
 There is no generator: the book is hand-written Markdown, and the man pages are
 hand-written roff. The two cover the same ground in different shapes.
@@ -40,9 +42,10 @@ $ mdbook serve docs --open            # live preview at http://localhost:3000
 
 ## Publish
 
-`docs/github-workflow.yml.example` builds the book and deploys it to GitHub Pages
-when `master` changes. Copy it to `.github/workflows/docs.yml` and set
-*Settings → Pages → Source* to *GitHub Actions*. The resulting address is
+`.github/workflows/docs.yml` (from `docs/github-workflow.yml.example`) runs
+`docs/check-docs.sh` and builds the book on every pull request that touches
+`docs/` or `man/`, and deploys it to GitHub Pages when `master` changes. It
+needs *Settings → Pages → Source* set to *GitHub Actions* once. The resulting address is
 `https://<owner>.github.io/IntentShell/`. Any static host works too: upload the
 contents of `docs/book/`.
 

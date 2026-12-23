@@ -40,6 +40,13 @@ needs `INTENTSHELL_HOME` pointing at a scratch directory. It cannot cover the
 interactive line editor (needs a terminal) or live language-model providers
 (need a network).
 
+The launchers `start-linux.sh`, `start-macos.sh` and `start-windows.sh` (the
+last from Git Bash or MSYS2) run `cargo build --release --locked` when
+`target/release/ish` is missing or older than `src/`, `Cargo.toml` or
+`Cargo.lock`, then start it with your arguments. `ISH_BIN=/path/to/ish` skips
+the build and uses that binary. On Windows the launcher builds through
+`build-windows.ps1`.
+
 ## Everything at once: build.sh
 
 ```console
@@ -58,6 +65,15 @@ $ ./build.sh --list                # what can run on this machine
 | `deb` | `dist/deb/compat/debs/` | Ubuntu 22.04 container; installs on Debian 12+, Ubuntu 22.04+, Mint 21+ |
 | `debian`, `ubuntu` | `dist/deb/<target>/debs/` | distro-native builds, opt-in |
 | `arch` | `dist/arch/pkgs/` | archlinux container (`makepkg`); for Arch, Manjaro, EndeavourOS |
+
+| `modules-deb`, `modules-rpm`, `modules-arch`, `modules-macos` | `dist/modules/<format>/` | one `ish-module-<name>` package per directory under `modules/`; `modules` builds all four |
+| `modules-aur` | `dist/modules/aur/` | `PKGBUILD` and `.SRCINFO` per module, opt-in, never published |
+
+Two wrappers pick sensible sets: `./build-macos.sh` builds the macOS `.dmg` and
+tarball plus the macOS module packages, and `./build-linux.sh` builds the deb,
+the RPMs, the Arch package and the Linux module packages (it needs Docker).
+Options and target names pass through to `build.sh`, for example
+`./build-macos.sh --universal`. Windows has `build-windows.ps1`.
 
 Targets that cannot run on the current machine are skipped when you ask for
 "all", and fail when you name them. RPM, DEB and Arch builds package `git archive
@@ -129,11 +145,18 @@ of `module.ish`, so a new module needs no packaging changes. Details:
 
 ## Continuous integration
 
-`packaging/rpm/github-workflow.yml.example`,
-`packaging/deb/github-workflow.yml.example`,
-`packaging/arch/github-workflow.yml.example` and
-`docs/github-workflow.yml.example` are ready-made GitHub Actions workflows. Copy
-them to `.github/workflows/` to enable them.
+The repository's workflows are in `.github/workflows/`:
+
+| Workflow | When | What |
+|---|---|---|
+| `ci.yml` | push to `master`, pull requests | `cargo build --release --locked` and `cargo test --locked` on Ubuntu, macOS and Windows, a Windows smoke test, a Windows zip artifact, and an advisory lint job (`cargo clippy -D warnings`, `cargo fmt --check`) |
+| `codeql.yml` | push, pull requests, weekly | CodeQL code scanning |
+| `docs.yml` | changes to `docs/` or `man/` | runs `docs/check-docs.sh`, builds the book and deploys it to GitHub Pages from `master` |
+| `release.yml` | a pushed `v*` tag, or manually | builds Linux and macOS tarballs, the Windows zip and the `.deb`, writes `SHA256SUMS` and attaches everything to the GitHub release |
+
+Dependabot proposes cargo and GitHub Actions updates weekly. The RPM, Arch and
+deb packaging directories also carry `github-workflow.yml.example` files, which
+are not enabled.
 
 ## Publishing: push.sh
 
@@ -157,4 +180,6 @@ $ ./push.sh                               # just push master and new tags
 3. Update the version in the `.TH` line of each man page and in
    `docs/book.toml`'s text if it appears there. `docs/check-docs.sh` checks the
    man pages.
-4. Commit, then `./build.sh`, then `./push.sh --tag` to publish.
+4. Commit, then `./build.sh`, then `./push.sh --tag` to publish. Pushing the
+   `v<version>` tag also runs `release.yml`, which attaches the tarballs, the
+   Windows zip, the `.deb` and `SHA256SUMS` to the GitHub release.
