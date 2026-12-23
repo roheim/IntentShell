@@ -24,9 +24,12 @@
   - [The nginx module](nginx.md)
   - [Apache HTTPD module](apache.md)
   - [The math module](math.md)
+  - [The services module](services.md)
   - [The git module](git.md)
   - [The mongodb module](mongodb.md)
   - [The backup module](backup.md)
+  - [The postgres module](postgres.md)
+  - [The mysql module](mysql.md)
 - [Differences from POSIX sh](limitations.md)
 
 # Safety and intent

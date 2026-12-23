@@ -1,4 +1,4 @@
-//! Tests for the bundled `git` module (`modules/git/module.ish`, command `gx`).
+//! Tests for the bundled `git` module (`modules/git/main.rs`, command `gx`).
 //! They drive the real `ish` binary and the real `git` against throwaway
 //! repositories (a bare "remote" plus clones) in a temp directory. Skipped
 //! when `git` is not installed.
@@ -67,7 +67,7 @@ impl Rig {
     }
 
     fn gx_in(&self, sub: &str, script: &str) -> (String, i32) {
-        let module = format!("{}/modules/git/module.ish", env!("CARGO_MANIFEST_DIR"));
+        let module = env!("CARGO_BIN_EXE_ish-module-git");
         let out = Command::new(env!("CARGO_BIN_EXE_ish"))
             .arg("-c")
             .arg(format!("module load {module}\n{script}"))
@@ -406,7 +406,7 @@ fn module_fires_hooks_and_info() {
 fn outside_a_repo_is_an_error() {
     need_git!();
     let r = Rig::new("none");
-    let module = format!("{}/modules/git/module.ish", env!("CARGO_MANIFEST_DIR"));
+    let module = env!("CARGO_BIN_EXE_ish-module-git");
     let out = Command::new(env!("CARGO_BIN_EXE_ish"))
         .arg("-c")
         .arg(format!("module load {module}\ngx status"))
@@ -418,4 +418,14 @@ fn outside_a_repo_is_an_error() {
         .unwrap();
     let text = String::from_utf8_lossy(&out.stderr);
     assert!(text.contains("not inside a git repository"), "{text}");
+}
+
+#[test]
+fn prompt_hook_and_info_provider() {
+    need_git!();
+    let r = Rig::new("prompt");
+    r.seed();
+    let (out, _) = r.gx("gx prompt on\nhook run prompt\necho P=$PROMPT_EXTRA\ninfo git");
+    assert!(out.contains("P= (main)"), "{out}");
+    assert!(out.contains("branch") && out.contains("main"), "{out}");
 }
