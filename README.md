@@ -91,6 +91,8 @@ ish --version                 # Show version
 ./build.sh                  # macOS tarball + Fedora, RHEL, SLES RPMs + a .deb + an Arch package (skips what this machine can't build)
 ./build.sh macos --universal  # arm64 + x86_64 binary
 ./build.sh fedora rhel      # just some targets; ./build.sh --list shows what is available
+./build-macos.sh              # shortcut: macOS tarball + macOS module packages (options pass through, e.g. --universal)
+./build-linux.sh              # shortcut: deb, RPMs, Arch and the Linux module packages (needs docker)
 ```
 
 Artifacts go to `dist/`. The macOS tarball contains `ish`, the license, the README and `man/man{1,5,7}/`; copy the pages into a directory on your `MANPATH` (for example `/usr/local/share/man`) to use `man ish`. macOS builds natively and needs Rust; the RPM, deb and Arch targets need Docker and a committed tree.
