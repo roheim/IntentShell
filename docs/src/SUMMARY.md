@@ -6,6 +6,7 @@
 
 - [Installation](install.md)
 - [Getting started](getting-started.md)
+- [Writing .ish files](writing-ish-files.md)
 - [The interactive shell](repl.md)
 - [Configuration](configuration.md)
 

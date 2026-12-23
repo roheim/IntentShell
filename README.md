@@ -72,6 +72,7 @@ IntentShell combines seamless POSIX/Unix command passthrough with a built-in saf
   - Pipelines (`|`), chains (`&&`, `||`, `;`), redirections (`>`, `>>`, `<`, `2>`, `2>>`, `2>&1`, `&>`, `&>>`), background jobs (`&`, `jobs`, `fg`)
   - Control flow: `if ... then ... elif ... else ... end`, `for x in ... do ... end`, `while ... do ... end`, `fn name(a, b) ... end`, `return`
   - Integer arithmetic: `$((x + 1))` supports `+ - * / %`, comparisons, `&& ||`, bit ops, shifts, `?:`, parentheses, and hex literals
+  - How to write `.ish` scripts: [docs/src/writing-ish-files.md](docs/src/writing-ish-files.md)
   - Loop control: `break` and `continue` inside `for` / `while`; `$?` holds the last exit status
 
 ---
