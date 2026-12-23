@@ -288,7 +288,7 @@ until you `unset PROMPT_EXTRA`).
 
 ## Writing a module that does real work
 
-The bundled `nginx`, `apache` and `mongodb` modules show the pattern. What
+The bundled `nginx`, `apache`, `git`, `mongodb` and `math` modules show the pattern. The `git` module keeps its diff scanning and tables in `gx.sh`, and `math` its arithmetic in `math.awk`, for the same reason. What
 they learned the hard way, for the next author:
 
 - Ship helper files next to `module.ish` and copy `$MODULE_DIR` into a variable

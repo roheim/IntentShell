@@ -1,6 +1,6 @@
 # IntentShell
 
-IntentShell (`ish`) is a shell for macOS and Linux, written in Rust. It runs
+IntentShell (`ish`) is a shell for macOS, Linux and Windows, written in Rust. It runs
 ordinary commands, pipelines and scripts, and wraps them in a safety and intent
 layer:
 
@@ -15,6 +15,10 @@ layer:
   content-addressed store. `undo` puts them back.
 - **Structured tables.** `files`, `procs`, `disk`, `env`, `tx` and `history`
   print tables and, with `--json`, JSON.
+- **Modules, hooks and system info.** Modules are plain `ish` scripts. Bundled
+  ones manage NGINX, Apache, MongoDB and local git repositories, and add a
+  calculator. `hook` lets them react to the shell, and `info` reads CPU,
+  memory, disks, network and more.
 - **A modern line editor.** Syntax highlighting that doubles as a safety check,
   history suggestions, fuzzy history search and completion, with no external
   library.
@@ -49,6 +53,8 @@ type runs as typed. The one place where a confirmation is required is a
 | Know what a builtin does | [Builtin commands](builtins.md) |
 | Understand undo | [Snapshots and undo](snapshots.md) |
 | Use plain-English requests | [The intent bar](intent.md) |
+| Extend the shell or manage a service | [Modules, hooks and system info](modules.md) |
+| Change IntentShell itself | [Developer guide](development.md) |
 | Set options, startup files, API keys | [Configuration](configuration.md) |
 | Read this offline as man pages | [Man pages](man-pages.md) |
 

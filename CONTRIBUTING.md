@@ -6,8 +6,9 @@ Thanks for helping out. Bug reports, docs fixes and small features are all welco
 
 ```bash
 cargo build --release   # binary at target/release/ish
-cargo test              # all tests (tests/intentshell_tests.rs)
-cargo clippy --all-targets
+cargo test              # all tests (tests/intentshell_tests.rs and the module tests)
+docs/check-docs.sh      # docs vs code
+cargo clippy --all-targets   # CI runs these two as an advisory job
 cargo fmt
 ```
 

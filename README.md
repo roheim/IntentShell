@@ -163,7 +163,7 @@ Built in an `archlinux` container with `makepkg`; installs the man pages and reg
 
 ### Install a module package
 
-Each module (`modules/<name>/`, such as `nginx`, `apache`, `git` and `mongodb`) is packaged separately as `ish-module-<name>`, so you only install the ones you want:
+Each module (`modules/<name>/`, such as `nginx`, `apache`, `git`, `mongodb` and `math`) is packaged separately as `ish-module-<name>`, so you only install the ones you want:
 
 ```bash
 ./build.sh modules                    # deb, rpm, arch and macOS packages for every module -> dist/modules/
@@ -174,10 +174,11 @@ The packages depend on `intentshell`, install into the system module directory a
 
 ### Documentation
 
-- **Web docs** (mdBook sources in [`docs/`](docs/src/SUMMARY.md)): install, getting started, the language, builtins, configuration, safety and snapshots, and building from source. Build them with `mdbook build docs` (output in `docs/book/`) or read the Markdown directly.
+- **Web docs** (mdBook sources in [`docs/`](docs/src/SUMMARY.md), published to GitHub Pages by the `Docs` workflow): install, getting started, the language, builtins, configuration, safety and snapshots, modules and hooks (with a page for each bundled module), and building from source. Build them with `mdbook build docs` (output in `docs/book/`) or read the Markdown directly.
 - **Man pages** (in [`man/`](man/)): `ish(1)`, `ish-config(5)`, and `ish-language(7)`, `ish-builtins(7)`, `ish-safety(7)`, `ish-intent(7)`, `ish-repl(7)`, `ish-modules(7)`. The RPM, the .deb, the Arch package and the macOS tarball install them; to read one straight from a checkout, run `man ./man/ish.1`.
 - **For contributors and AI agents:** [`AGENTS.md`](AGENTS.md), the [developer guide](docs/src/development.md) and the [hook system reference](docs/src/hooks.md).
 - `docs/check-docs.sh` checks that the docs still match the code (builtins, environment variables, version, packaging).
+- **Project policies:** [`CONTRIBUTING.md`](CONTRIBUTING.md), [`SECURITY.md`](SECURITY.md) (report vulnerabilities privately), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md). Issue and pull request templates live in `.github/`.
 
 ### Startup files
 
@@ -225,5 +226,9 @@ The packages depend on `intentshell`, install into the system module directory a
 ## Testing
 
 ```bash
-cargo test
+cargo test                      # unit, integration and module tests (stubs and fakes, no services needed)
+docs/check-docs.sh              # docs vs code consistency
+INTENTSHELL_HOME=$(mktemp -d) target/release/ish tests/features.ish   # end-to-end feature script
 ```
+
+CI builds and tests on Ubuntu, macOS and Windows for every pull request, runs CodeQL and an advisory clippy/rustfmt job, and a pushed `v*` tag builds release assets (tarballs, Windows zip, `.deb`, `SHA256SUMS`). `tests/mongodb-container.sh` runs the mongodb module against a real server in Docker.
