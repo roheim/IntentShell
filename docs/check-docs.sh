@@ -102,7 +102,7 @@ for f in man/*; do
     grep -q "$base" packaging/rpm/intentshell.spec || fail "RPM spec does not install $base"
     grep -q "$base" packaging/deb/debian/manpages || fail "debian/manpages does not list $base"
 done
-grep -q 'man' build-macos.sh || fail "build-macos.sh does not add man pages to the tarball"
+grep -q 'man/man' build.sh || fail "build.sh does not add man pages to the tarball"
 
 # ---- lint -------------------------------------------------------------------
 step "man page lint"

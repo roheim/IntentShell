@@ -99,6 +99,8 @@ Anyone can then `hook add bar:refreshed their_fn`. Use your module's name as
 the namespace. The bundled modules do this: `modules/apache/module.ish` fires
 `apache:changed ACTION DOMAIN` and `apache:service ACTION STATUS` (see
 [Apache HTTPD module](apache.md)).
+`modules/mongodb` fires `mdb:started`, `mdb:config` and other `mdb:` events (see
+[the mongodb module](mongodb.md#hook-events)).
 
 ## Ownership and modules
 
@@ -112,6 +114,24 @@ anyone else's.
 A module's whole interaction with the core is: define functions, `hook add`
 them to events, optionally `info register` a provider. There is no native
 plugin interface (by design; see the safety notes in [modules](modules.md)).
+
+Providers pair well with hooks, because the `info` values are plain strings.
+No hook changed to make them available. For example, warn after each command
+when the disk is nearly full, or put the busiest core in the prompt:
+
+```ish
+fn disk_watch()
+  used=$(info disk.use_pct)
+  if test "$used" -gt 90
+    echo "warning: root disk is ${used}% full"
+  end
+end
+hook add postexec disk_watch
+```
+
+Note that `cpuperf`, `diskio` and `network` sample for `INTENTSHELL_INFO_SAMPLE_MS`
+(250 ms by default), so avoid reading them from `prompt` or `preexec` hooks
+unless you lower it.
 
 ## Examples
 
