@@ -99,7 +99,7 @@ main() {
     local dest=$OUT/$target
     mkdir -p "$dest"
 
-    git -C "$ROOT" archive --format=tar.gz --prefix="intentshell-$upstream/" \
+    git -C "$ROOT" -c tar.umask=0022 archive --format=tar.gz --prefix="intentshell-$upstream/" \
         -o "$dest/intentshell-$upstream.tar.gz" HEAD
 
     if [ "$target" = host ]; then

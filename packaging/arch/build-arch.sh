@@ -65,7 +65,7 @@ main() {
     version=$(sed -n "s/^pkgver=//p" "$ROOT/$PKGBUILD_REL" | head -1)
     mkdir -p "$OUT"
 
-    git -C "$ROOT" archive --format=tar.gz --prefix="intentshell-$version/" \
+    git -C "$ROOT" -c tar.umask=0022 archive --format=tar.gz --prefix="intentshell-$version/" \
         -o "$OUT/intentshell-$version.tar.gz" HEAD
 
     if [ "$target" = host ]; then

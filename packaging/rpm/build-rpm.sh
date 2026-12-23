@@ -123,7 +123,7 @@ build_one() {
     dest=$OUT/$distro${rel:+-$rel}
     mkdir -p "$dest"
 
-    git -C "$ROOT" archive --format=tar.gz --prefix="intentshell-$version/" \
+    git -C "$ROOT" -c tar.umask=0022 archive --format=tar.gz --prefix="intentshell-$version/" \
         -o "$dest/intentshell-$version.tar.gz" HEAD
 
     echo "==> Building intentshell $version for $distro${rel:+ $rel}"
