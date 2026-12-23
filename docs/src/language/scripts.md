@@ -1,7 +1,8 @@
 # Scripts
 
 An IntentShell script is a text file of statements, by convention named
-`*.ish`. Run it by naming it:
+`*.ish`. For a step-by-step guide, see [Writing .ish files](../writing-ish-files.md).
+Run it by naming it:
 
 ```console
 $ ish script.ish arg1 arg2
