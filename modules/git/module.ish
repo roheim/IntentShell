@@ -1,0 +1,1397 @@
+# description: Maintain local git repositories: status, safe commits, sync, undo and recovery, cleanup, health, releases, worktrees, many repos
+# version: 0.1.0
+#
+# Usage: gx help
+#
+# The command is `gx`, so it never shadows the real `git`. Everything here calls
+# the ordinary `git` binary; the module only adds safety nets and shortcuts.
+# Parts that are awkward in ish (scanning a diff for secrets, tables, loops over
+# many repositories) are in gx.sh next to this file.
+#
+# Language notes for editors of this file: there is no word splitting, a
+# function's variable changes are discarded when it returns, functions cannot
+# be piped or redirected (capture them with $(...)), and `$@` is a single word.
+# So subcommands receive their arguments as $1..$9 (missing ones are empty and
+# skipped), helpers print results, and `x=$(cmd)` always leaves $?=0 (use
+# `if cmd then` to test a status).
+#
+# Hook events this module fires (custom events, so no core hook is needed):
+#   gx:saved SHA BRANCH      after `gx save` made a commit
+#   gx:synced BRANCH         after `gx sync` finished
+#   gx:cleaned COUNT         after `gx cleanup --yes` removed something
+#   gx:released TAG          after `gx release` created a tag
+#   gx:backup ID LABEL       after a safety backup was recorded (its output is hidden)
+#   gx:restored ID           after `gx restore` ran
+
+# ---------------------------------------------------------------- settings --
+# Every GX_* variable can be set in the environment before the module loads.
+
+GX_DIR="$MODULE_DIR"
+if test -z "$GX_MAX_MB" then GX_MAX_MB=5 end                # largest file `gx save` accepts
+if test -z "$GX_KEEP_BACKUPS" then GX_KEEP_BACKUPS=30 end   # safety backups kept
+if test -z "$GX_STASH_DAYS" then GX_STASH_DAYS=30 end       # stashes older than this are cleanup candidates
+if test -z "$GX_BIG_REPO_MB" then GX_BIG_REPO_MB=500 end    # `gx health` warns above this size
+if test -z "$GX_PROTECTED" then GX_PROTECTED="main master" end
+
+# --------------------------------------------------------------- helpers ----
+
+fn _gx_err(msg)
+  sh -c 'printf "gx: %s\n" "$1" >&2' _ "$msg"
+end
+
+fn _gx_errraw(msg)
+  sh -c 'printf "%s\n" "$1" >&2' _ "$msg"
+end
+
+fn _gx_sh(sub, a1, a2, a3)
+  sh "$GX_DIR/gx.sh" "$sub" "$a1" "$a2" "$a3"
+end
+
+# Is the current directory inside a work tree? Prints an error when not.
+fn _gx_need_repo()
+  if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1 then
+    _gx_err "not inside a git repository"
+    return 1
+  end
+end
+
+fn _gx_branch()
+  git symbolic-ref --short -q HEAD
+end
+
+fn _gx_gitdir()
+  git rev-parse --absolute-git-dir
+end
+
+fn _gx_changes()
+  git status --porcelain | wc -l | tr -d ' '
+end
+
+fn _gx_has_upstream()
+  git rev-parse -q --verify '@{u}' >/dev/null 2>&1
+end
+
+fn _gx_has_commits()
+  git rev-parse -q --verify HEAD >/dev/null 2>&1
+end
+
+# merge, rebase, cherry-pick, revert or bisect in progress? Prints its name.
+fn _gx_operation()
+  gd=$(_gx_gitdir)
+  if test -e "$gd/MERGE_HEAD" then echo merge
+  elif test -d "$gd/rebase-merge" || test -d "$gd/rebase-apply" then echo rebase
+  elif test -e "$gd/CHERRY_PICK_HEAD" then echo cherry-pick
+  elif test -e "$gd/REVERT_HEAD" then echo revert
+  elif test -e "$gd/BISECT_LOG" then echo bisect
+  end
+end
+
+# The branch other branches are compared with: GX_BASE, origin's HEAD, main, master.
+fn _gx_base()
+  if test -n "$GX_BASE" then
+    echo "$GX_BASE"
+    return 0
+  end
+  b=$(git symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##')
+  if test -n "$b" then
+    echo "$b"
+    return 0
+  end
+  for c in main master trunk develop do
+    if git show-ref --verify --quiet "refs/heads/$c" then
+      echo "$c"
+      return 0
+    end
+  end
+  _gx_branch
+end
+
+fn _gx_is_protected(b)
+  printf ' %s ' "$GX_PROTECTED" | grep -q " $b "
+end
+
+# ish does not split a variable into words, so lines are visited by number.
+fn _gx_count(s)
+  if test -z "$s" then
+    echo 0
+  else
+    printf '%s\n' "$s" | wc -l | tr -d ' '
+  end
+end
+
+fn _gx_nth(s, i)
+  printf '%s\n' "$s" | sed -n "${i}p"
+end
+
+fn _gx_lower(s)
+  printf '%s' "$s" | tr 'A-Z' 'a-z'
+end
+
+# ------------------------------------------------- safety backups and undo --
+# Before anything that can lose work, the module records a backup: a ref
+# refs/ish/backup/ID pointing at HEAD and, when the work tree has changes, a
+# second ref refs/ish/backup/ID-wip pointing at a commit holding them
+# (what `git stash create` builds). Nothing is garbage collected while a ref
+# points at it. `gx restore ID` puts both back. Untracked files are not touched
+# by the operations that take backups.
+
+fn _gx_backup(label)
+  if test "$dry" = 1 then
+    echo "would take a safety backup ($label)"
+    return 0
+  end
+  if ! _gx_has_commits then return 0 end
+  ts=$(date +%Y%m%d-%H%M%S)
+  # ts-NN-label: NN counts backups made in the same second, so names sort in time order
+  seq=$(git for-each-ref --format='%(refname)' "refs/ish/backup/$ts-*" | grep -vc -- '-wip$')
+  num=$(sh -c 'printf "%02d" "$1"' _ $((seq + 1)))
+  id="$ts-$num-$label"
+  git update-ref "refs/ish/backup/$id" HEAD
+  w=$(git stash create "gx backup $id" 2>/dev/null)
+  if test -n "$w" then git update-ref "refs/ish/backup/$id-wip" "$w" end
+  _gx_sh prune-backups "$GX_KEEP_BACKUPS"
+  hook run gx:backup "$id" "$label" >/dev/null
+  export GX_LAST_BACKUP="$id"
+  echo "$id"
+end
+
+fn _gx_cmd_backups(a1)
+  _gx_need_repo
+  if test $? -ne 0 then return 1 end
+  _gx_sh backups
+end
+
+# gx restore ID|latest: HEAD and work tree back to a backup (after a new backup).
+fn _gx_cmd_restore(a1, a2, a3)
+  _gx_need_repo
+  if test $? -ne 0 then return 1 end
+  id=$1
+  if test -z "$id" then
+    _gx_err "usage: gx restore ID|latest   (list them with: gx backups)"
+    return 1
+  end
+  if test "$id" = latest then
+    id=$(git for-each-ref --sort=-refname --format='%(refname:short)' refs/ish/backup | grep -Ev -- '-wip$' | head -1 | sed 's#^ish/backup/##')
+  end
+  if test -z "$id" || ! git show-ref --verify --quiet "refs/ish/backup/$id" then
+    _gx_err "no such backup: $id (list them with: gx backups)"
+    return 1
+  end
+  if test "$(_gx_operation)" != "" then
+    _gx_err "a $(_gx_operation) is in progress; finish or abort it first (gx conflicts)"
+    return 1
+  end
+  keepid=$(_gx_backup before-restore)
+  git reset --hard "refs/ish/backup/$id" >/dev/null
+  if git show-ref --verify --quiet "refs/ish/backup/$id-wip" then
+    if git stash apply --index "refs/ish/backup/$id-wip" >/dev/null 2>&1 then
+      echo "gx: restored $id (commits and uncommitted changes)"
+    else
+      git stash apply "refs/ish/backup/$id-wip" >/dev/null 2>&1
+      echo "gx: restored $id (uncommitted changes applied without the staged/unstaged split)"
+    end
+  else
+    echo "gx: restored $id"
+  end
+  hook run gx:restored "$id"
+end
+
+# gx undo [commit|N | reflog | to REF | file PATH]
+fn _gx_cmd_undo(a1, a2, a3)
+  _gx_need_repo
+  if test $? -ne 0 then return 1 end
+  what=$1
+  if test "$what" = reflog || test "$what" = log then
+    git reflog -n ${2:-20} --format='%C(yellow)%h%C(reset) %gd  %gs  %C(dim)%cr%C(reset)'
+    echo ""
+    echo "go back to one with: gx undo to HEAD@{N}"
+    return 0
+  end
+  if test "$what" = to then
+    ref=$2
+    if test -z "$ref" then
+      _gx_err "usage: gx undo to REF   (see: gx undo reflog)"
+      return 1
+    end
+    if ! git rev-parse -q --verify "$ref^{commit}" >/dev/null 2>&1 then
+      _gx_err "not a commit: $ref"
+      return 1
+    end
+    id=$(_gx_backup undo-to)
+    git reset --hard "$ref" >/dev/null
+    echo "gx: moved $(_gx_branch) to $(git rev-parse --short HEAD) (backup $id, undo with: gx restore $id)"
+    return 0
+  end
+  n=1
+  if test -n "$what" && test "$what" != commit then n=$what end
+  if ! printf '%s' "$n" | grep -Eq '^[0-9]+$' then
+    _gx_err "usage: gx undo [N | reflog | to REF]"
+    return 1
+  end
+  if ! _gx_has_commits then
+    _gx_err "no commits to undo"
+    return 1
+  end
+  if ! git rev-parse -q --verify "HEAD~$n" >/dev/null 2>&1 then
+    _gx_err "fewer than $n commits to undo"
+    return 1
+  end
+  if test "$dry" = 1 then
+    echo "would undo the last $n commit(s), keeping their changes staged:"
+    git log -n "$n" --format='  %h %s'
+    return 0
+  end
+  id=$(_gx_backup undo)
+  git log -n "$n" --format='  undone: %h %s'
+  git reset --soft "HEAD~$n" >/dev/null
+  echo "gx: the changes are staged again (backup $id; redo with: gx restore $id)"
+end
+
+# gx discard PATH...: throw away uncommitted changes in files, after a backup.
+fn _gx_cmd_discard(a1, a2, a3, a4, a5, a6)
+  _gx_need_repo
+  if test $? -ne 0 then return 1 end
+  if test -z "$1" then
+    _gx_err "usage: gx discard FILE...   (a backup is taken first: gx restore latest)"
+    return 1
+  end
+  if test "$dry" = 1 then
+    echo "would discard changes in: $1 $2 $3 $4 $5 $6"
+    return 0
+  end
+  id=$(_gx_backup discard)
+  for f in $1 $2 $3 $4 $5 $6 do
+    if test -n "$f" then git checkout HEAD -- "$f" end
+  end
+  echo "gx: discarded (backup $id; get it back with: gx restore $id)"
+end
+
+# gx lost: commits no branch or tag points to any more, newest first.
+fn _gx_cmd_lost()
+  _gx_need_repo
+  if test $? -ne 0 then return 1 end
+  _gx_sh lost
+end
+
+# gx recover SHA [BRANCH]: make a branch from a lost commit.
+fn _gx_cmd_recover(a1, a2)
+  _gx_need_repo
+  if test $? -ne 0 then return 1 end
+  if test -z "$1" then
+    _gx_err "usage: gx recover SHA [BRANCH]   (find SHAs with: gx lost, gx undo reflog)"
+    return 1
+  end
+  name=$2
+  if test -z "$name" then name="recovered-$1" end
+  if ! git rev-parse -q --verify "$1^{commit}" >/dev/null 2>&1 then
+    _gx_err "not a commit: $1"
+    return 1
+  end
+  if test "$dry" = 1 then
+    echo "would create branch $name at $1"
+    return 0
+  end
+  git branch "$name" "$1"
+  echo "gx: created branch $name at $(git rev-parse --short "$1")"
+end
+
+# gx amend [MESSAGE]: change the last commit (message and/or staged changes).
+fn _gx_cmd_amend(a1)
+  _gx_need_repo
+  if test $? -ne 0 then return 1 end
+  if ! _gx_has_commits then
+    _gx_err "no commit to amend"
+    return 1
+  end
+  if _gx_has_upstream && test "$(git rev-list --count '@{u}..HEAD')" = 0 && test "$force" != 1 then
+    _gx_err "the last commit is already pushed; amending it rewrites shared history (use --force to do it anyway)"
+    return 1
+  end
+  if test "$dry" = 1 then
+    echo "would amend the last commit ($(git log -1 --format='%h %s'))"
+    return 0
+  end
+  id=$(_gx_backup amend)
+  if test -n "$1" then
+    git commit --amend -m "$1"
+  else
+    git commit --amend --no-edit
+  end
+  echo "gx: amended (backup $id)"
+end
+
+# ------------------------------------------------------------------ status --
+
+fn _gx_cmd_status(a1)
+  _gx_need_repo
+  if test $? -ne 0 then return 1 end
+  top=$(git rev-parse --show-toplevel)
+  b=$(_gx_branch)
+  if test -z "$b" then b="(detached at $(git rev-parse --short HEAD 2>/dev/null))" end
+  up=""
+  ahead=0
+  behind=0
+  if _gx_has_upstream then
+    up=$(git rev-parse --abbrev-ref '@{u}')
+    behind=$(git rev-list --left-right --count '@{u}...HEAD' | awk '{print $1}')
+    ahead=$(git rev-list --left-right --count '@{u}...HEAD' | awk '{print $2}')
+  end
+  staged=$(git status --porcelain | awk '/^[MADRC]/ {n++} END {print n+0}')
+  modified=$(git status --porcelain | awk '/^.[MD]/ {n++} END {print n+0}')
+  untracked=$(git status --porcelain | awk '/^\?\?/ {n++} END {print n+0}')
+  conflicts=$(git status --porcelain | awk '/^(UU|AA|DD|AU|UA|DU|UD)/ {n++} END {print n+0}')
+  stashes=$(git stash list | wc -l | tr -d ' ')
+  op=$(_gx_operation)
+  if test "$1" = --json then
+    printf '{"repo":"%s","branch":"%s","upstream":"%s","ahead":%s,"behind":%s,"staged":%s,"modified":%s,"untracked":%s,"conflicts":%s,"stashes":%s,"operation":"%s"}\n' "$top" "$b" "$up" "$ahead" "$behind" "$staged" "$modified" "$untracked" "$conflicts" "$stashes" "$op"
+    return 0
+  end
+  echo "repo       $top"
+  if test -n "$up" then
+    echo "branch     $b  ->  $up  (ahead $ahead, behind $behind)"
+  else
+    echo "branch     $b  (no upstream)"
+  end
+  if _gx_has_commits then echo "last       $(git log -1 --format='%h %s (%cr)')" end
+  echo "changes    $staged staged, $modified modified, $untracked untracked"
+  if test "$conflicts" != 0 then echo "conflicts  $conflicts file(s): run gx conflicts" end
+  if test "$stashes" != 0 then echo "stashes    $stashes" end
+  if test -n "$op" then echo "in progress $op: finish it with gx conflicts continue, or give up with gx conflicts abort" end
+  # what to do next
+  if test "$conflicts" != 0 then
+    echo "next       resolve the conflicts: gx conflicts"
+  elif test "$staged" != 0 || test "$modified" != 0 || test "$untracked" != 0 then
+    echo "next       gx save \"message\" --all"
+  elif test "$ahead" != 0 then
+    echo "next       gx push   (or gx sync --push)"
+  elif test "$behind" != 0 then
+    echo "next       gx sync"
+  end
+end
+
+fn _gx_cmd_log(a1)
+  _gx_need_repo
+  if test $? -ne 0 then return 1 end
+  n=${1:-15}
+  git log -n "$n" --graph --decorate=short --format='%C(yellow)%h%C(reset) %s %C(dim)(%an, %cr)%C(reset)%C(auto)%d%C(reset)'
+end
+
+# ------------------------------------------------------------- safe commit --
+# gx save [MESSAGE] [--all|-a] [--tracked|-u] [--auto] [--push] [--force]
+# Stage (optionally), check what is staged, commit.
+
+fn _gx_cmd_save(a1, a2, a3, a4, a5, a6)
+  _gx_need_repo
+  if test $? -ne 0 then return 1 end
+  msg=""
+  all=0
+  tracked=0
+  auto=0
+  push=0
+  want=""
+  for a in $1 $2 $3 $4 $5 $6 do
+    if test -n "$a" then
+      if test "$want" = msg then
+        msg="$a"
+        want=""
+      elif test "$a" = --all || test "$a" = -a then all=1
+      elif test "$a" = --tracked || test "$a" = -u then tracked=1
+      elif test "$a" = --auto then auto=1
+      elif test "$a" = --push then push=1
+      elif test "$a" = -m then want=msg
+      else msg="$a"
+      end
+    end
+  end
+  op=$(_gx_operation)
+  if test -n "$op" && test "$op" != merge && test "$op" != cherry-pick && test "$op" != revert then
+    _gx_err "a $op is in progress; use gx conflicts continue"
+    return 1
+  end
+  if test "$(git status --porcelain | awk '/^(UU|AA|DD|AU|UA|DU|UD)/ {n++} END {print n+0}')" != 0 then
+    _gx_err "unresolved conflicts; resolve them first (gx conflicts)"
+    return 1
+  end
+  if test -z "$(git config user.name)" || test -z "$(git config user.email)" then
+    _gx_err "git does not know who you are. Run: git config --global user.name \"Your Name\" and git config --global user.email you@example.com"
+    return 1
+  end
+  if test "$dry" = 1 then
+    if test "$all" = 1 then echo "would stage everything (git add -A)" end
+  elif test "$all" = 1 then
+    git add -A
+  elif test "$tracked" = 1 then
+    git add -u
+  end
+  if test "$dry" != 1 && git diff --cached --quiet && _gx_has_commits then
+    if test "$(_gx_changes)" = 0 then
+      echo "gx: nothing to commit, the work tree is clean"
+    else
+      _gx_err "nothing is staged. Use gx save --all to stage everything, or git add FILE"
+      return 1
+    end
+    return 0
+  end
+  # safety scan of what is staged
+  found=$(_gx_sh scan "$GX_MAX_MB")
+  if test -n "$found" then
+    echo "gx: found things worth a second look in the staged changes:"
+    printf '%s\n' "$found" | awk -F'|' '{ printf "  %-7s %s  (%s)\n", $1, $2, $3 }'
+    if test "$force" = 1 then
+      echo "gx: --force given, committing anyway"
+    else
+      _gx_err "not committing. Fix or unstage them (git restore --staged FILE), or run again with --force"
+      return 1
+    end
+  end
+  b=$(_gx_branch)
+  if _gx_is_protected "$b" && _gx_has_upstream then
+    echo "gx: note: you are committing straight to $b (gx new NAME starts a branch)"
+  end
+  if test -z "$msg" then
+    if test "$auto" = 1 then
+      names=$(git diff --cached --name-only | head -3 | tr '\n' ' ' | sed 's/ $//; s/ /, /g')
+      total=$(git diff --cached --name-only | wc -l | tr -d ' ')
+      msg="Update $names"
+      if test "$total" -gt 3 then msg="$msg and $((total - 3)) more" end
+    else
+      _gx_err "a message is needed: gx save \"message\"   (or --auto to describe the files)"
+      return 1
+    end
+  end
+  if test "$dry" = 1 then
+    echo "would commit with message: $msg"
+    return 0
+  end
+  git commit -q -m "$msg"
+  if test $? -ne 0 then return 1 end
+  sha=$(git rev-parse --short HEAD)
+  echo "gx: committed $sha on $b: $msg"
+  hook run gx:saved "$sha" "$b"
+  if test "$push" = 1 then _gx_cmd_push end
+end
+
+fn _gx_cmd_push()
+  _gx_need_repo
+  if test $? -ne 0 then return 1 end
+  b=$(_gx_branch)
+  if test -z "$b" then
+    _gx_err "detached HEAD: nothing to push"
+    return 1
+  end
+  if test -z "$(git remote)" then
+    _gx_err "this repository has no remote (git remote add origin URL)"
+    return 1
+  end
+  if test "$dry" = 1 then
+    echo "would push $b"
+    return 0
+  end
+  if _gx_has_upstream then
+    git push
+  else
+    r=$(git remote | head -1)
+    git push -u "$r" "$b"
+  end
+end
+
+# gx new NAME / gx switch NAME: branches without losing work in progress.
+fn _gx_cmd_new(a1, a2)
+  _gx_need_repo
+  if test $? -ne 0 then return 1 end
+  if test -z "$1" then
+    _gx_err "usage: gx new BRANCH [FROM]"
+    return 1
+  end
+  if ! git check-ref-format --branch "$1" >/dev/null 2>&1 then
+    _gx_err "not a valid branch name: $1"
+    return 1
+  end
+  if test "$dry" = 1 then
+    echo "would create and switch to $1"
+    return 0
+  end
+  if test -n "$2" then git switch -c "$1" "$2" else git switch -c "$1" end
+end
+
+fn _gx_cmd_switch(a1)
+  _gx_need_repo
+  if test $? -ne 0 then return 1 end
+  if test -z "$1" then
+    _gx_err "usage: gx switch BRANCH"
+    return 1
+  end
+  if test "$dry" = 1 then
+    echo "would switch to $1 (carrying uncommitted changes along, or stashing them)"
+    return 0
+  end
+  if git switch "$1" 2>/dev/null then
+    return 0
+  end
+  if test "$(_gx_changes)" = 0 then
+    git switch "$1"
+    return $?
+  end
+  # changes collide with the target branch: park them, switch, bring them back
+  git stash push -q -u -m "gx: carried to $1"
+  if git switch "$1" then
+    if git stash pop -q then
+      echo "gx: switched to $1 with your changes"
+    else
+      echo "gx: switched to $1; the changes conflict, they are kept in the stash (gx stash list)"
+    end
+  else
+    git stash pop -q
+    return 1
+  end
+end
+
+# gx stash [MESSAGE] | list | pop | show [N] | drop [N]
+fn _gx_cmd_stash(a1, a2)
+  _gx_need_repo
+  if test $? -ne 0 then return 1 end
+  if test "$1" = list then
+    git stash list --format='%gd  %cr  %s'
+  elif test "$1" = pop then
+    git stash pop
+  elif test "$1" = show then
+    git stash show -p "stash@{${2:-0}}"
+  elif test "$1" = drop then
+    n=${2:-0}
+    sha=$(git rev-parse -q --verify "stash@{$n}")
+    if test -z "$sha" then
+      _gx_err "no such stash: $n"
+      return 1
+    end
+    git update-ref "refs/ish/stash/$sha" "$sha"
+    git stash drop "stash@{$n}"
+    echo "gx: dropped; recover with: git stash apply $sha"
+  else
+    if test -n "$1" then git stash push -u -m "$1" else git stash push -u end
+  end
+end
+
+# gx ignore PATTERN...: add to .gitignore (once) and stop tracking if needed.
+fn _gx_cmd_ignore(a1, a2, a3, a4)
+  _gx_need_repo
+  if test $? -ne 0 then return 1 end
+  if test -z "$1" then
+    _gx_err "usage: gx ignore PATTERN..."
+    return 1
+  end
+  top=$(git rev-parse --show-toplevel)
+  for p in $1 $2 $3 $4 do
+    if test -n "$p" then
+      if test "$dry" = 1 then
+        echo "would add $p to .gitignore"
+      elif sh -c 'grep -qxF -- "$1" "$2/.gitignore" 2>/dev/null' _ "$p" "$top" then
+        echo "gx: $p is already in .gitignore"
+      else
+        sh -c 'printf "%s\n" "$1" >> "$2/.gitignore"' _ "$p" "$top"
+        echo "gx: added $p to .gitignore"
+      end
+      if test "$dry" != 1 && test -n "$(git ls-files -- "$p")" then
+        git rm -r -q --cached -- "$p"
+        echo "gx: stopped tracking $p (the files stay on disk; commit to finish)"
+      end
+    end
+  end
+end
+
+# -------------------------------------------------------------------- sync --
+# gx sync [--rebase|--merge] [--autostash] [--push]
+# fetch everything, then bring the current branch up to date with its upstream.
+
+fn _gx_cmd_sync(a1, a2, a3, a4)
+  _gx_need_repo
+  if test $? -ne 0 then return 1 end
+  mode=ff
+  auto=0
+  push=0
+  for a in $1 $2 $3 $4 do
+    if test "$a" = --rebase then mode=rebase
+    elif test "$a" = --merge then mode=merge
+    elif test "$a" = --autostash then auto=1
+    elif test "$a" = --push then push=1
+    elif test -n "$a" then
+      _gx_err "unknown option: $a"
+      return 1
+    end
+  end
+  if test -z "$(git remote)" then
+    _gx_err "this repository has no remote, nothing to sync with"
+    return 1
+  end
+  op=$(_gx_operation)
+  if test -n "$op" then
+    _gx_err "a $op is in progress; finish it first (gx conflicts)"
+    return 1
+  end
+  b=$(_gx_branch)
+  if test -z "$b" then
+    _gx_err "detached HEAD; switch to a branch first (gx switch BRANCH)"
+    return 1
+  end
+  if test "$dry" = 1 then
+    echo "would fetch all remotes (pruning deleted branches), then update $b ($mode)"
+    return 0
+  end
+  git fetch --all --prune --quiet
+  if test $? -ne 0 then
+    _gx_err "fetch failed (no network, or the remote refused); nothing was changed"
+    return 1
+  end
+  if ! _gx_has_upstream then
+    echo "gx: fetched. $b has no upstream; publish it with: gx push"
+    hook run gx:synced "$b"
+    return 0
+  end
+  ahead=$(git rev-list --count '@{u}..HEAD')
+  behind=$(git rev-list --count 'HEAD..@{u}')
+  if test "$behind" = 0 then
+    echo "gx: $b is up to date with $(git rev-parse --abbrev-ref '@{u}')"
+  else
+    stashed=0
+    if test "$(_gx_changes)" != 0 then
+      if test "$auto" = 1 then
+        git stash push -q -u -m "gx: autostash before sync"
+        stashed=1
+      else
+        _gx_err "you have uncommitted changes; commit them (gx save), or use gx sync --autostash"
+        return 1
+      end
+    end
+    id=$(_gx_backup sync)
+    if test "$ahead" = 0 then
+      git merge --ff-only -q '@{u}'
+      echo "gx: fast-forwarded $b by $behind commit(s)"
+    elif test "$mode" = rebase then
+      if git rebase '@{u}' >/dev/null 2>&1 then
+        echo "gx: rebased your $ahead commit(s) onto $behind new one(s)"
+      else
+        _gx_err "the rebase hit conflicts. Run gx conflicts to see them. Give up with gx conflicts abort (backup: $id)$(_gx_stash_note "$stashed")"
+        return 1
+      end
+    elif test "$mode" = merge then
+      if git merge --no-edit -q '@{u}' >/dev/null 2>&1 then
+        echo "gx: merged $behind new commit(s)"
+      else
+        _gx_err "the merge hit conflicts. Run gx conflicts to see them. Give up with gx conflicts abort (backup: $id)$(_gx_stash_note "$stashed")"
+        return 1
+      end
+    else
+      _gx_err "$b has diverged: $ahead local and $behind remote commit(s). Choose: gx sync --rebase or gx sync --merge"
+      if test "$stashed" = 1 then git stash pop -q end
+      return 1
+    end
+    if test "$stashed" = 1 then
+      if git stash pop -q then
+        echo "gx: your uncommitted changes are back"
+      else
+        echo "gx: your uncommitted changes conflict with the update; they are in the stash (gx stash list), resolve with gx conflicts"
+      end
+    end
+  end
+  hook run gx:synced "$b"
+  if test "$push" = 1 && test "$(git rev-list --count '@{u}..HEAD')" != 0 then _gx_cmd_push end
+end
+
+fn _gx_stash_note(st)
+  if test "$1" = 1 then printf '. Your uncommitted changes wait in the stash (gx stash pop afterwards)' end
+end
+
+# --------------------------------------------------------------- conflicts --
+# gx conflicts                     list conflicted files, what is in progress, what to do
+# gx conflicts take ours|theirs FILE
+# gx conflicts continue | abort
+
+fn _gx_markers(f)
+  grep -c '^<<<<<<< ' "$f" 2>/dev/null
+end
+
+fn _gx_cmd_conflicts(a1, a2, a3)
+  _gx_need_repo
+  if test $? -ne 0 then return 1 end
+  op=$(_gx_operation)
+  if test "$1" = abort then
+    if test -z "$op" then
+      echo "gx: nothing in progress"
+      return 0
+    end
+    if test "$op" = merge then git merge --abort
+    elif test "$op" = rebase then git rebase --abort
+    elif test "$op" = cherry-pick then git cherry-pick --abort
+    elif test "$op" = revert then git revert --abort
+    elif test "$op" = bisect then git bisect reset
+    end
+    echo "gx: $op aborted, your branch is as it was"
+    return 0
+  end
+  if test "$1" = take then
+    side=$2
+    f=$3
+    ok=0
+    if test "$side" = ours || test "$side" = theirs then ok=1 end
+    if test "$ok" = 0 || test -z "$f" then
+      _gx_err "usage: gx conflicts take ours|theirs FILE"
+      return 1
+    end
+    # during a rebase git swaps the sides: "ours" is the branch being rebased onto.
+    # Keep the words meaning "my work" / "their work" in every case.
+    real=$side
+    if test "$op" = rebase then
+      if test "$side" = ours then real=theirs else real=ours end
+    end
+    git checkout --$real -- "$f" && git add -- "$f"
+    echo "gx: took $side for $f"
+    return $?
+  end
+  if test "$1" = continue then
+    if test -z "$op" then
+      _gx_err "nothing to continue"
+      return 1
+    end
+    left=$(git diff --name-only --diff-filter=U)
+    if test -n "$left" then
+      _gx_err "still conflicted: $left"
+      return 1
+    end
+    staged=$(git diff --cached --name-only)
+    n=$(_gx_count "$staged")
+    i=1
+    while test $i -le $n do
+      f=$(_gx_nth "$staged" $i)
+      if grep -q '^<<<<<<< ' "$f" 2>/dev/null then
+        _gx_err "$f still has conflict markers (<<<<<<<); edit it, then git add $f"
+        return 1
+      end
+      i=$((i + 1))
+    end
+    if test "$op" = merge then sh -c 'GIT_EDITOR=true git merge --continue'
+    elif test "$op" = rebase then sh -c 'GIT_EDITOR=true git rebase --continue'
+    elif test "$op" = cherry-pick then sh -c 'GIT_EDITOR=true git cherry-pick --continue'
+    elif test "$op" = revert then sh -c 'GIT_EDITOR=true git revert --continue'
+    end
+    return $?
+  end
+  files=$(git diff --name-only --diff-filter=U)
+  if test -z "$files" then
+    if test -n "$op" then
+      echo "gx: no conflicts left, but a $op is in progress. Finish it: gx conflicts continue"
+    else
+      echo "gx: no conflicts"
+    end
+    return 0
+  end
+  echo "gx: $(_gx_count "$files") conflicted file(s) during $op:"
+  n=$(_gx_count "$files")
+  i=1
+  while test $i -le $n do
+    f=$(_gx_nth "$files" $i)
+    echo "  $f   ($(_gx_markers "$f") conflict block(s))"
+    i=$((i + 1))
+  end
+  echo ""
+  echo "For each file, either edit it (remove the <<<<<<< ======= >>>>>>> lines) and run git add FILE,"
+  echo "or pick a side:   gx conflicts take ours FILE    (the branch you are on)"
+  echo "                  gx conflicts take theirs FILE  (the incoming changes)"
+  echo "Then:             gx conflicts continue          (or gx conflicts abort to go back)"
+end
+
+# ---------------------------------------------------------------- branches --
+
+fn _gx_cmd_branches(a1)
+  _gx_need_repo
+  if test $? -ne 0 then return 1 end
+  _gx_sh branches "$(_gx_base)"
+end
+
+# ----------------------------------------------------------------- cleanup --
+# gx cleanup [--yes] [--gc]
+# Shows what would be removed; with --yes removes it. Branches and stashes that
+# are removed stay recoverable (refs/ish/deleted/NAME, refs/ish/stash/SHA).
+
+fn _gx_cmd_cleanup(a1, a2)
+  _gx_need_repo
+  if test $? -ne 0 then return 1 end
+  gc=0
+  for a in $1 $2 do
+    if test "$a" = --gc then gc=1 end
+  end
+  apply=0
+  if test "$yes" = 1 then apply=1 end
+  base=$(_gx_base)
+  cur=$(_gx_branch)
+  total=0
+
+  # 1. branches already merged into the base, and branches whose remote is gone
+  merged=$(git branch --format='%(refname:short)' --merged "$base" | grep -vx -- "$base" | grep -vx -- "${cur:-__none__}" | grep -vx -e develop -e main -e master -e trunk)
+  gone=$(git for-each-ref --format='%(refname:short) %(upstream:track)' refs/heads | sed -n 's/ \[gone\]$//p' | grep -vx -- "${cur:-__none__}")
+  both=$(printf '%s\n%s\n' "$merged" "$gone" | sed '/^$/d' | sort -u)
+  n=$(_gx_count "$both")
+  i=1
+  while test $i -le $n do
+    b=$(_gx_nth "$both" $i)
+    why="merged into $base"
+    if printf '%s\n' "$gone" | grep -qx -- "$b" then why="its remote branch is gone" end
+    if test "$apply" = 1 then
+      git update-ref "refs/ish/deleted/$b" "$(git rev-parse "refs/heads/$b")"
+      git branch -D "$b" >/dev/null
+      echo "removed branch $b ($why; get it back: gx recover refs/ish/deleted/$b $b)"
+    else
+      echo "would remove branch $b ($why)"
+    end
+    total=$((total + 1))
+    i=$((i + 1))
+  end
+
+  # 2. old stashes (highest index first so numbers stay valid)
+  old=$(_gx_sh old-stashes "$GX_STASH_DAYS")
+  old=$(printf '%s\n' "$old" | sort -t'{' -k2 -nr)
+  n=$(_gx_count "$old")
+  i=1
+  while test $i -le $n do
+    line=$(_gx_nth "$old" $i)
+    ref=$(printf '%s' "$line" | cut -d'|' -f1)
+    age=$(printf '%s' "$line" | cut -d'|' -f2)
+    if test "$apply" = 1 then
+      sha=$(git rev-parse "$ref")
+      git update-ref "refs/ish/stash/$sha" "$sha"
+      git stash drop -q "$ref"
+      echo "dropped $ref ($age days old; get it back: git stash apply $sha)"
+    else
+      echo "would drop $ref ($age days old)"
+    end
+    total=$((total + 1))
+    i=$((i + 1))
+  end
+
+  # 3. stale lock files (only when no git process is running)
+  locks=$(_gx_sh stale-locks)
+  n=$(_gx_count "$locks")
+  i=1
+  while test $i -le $n do
+    f=$(_gx_nth "$locks" $i)
+    if test "$apply" = 1 then
+      rm -f "$f"
+      echo "removed stale lock $f"
+    else
+      echo "would remove stale lock $f"
+    end
+    total=$((total + 1))
+    i=$((i + 1))
+  end
+
+  # 4. remote-tracking branches that no longer exist on the remote
+  if test -n "$(git remote)" then
+    for r in $(git remote) do
+      pr=$(git remote prune "$r" --dry-run 2>/dev/null | grep -c 'would prune')
+      if test "$pr" != 0 then
+        if test "$apply" = 1 then
+          git remote prune "$r" >/dev/null
+          echo "pruned $pr stale remote branch(es) of $r"
+        else
+          echo "would prune $pr stale remote branch(es) of $r"
+        end
+        total=$((total + pr))
+      end
+    end
+  end
+
+  # 5. repack when asked
+  if test "$gc" = 1 then
+    if test "$apply" = 1 then
+      git gc --quiet
+      echo "ran git gc"
+    else
+      echo "would run git gc"
+    end
+  end
+
+  if test "$total" = 0 && test "$gc" = 0 then
+    echo "gx: nothing to clean up"
+  elif test "$apply" = 1 then
+    echo "gx: cleaned up $total item(s)"
+    hook run gx:cleaned "$total"
+  else
+    echo "gx: nothing was changed. Run gx cleanup --yes to do it."
+  end
+end
+
+# ------------------------------------------------------------------ health --
+# Each line is OK, WARN or FAIL. Exit status 1 when anything FAILs
+# (or WARNs with --strict).
+
+fn _gx_cmd_health(a1)
+  _gx_need_repo
+  if test $? -ne 0 then return 1 end
+  fails=0
+  warns=0
+  top=$(git rev-parse --show-toplevel)
+  echo "health of $top"
+
+  if test -z "$(git config user.name)" || test -z "$(git config user.email)" then
+    echo "  WARN  identity: user.name or user.email is not set (commits will fail)"
+    warns=$((warns + 1))
+  else
+    echo "  OK    identity: $(git config user.name) <$(git config user.email)>"
+  end
+
+  if git fsck --connectivity-only >/dev/null 2>&1 then
+    echo "  OK    integrity: object database is connected"
+  else
+    echo "  FAIL  integrity: git fsck found problems (run: git fsck)"
+    fails=$((fails + 1))
+  end
+
+  kb=$(du -sk "$(_gx_gitdir)" 2>/dev/null | cut -f1)
+  kb=${kb:-0}
+  mb=$((kb / 1024))
+  if test "$mb" -gt "$GX_BIG_REPO_MB" then
+    echo "  WARN  size: .git is $mb MB (gx cleanup --gc may help; large files: gx health shows them)"
+    warns=$((warns + 1))
+  else
+    echo "  OK    size: .git is $mb MB"
+  end
+
+  loose=$(git count-objects | awk '{print $1}')
+  if test "${loose:-0}" -gt 6000 then
+    echo "  WARN  loose objects: $loose (run gx cleanup --gc)"
+    warns=$((warns + 1))
+  end
+
+  big=$(_gx_sh large-tracked "$GX_MAX_MB")
+  if test -n "$big" then
+    echo "  WARN  large files tracked (over $GX_MAX_MB MB):"
+    printf '%s\n' "$big" | head -5 | sed 's/^/          /'
+    warns=$((warns + 1))
+  end
+
+  locks=$(_gx_sh stale-locks)
+  if test -n "$locks" then
+    echo "  WARN  stale lock files: $(_gx_count "$locks") (gx cleanup --yes removes them)"
+    warns=$((warns + 1))
+  end
+
+  op=$(_gx_operation)
+  if test -n "$op" then
+    echo "  WARN  a $op is in progress (gx conflicts)"
+    warns=$((warns + 1))
+  end
+
+  b=$(_gx_branch)
+  if test -z "$b" then
+    echo "  WARN  HEAD is detached; commits made now can get lost (gx new NAME keeps them)"
+    warns=$((warns + 1))
+  else
+    echo "  OK    branch: $b"
+  end
+
+  ch=$(_gx_changes)
+  if test "$ch" != 0 then
+    echo "  WARN  $ch uncommitted change(s) (gx save)"
+    warns=$((warns + 1))
+  else
+    echo "  OK    work tree is clean"
+  end
+
+  if test -n "$b" then
+    if _gx_has_upstream then
+      ahead=$(git rev-list --count '@{u}..HEAD')
+      behind=$(git rev-list --count 'HEAD..@{u}')
+      if test "$ahead" != 0 then
+        echo "  WARN  $ahead commit(s) not pushed (gx push)"
+        warns=$((warns + 1))
+      end
+      if test "$behind" != 0 then
+        echo "  WARN  $behind commit(s) behind $(git rev-parse --abbrev-ref '@{u}') (gx sync)"
+        warns=$((warns + 1))
+      end
+      if test "$ahead" = 0 && test "$behind" = 0 then echo "  OK    in sync with $(git rev-parse --abbrev-ref '@{u}')" end
+    elif test -n "$(git remote)" then
+      echo "  WARN  $b is not published (gx push)"
+      warns=$((warns + 1))
+    else
+      echo "  OK    local-only repository (no remote)"
+    end
+  end
+
+  st=$(git stash list | wc -l | tr -d ' ')
+  if test "$st" != 0 then
+    old=$(_gx_sh old-stashes "$GX_STASH_DAYS")
+    if test -n "$old" then
+      echo "  WARN  $st stash(es), $(_gx_count "$old") older than $GX_STASH_DAYS days (gx cleanup)"
+      warns=$((warns + 1))
+    else
+      echo "  OK    $st stash(es)"
+    end
+  end
+
+  base=$(_gx_base)
+  if test -n "$b" && git show-ref --verify --quiet "refs/heads/$base" then
+    m=$(git branch --format='%(refname:short)' --merged "$base" | grep -vx -- "$base" | grep -vx -- "$b" | wc -l | tr -d ' ')
+    if test "$m" != 0 then
+      echo "  WARN  $m branch(es) already merged into $base (gx cleanup)"
+      warns=$((warns + 1))
+    end
+  end
+
+  if ! test -f "$top/.gitignore" then
+    echo "  WARN  no .gitignore"
+    warns=$((warns + 1))
+  end
+
+  echo ""
+  echo "$fails problem(s), $warns warning(s)"
+  if test "$fails" != 0 then return 1 end
+  if test "$1" = --strict && test "$warns" != 0 then return 1 end
+end
+
+# ---------------------------------------------------------- tags, releases --
+
+fn _gx_last_tag()
+  git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || git describe --tags --abbrev=0 --match '[0-9]*' 2>/dev/null
+end
+
+fn _gx_cmd_tags()
+  _gx_need_repo
+  if test $? -ne 0 then return 1 end
+  git tag --sort=-v:refname --format='%(refname:short)  %(creatordate:short)  %(subject)' | head -20
+end
+
+# gx changelog [FROM]: commit subjects since the last tag (or FROM)
+fn _gx_cmd_changelog(a1)
+  _gx_need_repo
+  if test $? -ne 0 then return 1 end
+  from=$1
+  if test -z "$from" then from=$(_gx_last_tag) end
+  if test -n "$from" then
+    git log "$from..HEAD" --no-merges --format='- %s (%h)'
+  else
+    git log --no-merges --format='- %s (%h)'
+  end
+end
+
+# gx release [patch|minor|major|X.Y.Z] [-m MESSAGE] [--push]
+fn _gx_cmd_release(a1, a2, a3, a4)
+  _gx_need_repo
+  if test $? -ne 0 then return 1 end
+  kind=patch
+  push=0
+  want=""
+  note=""
+  for a in $1 $2 $3 $4 do
+    if test -n "$a" then
+      if test "$want" = note then
+        note="$a"
+        want=""
+      elif test "$a" = -m then want=note
+      elif test "$a" = --push then push=1
+      else kind="$a"
+      end
+    end
+  end
+  if ! _gx_has_commits then
+    _gx_err "no commits to release"
+    return 1
+  end
+  if test "$(_gx_changes)" != 0 && test "$force" != 1 then
+    _gx_err "uncommitted changes: commit them first (gx save), or use --force"
+    return 1
+  end
+  b=$(_gx_branch)
+  base=$(_gx_base)
+  if test "$b" != "$base" && test "$force" != 1 then
+    _gx_err "releases are cut from $base, you are on ${b:-a detached HEAD} (use --force to override)"
+    return 1
+  end
+  last=$(_gx_last_tag)
+  if test "$kind" = patch || test "$kind" = minor || test "$kind" = major then
+    tag=$(_gx_sh nextver "$kind" "$last")
+  elif printf '%s' "$kind" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+$' then
+    tag=$kind
+  else
+    _gx_err "usage: gx release [patch|minor|major|X.Y.Z] [-m MESSAGE] [--push]"
+    return 1
+  end
+  if git rev-parse -q --verify "refs/tags/$tag" >/dev/null 2>&1 then
+    _gx_err "tag $tag already exists"
+    return 1
+  end
+  log=$(_gx_cmd_changelog "$last")
+  if test -z "$log" then
+    _gx_err "no new commits since ${last:-the start}; nothing to release"
+    return 1
+  end
+  if test -z "$note" then note="Release $tag" end
+  if test "$dry" = 1 then
+    echo "would create tag $tag (last: ${last:-none}) with:"
+    printf '%s\n' "$log" | head -20 | sed 's/^/    /'
+    return 0
+  end
+  git tag -a "$tag" -m "$note
+
+$log"
+  echo "gx: created $tag (previous: ${last:-none}), $(_gx_count "$log") change(s)"
+  hook run gx:released "$tag"
+  if test "$push" = 1 then
+    r=$(git remote | head -1)
+    if test -n "$r" then
+      git push "$r" "$tag"
+    else
+      _gx_err "no remote to push the tag to"
+    end
+  else
+    echo "gx: publish it with: git push origin $tag   (or gx release --push next time)"
+  end
+end
+
+# ---------------------------------------------------------------- worktrees --
+# gx wt list | add BRANCH [PATH] | rm PATH | prune
+
+fn _gx_cmd_wt(a1, a2, a3)
+  _gx_need_repo
+  if test $? -ne 0 then return 1 end
+  sub=${1:-list}
+  if test "$sub" = list || test "$sub" = ls then
+    git worktree list
+  elif test "$sub" = add then
+    br=$2
+    if test -z "$br" then
+      _gx_err "usage: gx wt add BRANCH [PATH]"
+      return 1
+    end
+    path=$3
+    if test -z "$path" then
+      top=$(git rev-parse --show-toplevel)
+      path="$top-$(printf '%s' "$br" | tr '/' '-')"
+    end
+    if test "$dry" = 1 then
+      echo "would add worktree $path for $br"
+      return 0
+    end
+    if git show-ref --verify --quiet "refs/heads/$br" then
+      git worktree add "$path" "$br"
+    else
+      git worktree add -b "$br" "$path"
+    end
+  elif test "$sub" = rm || test "$sub" = remove then
+    if test -z "$2" then
+      _gx_err "usage: gx wt rm PATH"
+      return 1
+    end
+    if test "$dry" = 1 then
+      echo "would remove worktree $2"
+      return 0
+    end
+    if test "$force" = 1 then git worktree remove --force "$2" else git worktree remove "$2" end
+  elif test "$sub" = prune then
+    git worktree prune -v
+  else
+    _gx_err "usage: gx wt list|add BRANCH [PATH]|rm PATH|prune"
+    return 1
+  end
+end
+
+# ------------------------------------------------------------ many repos ----
+# gx repos [DIR] [--fetch]      status table of every repository under DIR
+# gx all sync|fetch|status|health [DIR]
+
+fn _gx_cmd_repos(a1, a2)
+  d=.
+  fetch=""
+  for a in $1 $2 do
+    if test "$a" = --fetch then fetch=--fetch
+    elif test -n "$a" then d="$a"
+    end
+  end
+  _gx_sh repos "$d" "$fetch"
+end
+
+fn _gx_cmd_all(a1, a2)
+  what=$1
+  d=${2:-.}
+  if test -z "$what" then
+    _gx_err "usage: gx all sync|fetch|status|health [DIR]"
+    return 1
+  end
+  paths=$(_gx_sh repo-paths "$d")
+  n=$(_gx_count "$paths")
+  if test "$n" = 0 then
+    echo "gx: no repositories under $d"
+    return 0
+  end
+  bad=0
+  start=$(pwd)
+  i=1
+  while test $i -le $n do
+    r=$(_gx_nth "$paths" $i)
+    echo "== $r"
+    if test "$what" = fetch then
+      if test "$dry" = 1 then echo "would fetch" else git -C "$r" fetch --all --prune --quiet end
+    else
+      cd "$r"
+      if test "$what" = sync then _gx_cmd_sync
+      elif test "$what" = status then _gx_cmd_status
+      elif test "$what" = health then _gx_cmd_health
+      else
+        _gx_err "unknown: $what (sync|fetch|status|health)"
+        cd "$start"
+        return 1
+      end
+      if test $? -ne 0 then bad=$((bad + 1)) end
+      cd "$start"
+    end
+    i=$((i + 1))
+  end
+  echo "gx: $n repositories, $bad with problems"
+  if test "$bad" != 0 then return 1 end
+end
+
+# ------------------------------------------------------------ info, prompt --
+
+fn _gx_info()
+  if git rev-parse --is-inside-work-tree >/dev/null 2>&1 then
+    echo "repo=$(git rev-parse --show-toplevel)"
+    echo "branch=$(_gx_branch)"
+    echo "changes=$(_gx_changes)"
+    echo "stashes=$(git stash list | wc -l | tr -d ' ')"
+    echo "last_commit=$(git log -1 --format='%h %s' 2>/dev/null)"
+  end
+end
+
+# The prompt hook publishes " (branch*)" in PROMPT_EXTRA (hooks cannot assign
+# shell variables, so it exports).
+fn _gx_prompt_hook()
+  if git rev-parse --is-inside-work-tree >/dev/null 2>&1 then
+    b=$(git symbolic-ref --short -q HEAD || git rev-parse --short HEAD 2>/dev/null)
+    mark=""
+    if test "$(git status --porcelain 2>/dev/null | wc -l | tr -d ' ')" != 0 then mark="*" end
+    export PROMPT_EXTRA=" ($b$mark)"
+  else
+    export PROMPT_EXTRA=""
+  end
+end
+
+fn _gx_cmd_prompt(a1)
+  if test "$1" = on then
+    hook add prompt _gx_prompt_hook
+    echo "gx: the prompt now shows the branch (turn off: gx prompt off)"
+  elif test "$1" = off then
+    hook rm prompt _gx_prompt_hook
+    export PROMPT_EXTRA=""
+    echo "gx: prompt segment removed"
+  else
+    _gx_err "usage: gx prompt on|off"
+    return 1
+  end
+end
+
+# -------------------------------------------------------------------- help --
+
+fn _gx_cmd_help()
+  echo "gx: look after local git repositories from ish (module git)"
+  echo ""
+  echo "Daily"
+  echo "  gx status [--json]            branch, upstream, changes, stashes, what to do next"
+  echo "  gx save [MSG] [-a|-u] [--auto] [--push]   check staged files for secrets/huge files/conflict markers, then commit"
+  echo "  gx sync [--rebase|--merge] [--autostash] [--push]   fetch, prune, update the branch safely"
+  echo "  gx push                       push the branch (sets the upstream the first time)"
+  echo "  gx new BRANCH [FROM]          gx switch BRANCH    (switch keeps uncommitted work)"
+  echo "  gx stash [MSG] | list | pop | show [N] | drop [N]"
+  echo "  gx log [N]                    gx amend [MSG]      gx ignore PATTERN..."
+  echo ""
+  echo "Undo and recovery (a backup is taken before anything destructive)"
+  echo "  gx undo [N]                   take back the last N commits, keeping the changes staged"
+  echo "  gx undo reflog | to REF       see where HEAD has been; go back to a point"
+  echo "  gx discard FILE...            throw away uncommitted changes in files"
+  echo "  gx backups | gx restore ID|latest   list backups; put commits and uncommitted work back"
+  echo "  gx lost | gx recover SHA [BRANCH]   find unreachable commits; turn one into a branch"
+  echo ""
+  echo "Conflicts"
+  echo "  gx conflicts                  list conflicted files and what to do"
+  echo "  gx conflicts take ours|theirs FILE | continue | abort"
+  echo ""
+  echo "Maintenance"
+  echo "  gx health [--strict]          integrity, size, large files, locks, unpushed/behind, stashes, merged branches"
+  echo "  gx branches                   branches with upstream, state, merged flag, age"
+  echo "  gx cleanup [--yes] [--gc]     merged/gone branches, old stashes, stale locks, stale remote branches"
+  echo ""
+  echo "Releases and more"
+  echo "  gx release [patch|minor|major|X.Y.Z] [-m MSG] [--push]   tag with a changelog"
+  echo "  gx tags | gx changelog [FROM]"
+  echo "  gx wt list | add BRANCH [PATH] | rm PATH | prune         worktrees"
+  echo "  gx repos [DIR] [--fetch]      gx all sync|fetch|status|health [DIR]    many repositories"
+  echo "  gx prompt on|off              show the branch in the prompt        info git   the same facts as a table"
+  echo ""
+  echo "Options on any change: --dry-run (show only), --force (override a refusal), --yes (confirm)."
+  echo "Settings: GX_MAX_MB GX_BASE GX_PROTECTED GX_STASH_DAYS GX_KEEP_BACKUPS GX_BIG_REPO_MB."
+  echo "Events: gx:saved gx:synced gx:cleaned gx:released gx:backup gx:restored (hook add EVENT CMD)."
+end
+
+# ---------------------------------------------------------------- dispatch --
+
+fn gx(a1)
+  c=$1
+  if test -z "$c" then c=help end
+  shift
+  dry=0
+  force=0
+  yes=0
+  n=0
+  r1=""
+  r2=""
+  r3=""
+  r4=""
+  r5=""
+  r6=""
+  for a in $1 $2 $3 $4 $5 $6 $7 $8 $9 do
+    if test "$a" = --dry-run || test "$a" = -n then dry=1
+    elif test "$a" = --force || test "$a" = -f then force=1
+    elif test "$a" = --yes || test "$a" = -y then yes=1
+    elif test -n "$a" then
+      n=$((n + 1))
+      if test $n = 1 then r1="$a"
+      elif test $n = 2 then r2="$a"
+      elif test $n = 3 then r3="$a"
+      elif test $n = 4 then r4="$a"
+      elif test $n = 5 then r5="$a"
+      else r6="$a"
+      end
+    end
+  end
+  if test "$c" = help || test "$c" = --help || test "$c" = -h then _gx_cmd_help
+  elif test "$c" = status || test "$c" = st then _gx_cmd_status "$r1"
+  elif test "$c" = save || test "$c" = commit then _gx_cmd_save "$r1" "$r2" "$r3" "$r4" "$r5" "$r6"
+  elif test "$c" = push then _gx_cmd_push
+  elif test "$c" = sync then _gx_cmd_sync "$r1" "$r2" "$r3" "$r4"
+  elif test "$c" = new then _gx_cmd_new "$r1" "$r2"
+  elif test "$c" = switch || test "$c" = sw then _gx_cmd_switch "$r1"
+  elif test "$c" = stash then _gx_cmd_stash "$r1" "$r2"
+  elif test "$c" = log then _gx_cmd_log "$r1"
+  elif test "$c" = amend then _gx_cmd_amend "$r1"
+  elif test "$c" = ignore then _gx_cmd_ignore "$r1" "$r2" "$r3" "$r4"
+  elif test "$c" = undo then _gx_cmd_undo "$r1" "$r2" "$r3"
+  elif test "$c" = discard then _gx_cmd_discard "$r1" "$r2" "$r3" "$r4" "$r5" "$r6"
+  elif test "$c" = backups then _gx_cmd_backups
+  elif test "$c" = restore then _gx_cmd_restore "$r1"
+  elif test "$c" = lost then _gx_cmd_lost
+  elif test "$c" = recover then _gx_cmd_recover "$r1" "$r2"
+  elif test "$c" = conflicts then _gx_cmd_conflicts "$r1" "$r2" "$r3"
+  elif test "$c" = health then _gx_cmd_health "$r1"
+  elif test "$c" = branches || test "$c" = br then _gx_cmd_branches
+  elif test "$c" = cleanup then _gx_cmd_cleanup "$r1" "$r2"
+  elif test "$c" = release then _gx_cmd_release "$r1" "$r2" "$r3" "$r4"
+  elif test "$c" = tags then _gx_cmd_tags
+  elif test "$c" = changelog then _gx_cmd_changelog "$r1"
+  elif test "$c" = wt || test "$c" = worktree then _gx_cmd_wt "$r1" "$r2" "$r3"
+  elif test "$c" = repos then _gx_cmd_repos "$r1" "$r2"
+  elif test "$c" = all then _gx_cmd_all "$r1" "$r2"
+  elif test "$c" = prompt then _gx_cmd_prompt "$r1"
+  else
+    _gx_err "unknown command: $c (try: gx help)"
+    return 1
+  end
+end
+
+info register git _gx_info
