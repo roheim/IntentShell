@@ -343,6 +343,7 @@ arch_pkgbuild() {
         fi
         printf "arch=(%s)\nurl='%s'\nlicense=('GPL-2.0-only')\ndepends=('%s')\n" "$archs" "$URL" "$dep"
         [ "$kind" = native ] && [ "$mode" = aur ] && printf "makedepends=('cargo')\n"
+        printf "options=('!debug')\n"  # no empty -debug companion packages
         if [ "$mode" = aur ]; then
             tag=${ISH_MODULE_TAG:-v$(awk -F'"' '/^version *=/ {print $2; exit}' "$ROOT/Cargo.toml")}
             printf '_tag=%s\n' "$tag"
