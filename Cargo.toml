@@ -48,3 +48,7 @@ path = "modules/mysql/main.rs"
 [[bin]]
 name = "ish-module-docker"
 path = "modules/docker/main.rs"
+
+[[bin]]
+name = "ish-module-ssh"
+path = "modules/ssh/main.rs"
