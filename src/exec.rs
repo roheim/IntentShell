@@ -1,18 +1,20 @@
 use std::fs::{File, OpenOptions};
 use std::io::{self, Cursor, Read};
-use std::thread::{self, JoinHandle};
 use std::process::{Command, Stdio};
+use std::thread::{self, JoinHandle};
 
 use crate::ansi::{paint, DIM, MAGENTA, RED, YELLOW};
-use crate::ast::{List, ListOp, Pipeline, Redirect, RedirectKind, SimpleCommand, Statement, StmtKind};
+use crate::ast::{
+    List, ListOp, Pipeline, Redirect, RedirectKind, SimpleCommand, Statement, StmtKind,
+};
 use crate::builtins::{is_builtin, run_builtin};
 use crate::expand::{expand_word_single, expand_words};
 use crate::intent::{handle_intent_interactive, looks_like_natural_language};
-use crate::parser::parse_script;
 use crate::ioctx::{self, ErrKind, ErrSink, OutKind, Scope, Sink, Source};
-use crate::sys;
+use crate::parser::parse_script;
 use crate::shell::{Job, LoopSignal, Shell};
 use crate::snapshot::{extract_mutated_paths, TxKind};
+use crate::sys;
 
 pub fn eval_script(shell: &mut Shell, input: &str) -> i32 {
     let trimmed = input.trim();
@@ -157,7 +159,10 @@ fn exec_block(shell: &mut Shell, stmts: &[Statement]) -> i32 {
     for s in stmts {
         status = exec_statement(shell, s);
         shell.last_status = status;
-        if shell.should_exit.is_some() || shell.return_signal.is_some() || shell.loop_signal.is_some() {
+        if shell.should_exit.is_some()
+            || shell.return_signal.is_some()
+            || shell.loop_signal.is_some()
+        {
             break;
         }
     }
@@ -193,7 +198,11 @@ fn exec_pipeline(shell: &mut Shell, pipe: &Pipeline) -> i32 {
         exec_multi_pipeline(shell, &pipe.commands)
     };
     if pipe.negated {
-        if status == 0 { 1 } else { 0 }
+        if status == 0 {
+            1
+        } else {
+            0
+        }
     } else {
         status
     }
@@ -281,8 +290,8 @@ fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
     }
 
     // Command provided by a native (binary) module
-    if let Some((nargs, nassigns)) = native_rewrite(shell, &args, &assigns) {
-        return exec_external(shell, &nargs, &nassigns, &cmd.redirects);
+    if let Some(status) = native_dispatch(shell, &args, &assigns, &cmd.redirects) {
+        return status;
     }
 
     // External command?
@@ -302,7 +311,10 @@ fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
                 outln!(
                     "{}",
                     paint(
-                        &format!("✦ '{}' isn't a command — planning as natural language intent…", bin),
+                        &format!(
+                            "✦ '{}' isn't a command — planning as natural language intent…",
+                            bin
+                        ),
                         MAGENTA
                     )
                 );
@@ -322,24 +334,95 @@ fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
 
 /// A command provided by a native module runs as `BIN COMMAND ARGS...` with
 /// `INTENTSHELL_HOME` and `ISH_MODULE_DIR` set. Functions and builtins win.
+type Rewritten = (Vec<String>, Vec<(String, String)>);
+
 fn native_rewrite(
     shell: &Shell,
     args: &[String],
     assigns: &[(String, String)],
-) -> Option<(Vec<String>, Vec<(String, String)>)> {
+) -> Option<Rewritten> {
     if shell.functions.contains_key(&args[0]) || is_builtin(&args[0]) {
         return None;
     }
-    let bin = shell.native_commands.get(&args[0])?;
-    let mut nargs = vec![bin.display().to_string(), args[0].clone()];
-    nargs.extend_from_slice(&args[1..]);
+    let (bin, nargs, module) = match shell.native_commands.get(&args[0]) {
+        Some(bin) => {
+            let mut v = vec![bin.display().to_string(), args[0].clone()];
+            v.extend_from_slice(&args[1..]);
+            (bin.clone(), v, shell.modules.iter().find(|m| m.commands.contains(&args[0])))
+        }
+        None => {
+            let m = shell.modules.iter().find(|m| crate::modules::is_native(&m.path) && m.path.display().to_string() == args[0])?;
+            (m.path.clone(), args.to_vec(), Some(m))
+        }
+    };
     let mut nassigns = assigns.to_vec();
     nassigns.push(("INTENTSHELL_HOME".to_string(), shell.intentshell_home.display().to_string()));
+    // Settings: shell variables named MODULE_* (e.g. MATH_PREC for module `math`)
+    // reach the module even when they were not exported.
+    if let Some(m) = module {
+        let mut prefixes = vec![format!("{}_", m.name.to_uppercase().replace(['-', '.'], "_"))];
+        prefixes.extend(m.env_prefixes.iter().cloned());
+        for (k, v) in &shell.vars {
+            if prefixes.iter().any(|p| k.starts_with(p.as_str())) && !nassigns.iter().any(|(n, _)| n == k) {
+                nassigns.push((k.clone(), v.clone()));
+            }
+        }
+    }
+    nassigns.push(("ISH_MODULE_BIN".to_string(), bin.display().to_string()));
     nassigns.push((
         "ISH_MODULE_DIR".to_string(),
-        bin.parent().map(|p| p.display().to_string()).unwrap_or_default(),
+        bin.parent()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default(),
     ));
     Some((nargs, nassigns))
+}
+
+/// Run a native module command, then act on what it asked for in `ISH_EVENT_FILE`:
+/// lines `EVENT<TAB>ARG...` fire a custom hook event; lines starting with `!` are
+/// `ish` script run in the shell as the module (so it can `export`, `hook add`, ...).
+fn native_dispatch(
+    shell: &mut Shell,
+    args: &[String],
+    assigns: &[(String, String)],
+    redirects: &[Redirect],
+) -> Option<i32> {
+    let (nargs, mut nassigns) = native_rewrite(shell, args, assigns)?;
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let evfile = std::env::temp_dir().join(format!(
+        "ish-events-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    nassigns.push(("ISH_EVENT_FILE".to_string(), evfile.display().to_string()));
+    let status = exec_external(shell, &nargs, &nassigns, redirects);
+    if let Ok(text) = std::fs::read_to_string(&evfile) {
+        let _ = std::fs::remove_file(&evfile);
+        let owner = shell
+            .modules
+            .iter()
+            .find(|m| m.path.display().to_string() == nargs[0])
+            .map(|m| m.name.clone());
+        for line in text.lines() {
+            if let Some(script) = line.strip_prefix('!') {
+                let prev = std::mem::replace(&mut shell.current_module, owner.clone());
+                let saved = shell.last_status;
+                crate::exec::eval_script(shell, script);
+                shell.return_signal = None;
+                shell.last_status = saved;
+                shell.current_module = prev;
+                continue;
+            }
+            let mut f = line.split('\t').map(str::to_string);
+            if let Some(ev) = f.next() {
+                if crate::hooks::valid_event(&ev) && !crate::hooks::is_core_event(&ev) {
+                    let rest: Vec<String> = f.collect();
+                    crate::hooks::run(shell, &ev, &rest);
+                }
+            }
+        }
+    }
+    Some(status)
 }
 
 /// The redirections of one command, opened in order.
@@ -366,7 +449,11 @@ fn open_for_write(target: &str, append: bool) -> Result<File, String> {
 }
 
 fn resolve_redirects(shell: &mut Shell, redirects: &[Redirect]) -> Result<Resolved, String> {
-    let mut r = Resolved { out: None, err: ResolvedErr::Inherit, stdin: None };
+    let mut r = Resolved {
+        out: None,
+        err: ResolvedErr::Inherit,
+        stdin: None,
+    };
     for rd in redirects {
         let target = expand_word_single(shell, &rd.target);
         match rd.kind {
@@ -495,11 +582,21 @@ fn prepare_external(
     drop(stdout_w);
 
     sys::restore_sigint_in_child(&mut command);
-    Ok(Prepared { command, feed, out_reader, capture })
+    Ok(Prepared {
+        command,
+        feed,
+        out_reader,
+        capture,
+    })
 }
 
 fn spawn_prepared(p: Prepared) -> io::Result<Running> {
-    let Prepared { mut command, feed, out_reader, capture } = p;
+    let Prepared {
+        mut command,
+        feed,
+        out_reader,
+        capture,
+    } = p;
     ioctx::flush();
     let mut child = command.spawn()?;
     // Close the shell's copies of the child's pipe ends so readers see EOF.
@@ -512,7 +609,12 @@ fn spawn_prepared(p: Prepared) -> io::Result<Running> {
             }
         })
     });
-    Ok(Running { child, out_reader, capture, feeder })
+    Ok(Running {
+        child,
+        out_reader,
+        capture,
+        feeder,
+    })
 }
 
 /// Drain captured output into the logical stdout, then wait for the child.
@@ -632,14 +734,20 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[SimpleCommand]) -> i32 {
         }
 
         let (args, assigns) = native_rewrite(shell, &args, &assigns).unwrap_or((args, assigns));
-        let prepared =
-            match prepare_external(shell, &args, &assigns, &cmd.redirects, prev.take(), !is_last) {
-                Ok(p) => p,
-                Err(e) => {
-                    errln!("{} {e}", paint("intentshell:", RED));
-                    return 1;
-                }
-            };
+        let prepared = match prepare_external(
+            shell,
+            &args,
+            &assigns,
+            &cmd.redirects,
+            prev.take(),
+            !is_last,
+        ) {
+            Ok(p) => p,
+            Err(e) => {
+                errln!("{} {e}", paint("intentshell:", RED));
+                return 1;
+            }
+        };
         match spawn_prepared(prepared) {
             Ok(mut run) => {
                 if !is_last {
@@ -714,12 +822,7 @@ fn run_builtin_stage(
     (code, scope.finish())
 }
 
-fn maybe_auto_snapshot(
-    shell: &Shell,
-    args: &[String],
-    redir_targets: &[String],
-    raw_cmd: &str,
-) {
+fn maybe_auto_snapshot(shell: &Shell, args: &[String], redir_targets: &[String], raw_cmd: &str) {
     if !shell.config.auto_snapshot {
         return;
     }
@@ -746,7 +849,11 @@ fn maybe_auto_snapshot(
                 errln!(
                     "{}",
                     paint(
-                        &format!("  ↺ saved {} ({} path(s)) — run `undo` to revert", tx.id, tx.entries.len()),
+                        &format!(
+                            "  ↺ saved {} ({} path(s)) — run `undo` to revert",
+                            tx.id,
+                            tx.entries.len()
+                        ),
                         DIM
                     )
                 );

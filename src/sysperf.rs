@@ -47,10 +47,14 @@ pub struct MountSpace {
 }
 
 fn is_pseudo(fs: &str, mount: &str) -> bool {
-    const FS: [&str; 8] = ["tmpfs", "devtmpfs", "udev", "none", "overlay", "shm", "map", "devfs"];
+    const FS: [&str; 8] = [
+        "tmpfs", "devtmpfs", "udev", "none", "overlay", "shm", "map", "devfs",
+    ];
     const MOUNTS: [&str; 5] = ["/dev", "/sys", "/proc", "/run", "/System/Volumes/VM"];
     FS.iter().any(|p| fs == *p || fs.starts_with("map "))
-        || MOUNTS.iter().any(|m| mount == *m || mount.starts_with(&format!("{m}/")))
+        || MOUNTS
+            .iter()
+            .any(|m| mount == *m || mount.starts_with(&format!("{m}/")))
 }
 
 /// `df -kP` output (1024-byte blocks) to real mounts with byte counts.
@@ -62,8 +66,18 @@ pub fn parse_df_kp(text: &str) -> Vec<MountSpace> {
             continue;
         }
         // Filesystem 1024-blocks Used Available Capacity Mounted-on (the mount point may contain spaces)
-        let Some(pi) = p.iter().position(|x| x.ends_with('%')).filter(|i| *i >= 4 && *i + 1 < p.len()) else { continue };
-        let (Ok(size), Ok(used), Ok(avail)) = (p[pi - 3].parse::<u64>(), p[pi - 2].parse::<u64>(), p[pi - 1].parse::<u64>()) else {
+        let Some(pi) = p
+            .iter()
+            .position(|x| x.ends_with('%'))
+            .filter(|i| *i >= 4 && *i + 1 < p.len())
+        else {
+            continue;
+        };
+        let (Ok(size), Ok(used), Ok(avail)) = (
+            p[pi - 3].parse::<u64>(),
+            p[pi - 2].parse::<u64>(),
+            p[pi - 1].parse::<u64>(),
+        ) else {
             continue;
         };
         let (fs, mount) = (p[0], p[pi + 1..].join(" "));
@@ -90,7 +104,10 @@ pub fn parse_psdrive_bytes(text: &str) -> Vec<MountSpace> {
             if p.len() != 3 || p[0].is_empty() {
                 return None;
             }
-            let (used, free) = (p[1].trim().parse::<u64>().ok()?, p[2].trim().parse::<u64>().ok()?);
+            let (used, free) = (
+                p[1].trim().parse::<u64>().ok()?,
+                p[2].trim().parse::<u64>().ok()?,
+            );
             if used + free == 0 {
                 return None;
             }
@@ -114,7 +131,10 @@ pub fn mounts() -> Result<Vec<MountSpace>, String> {
             .map_err(|e| format!("failed to run powershell: {e}"))?;
         Ok(parse_psdrive_bytes(&String::from_utf8_lossy(&out.stdout)))
     } else {
-        let out = Command::new("df").args(["-kP"]).output().map_err(|e| format!("failed to run df: {e}"))?;
+        let out = Command::new("df")
+            .args(["-kP"])
+            .output()
+            .map_err(|e| format!("failed to run df: {e}"))?;
         Ok(parse_df_kp(&String::from_utf8_lossy(&out.stdout)))
     }
 }
@@ -136,7 +156,10 @@ pub fn mount_facts(rows: &[MountSpace]) -> Kv {
         out.push(kv(&format!("mount{i}_size_bytes"), m.size));
         out.push(kv(&format!("mount{i}_used_bytes"), m.used));
         out.push(kv(&format!("mount{i}_avail_bytes"), m.avail));
-        out.push(kv(&format!("mount{i}_used_pct"), ratio_pct(m.used as f64, (m.used + m.avail) as f64)));
+        out.push(kv(
+            &format!("mount{i}_used_pct"),
+            ratio_pct(m.used as f64, (m.used + m.avail) as f64),
+        ));
     }
     let mut head = vec![
         kv("count", rows.len()),
@@ -182,7 +205,11 @@ pub fn parse_proc_stat(text: &str) -> Vec<CpuTimes> {
             // user nice system idle iowait irq softirq steal ...
             let idle = v[3] + v.get(4).copied().unwrap_or(0);
             let total: u64 = v.iter().take(8).sum();
-            Some(CpuTimes { name: name.to_string(), busy: total.saturating_sub(idle), total })
+            Some(CpuTimes {
+                name: name.to_string(),
+                busy: total.saturating_sub(idle),
+                total,
+            })
         })
         .collect()
 }
@@ -201,7 +228,11 @@ pub fn cpu_utilisation(a: &[CpuTimes], b: &[CpuTimes]) -> Vec<(String, String)> 
 
 /// macOS per-core ticks `[user, system, idle, nice]` as `/proc/stat`-style times: `cpuN` plus the `cpu` aggregate first.
 pub fn ticks_to_cpu_times(cores: &[[u64; 4]]) -> Vec<CpuTimes> {
-    let times = |name: String, t: [u64; 4]| CpuTimes { name, busy: t[0] + t[1] + t[3], total: t.iter().sum() };
+    let times = |name: String, t: [u64; 4]| CpuTimes {
+        name,
+        busy: t[0] + t[1] + t[3],
+        total: t.iter().sum(),
+    };
     let mut sum = [0u64; 4];
     for c in cores {
         for (s, v) in sum.iter_mut().zip(c) {
@@ -209,7 +240,12 @@ pub fn ticks_to_cpu_times(cores: &[[u64; 4]]) -> Vec<CpuTimes> {
         }
     }
     let mut out = vec![times("cpu".to_string(), sum)];
-    out.extend(cores.iter().enumerate().map(|(i, c)| times(format!("cpu{i}"), *c)));
+    out.extend(
+        cores
+            .iter()
+            .enumerate()
+            .map(|(i, c)| times(format!("cpu{i}"), *c)),
+    );
     out
 }
 
@@ -233,7 +269,12 @@ pub fn parse_top_cpu_line(text: &str) -> Option<(f64, f64, f64)> {
     let grab = |label: &str| -> Option<f64> {
         let idx = line.find(label)?;
         let before = line[..idx].trim_end();
-        before.rsplit(|c: char| c.is_whitespace() || c == ':').next()?.trim_end_matches('%').parse().ok()
+        before
+            .rsplit(|c: char| c.is_whitespace() || c == ':')
+            .next()?
+            .trim_end_matches('%')
+            .parse()
+            .ok()
     };
     Some((grab("user")?, grab("sys")?, grab("idle")?))
 }
@@ -249,8 +290,11 @@ pub fn cpuperf_facts() -> Result<Kv, String> {
             foreach ($c in $p) { if ($c.Name -eq '_Total') { 'util_pct=' + $c.PercentProcessorTime } else { 'cpu' + ($c.Name -replace ',','_') + '_pct=' + $c.PercentProcessorTime } }; \
             $q = Get-CimInstance Win32_Processor | Select-Object -First 1; \
             'freq_mhz=' + $q.CurrentClockSpeed; 'max_freq_mhz=' + $q.MaxClockSpeed; 'physical_cores=' + $q.NumberOfCores";
-        let text = run_text("powershell", &["-NoProfile", "-NonInteractive", "-Command", script])
-            .ok_or_else(|| "could not read CPU counters from PowerShell".to_string())?;
+        let text = run_text(
+            "powershell",
+            &["-NoProfile", "-NonInteractive", "-Command", script],
+        )
+        .ok_or_else(|| "could not read CPU counters from PowerShell".to_string())?;
         out.extend(parse_kv_lines(&text));
         out.insert(0, kv("sample_ms", 0));
         return Ok(order_cpuperf(out));
@@ -269,8 +313,10 @@ pub fn cpuperf_facts() -> Result<Kv, String> {
             }
         } else {
             // Mach call failed: total only, from top
-            let text = run_text("top", &["-l", "2", "-n", "0", "-s", "0"]).ok_or_else(|| "could not run top".to_string())?;
-            let (user, sys, idle) = parse_top_cpu_line(&text).ok_or_else(|| "could not parse top output".to_string())?;
+            let text = run_text("top", &["-l", "2", "-n", "0", "-s", "0"])
+                .ok_or_else(|| "could not run top".to_string())?;
+            let (user, sys, idle) = parse_top_cpu_line(&text)
+                .ok_or_else(|| "could not parse top output".to_string())?;
             out.push(kv("util_pct", pct_str(100.0 - idle)));
             out.push(kv("user_pct", pct_str(user)));
             out.push(kv("system_pct", pct_str(sys)));
@@ -279,12 +325,15 @@ pub fn cpuperf_facts() -> Result<Kv, String> {
         if let Some(p) = run_text("sysctl", &["-n", "hw.physicalcpu"]) {
             out.push(kv("physical_cores", p));
         }
-        if let Some(hz) = run_text("sysctl", &["-n", "hw.cpufrequency"]).and_then(|t| t.parse::<u64>().ok()) {
+        if let Some(hz) =
+            run_text("sysctl", &["-n", "hw.cpufrequency"]).and_then(|t| t.parse::<u64>().ok())
+        {
             out.push(kv("freq_mhz", hz / 1_000_000)); // Intel only; Apple silicon does not report it
         }
         return Ok(out);
     }
-    let first = std::fs::read_to_string("/proc/stat").map_err(|e| format!("cannot read /proc/stat: {e}"))?;
+    let first = std::fs::read_to_string("/proc/stat")
+        .map_err(|e| format!("cannot read /proc/stat: {e}"))?;
     let a = parse_proc_stat(&first);
     let ms = sleep_sample();
     let b = parse_proc_stat(&std::fs::read_to_string("/proc/stat").map_err(|e| e.to_string())?);
@@ -296,12 +345,16 @@ pub fn cpuperf_facts() -> Result<Kv, String> {
     for (n, p) in util.iter().filter(|(n, _)| n != "cpu") {
         out.push(kv(&format!("{n}_pct"), p));
     }
-    if let Some(mhz) = std::fs::read_to_string("/proc/cpuinfo").ok().and_then(|t| parse_cpuinfo_mhz(&t)) {
+    if let Some(mhz) = std::fs::read_to_string("/proc/cpuinfo")
+        .ok()
+        .and_then(|t| parse_cpuinfo_mhz(&t))
+    {
         out.push(kv("freq_mhz", format!("{mhz:.0}")));
     }
-    if let Some(mhz) = std::fs::read_to_string("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq")
-        .ok()
-        .and_then(|t| t.trim().parse::<u64>().ok())
+    if let Some(mhz) =
+        std::fs::read_to_string("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq")
+            .ok()
+            .and_then(|t| t.trim().parse::<u64>().ok())
     {
         out.push(kv("max_freq_mhz", mhz / 1000));
     }
@@ -310,7 +363,15 @@ pub fn cpuperf_facts() -> Result<Kv, String> {
 
 /// Windows facts arrive in counter order; put the aggregate first.
 fn order_cpuperf(mut v: Kv) -> Kv {
-    v.sort_by_key(|(k, _)| if k == "sample_ms" { 0 } else if k == "util_pct" { 1 } else { 2 });
+    v.sort_by_key(|(k, _)| {
+        if k == "sample_ms" {
+            0
+        } else if k == "util_pct" {
+            1
+        } else {
+            2
+        }
+    });
     v
 }
 
@@ -331,13 +392,20 @@ pub struct DiskCounters {
 
 /// Whole physical-looking disks only: no partitions, loop, ram or device-mapper nodes.
 pub fn is_whole_disk(name: &str) -> bool {
-    if ["loop", "ram", "zram", "fd", "dm-", "sr", "nbd"].iter().any(|p| name.starts_with(p)) {
+    if ["loop", "ram", "zram", "fd", "dm-", "sr", "nbd"]
+        .iter()
+        .any(|p| name.starts_with(p))
+    {
         return false;
     }
     let ends_digit = name.chars().last().is_some_and(|c| c.is_ascii_digit());
     if name.starts_with("nvme") || name.starts_with("mmcblk") {
         // nvme0n1 is a disk, nvme0n1p2 a partition
-        return !name.rsplit_once('p').is_some_and(|(h, t)| h.chars().last().is_some_and(|c| c.is_ascii_digit()) && !t.is_empty() && t.chars().all(|c| c.is_ascii_digit()));
+        return !name.rsplit_once('p').is_some_and(|(h, t)| {
+            h.chars().last().is_some_and(|c| c.is_ascii_digit())
+                && !t.is_empty()
+                && t.chars().all(|c| c.is_ascii_digit())
+        });
     }
     !ends_digit || name.starts_with("md") // sda1 / vda2 are partitions; md0 is an array
 }
@@ -368,12 +436,18 @@ pub fn parse_diskstats(text: &str) -> Vec<DiskCounters> {
 pub fn diskio_rates(a: &[DiskCounters], b: &[DiskCounters], ms: u64) -> Kv {
     let secs = ms.max(1) as f64 / 1000.0;
     let d = |n: u64, o: u64| n.saturating_sub(o);
-    let (mut rb, mut wb, mut ro, mut wo, mut rms, mut wms, mut busy) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+    let (mut rb, mut wb, mut ro, mut wo, mut rms, mut wms, mut busy) =
+        (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
     let mut per_dev = Vec::new();
     let mut names = Vec::new();
     for n in b {
-        let Some(o) = a.iter().find(|o| o.name == n.name) else { continue };
-        let (drb, dwb) = (d(n.read_sectors, o.read_sectors) * 512, d(n.write_sectors, o.write_sectors) * 512);
+        let Some(o) = a.iter().find(|o| o.name == n.name) else {
+            continue;
+        };
+        let (drb, dwb) = (
+            d(n.read_sectors, o.read_sectors) * 512,
+            d(n.write_sectors, o.write_sectors) * 512,
+        );
         let (dro, dwo) = (d(n.reads, o.reads), d(n.writes, o.writes));
         rb += drb;
         wb += dwb;
@@ -384,11 +458,26 @@ pub fn diskio_rates(a: &[DiskCounters], b: &[DiskCounters], ms: u64) -> Kv {
         let dbusy = d(n.io_ms, o.io_ms);
         busy += dbusy;
         names.push(n.name.clone());
-        per_dev.push(kv(&format!("{}_read_bytes_per_sec", n.name), (drb as f64 / secs) as u64));
-        per_dev.push(kv(&format!("{}_write_bytes_per_sec", n.name), (dwb as f64 / secs) as u64));
-        per_dev.push(kv(&format!("{}_busy_pct", n.name), ratio_pct(dbusy as f64, ms as f64)));
+        per_dev.push(kv(
+            &format!("{}_read_bytes_per_sec", n.name),
+            (drb as f64 / secs) as u64,
+        ));
+        per_dev.push(kv(
+            &format!("{}_write_bytes_per_sec", n.name),
+            (dwb as f64 / secs) as u64,
+        ));
+        per_dev.push(kv(
+            &format!("{}_busy_pct", n.name),
+            ratio_pct(dbusy as f64, ms as f64),
+        ));
     }
-    let lat = |t: u64, ios: u64| if ios == 0 { "0.0".to_string() } else { format!("{:.2}", t as f64 / ios as f64) };
+    let lat = |t: u64, ios: u64| {
+        if ios == 0 {
+            "0.0".to_string()
+        } else {
+            format!("{:.2}", t as f64 / ios as f64)
+        }
+    };
     let mut out = vec![
         kv("sample_ms", ms),
         kv("devices", names.len()),
@@ -404,7 +493,10 @@ pub fn diskio_rates(a: &[DiskCounters], b: &[DiskCounters], ms: u64) -> Kv {
     ];
     if !names.is_empty() {
         // Busy time is summed over devices; report the average device.
-        out.push(kv("busy_pct", ratio_pct(busy as f64, ms as f64 * names.len() as f64)));
+        out.push(kv(
+            "busy_pct",
+            ratio_pct(busy as f64, ms as f64 * names.len() as f64),
+        ));
     }
     out.extend(per_dev);
     out
@@ -413,8 +505,12 @@ pub fn diskio_rates(a: &[DiskCounters], b: &[DiskCounters], ms: u64) -> Kv {
 /// `iostat -Id` on macOS: cumulative `(transfers, megabytes)` summed over disks.
 pub fn parse_iostat_cumulative(text: &str) -> Option<(f64, f64)> {
     let last = text.lines().rev().find(|l| !l.trim().is_empty())?;
-    let nums: Vec<f64> = last.split_whitespace().map(|x| x.parse::<f64>()).collect::<Result<_, _>>().ok()?;
-    if nums.is_empty() || nums.len() % 3 != 0 {
+    let nums: Vec<f64> = last
+        .split_whitespace()
+        .map(|x| x.parse::<f64>())
+        .collect::<Result<_, _>>()
+        .ok()?;
+    if nums.is_empty() || !nums.len().is_multiple_of(3) {
         return None;
     }
     let (mut x, mut mb) = (0.0, 0.0);
@@ -432,27 +528,50 @@ pub fn diskio_facts() -> Result<Kv, String> {
             'read_iops=' + $d.DiskReadsPersec; 'write_iops=' + $d.DiskWritesPersec; \
             'read_latency_ms=' + [math]::Round($d.AvgDisksecPerRead * 1000, 2); 'write_latency_ms=' + [math]::Round($d.AvgDisksecPerWrite * 1000, 2); \
             'busy_pct=' + [math]::Min(100, $d.PercentDiskTime)";
-        let text = run_text("powershell", &["-NoProfile", "-NonInteractive", "-Command", script])
-            .ok_or_else(|| "could not read disk counters from PowerShell".to_string())?;
+        let text = run_text(
+            "powershell",
+            &["-NoProfile", "-NonInteractive", "-Command", script],
+        )
+        .ok_or_else(|| "could not read disk counters from PowerShell".to_string())?;
         let mut facts = parse_kv_lines(&text);
-        let get = |f: &Kv, k: &str| f.iter().find(|(n, _)| n == k).and_then(|(_, v)| v.parse::<u64>().ok()).unwrap_or(0);
-        let (r, w, ro, wo) = (get(&facts, "read_bytes_per_sec"), get(&facts, "write_bytes_per_sec"), get(&facts, "read_iops"), get(&facts, "write_iops"));
+        let get = |f: &Kv, k: &str| {
+            f.iter()
+                .find(|(n, _)| n == k)
+                .and_then(|(_, v)| v.parse::<u64>().ok())
+                .unwrap_or(0)
+        };
+        let (r, w, ro, wo) = (
+            get(&facts, "read_bytes_per_sec"),
+            get(&facts, "write_bytes_per_sec"),
+            get(&facts, "read_iops"),
+            get(&facts, "write_iops"),
+        );
         facts.push(kv("total_bytes_per_sec", r + w));
         facts.push(kv("iops", ro + wo));
         return Ok(facts);
     }
     if cfg!(target_os = "macos") {
-        let a = run_text("iostat", &["-Id"]).and_then(|t| parse_iostat_cumulative(&t)).ok_or_else(|| "could not read iostat".to_string())?;
+        let a = run_text("iostat", &["-Id"])
+            .and_then(|t| parse_iostat_cumulative(&t))
+            .ok_or_else(|| "could not read iostat".to_string())?;
         let ms = sleep_sample();
-        let b = run_text("iostat", &["-Id"]).and_then(|t| parse_iostat_cumulative(&t)).ok_or_else(|| "could not read iostat".to_string())?;
+        let b = run_text("iostat", &["-Id"])
+            .and_then(|t| parse_iostat_cumulative(&t))
+            .ok_or_else(|| "could not read iostat".to_string())?;
         let secs = ms as f64 / 1000.0;
         return Ok(vec![
             kv("sample_ms", ms),
-            kv("total_bytes_per_sec", (((b.1 - a.1).max(0.0) * 1_048_576.0) / secs) as u64),
+            kv(
+                "total_bytes_per_sec",
+                (((b.1 - a.1).max(0.0) * 1_048_576.0) / secs) as u64,
+            ),
             kv("iops", (((b.0 - a.0).max(0.0)) / secs).round() as u64),
         ]);
     }
-    let read = || std::fs::read_to_string("/proc/diskstats").map_err(|e| format!("cannot read /proc/diskstats: {e}"));
+    let read = || {
+        std::fs::read_to_string("/proc/diskstats")
+            .map_err(|e| format!("cannot read /proc/diskstats: {e}"))
+    };
     let a = parse_diskstats(&read()?);
     let ms = sleep_sample();
     let b = parse_diskstats(&read()?);
@@ -506,7 +625,10 @@ mod tests {
 
     #[test]
     fn mhz_and_top_parsing() {
-        assert_eq!(parse_cpuinfo_mhz("cpu MHz\t\t: 1000.0\ncpu MHz\t\t: 3000.0\n"), Some(2000.0));
+        assert_eq!(
+            parse_cpuinfo_mhz("cpu MHz\t\t: 1000.0\ncpu MHz\t\t: 3000.0\n"),
+            Some(2000.0)
+        );
         assert_eq!(parse_cpuinfo_mhz("model name: x\n"), None);
         let t = "CPU usage: 9.0% user, 9.0% sys, 82.0% idle\nCPU usage: 5.20% user, 10.00% sys, 84.80% idle\n";
         assert_eq!(parse_top_cpu_line(t), Some((5.2, 10.0, 84.8)));
@@ -518,7 +640,15 @@ mod tests {
         for n in ["sda", "vdb", "nvme0n1", "mmcblk0", "md0", "xvda"] {
             assert!(is_whole_disk(n), "{n}");
         }
-        for n in ["sda1", "nvme0n1p2", "mmcblk0p1", "loop0", "dm-0", "ram0", "sr0"] {
+        for n in [
+            "sda1",
+            "nvme0n1p2",
+            "mmcblk0p1",
+            "loop0",
+            "dm-0",
+            "ram0",
+            "sr0",
+        ] {
             assert!(!is_whole_disk(n), "{n}");
         }
     }
@@ -528,7 +658,9 @@ mod tests {
         let line = |name: &str, r: u64, rs: u64, rms: u64, w: u64, ws: u64, wms: u64, io: u64| {
             format!("   8       0 {name} {r} 0 {rs} {rms} {w} 0 {ws} {wms} 0 {io} 0\n")
         };
-        let a = parse_diskstats(&(line("sda", 10, 100, 10, 10, 100, 10, 0) + &line("sda1", 1, 1, 1, 1, 1, 1, 1)));
+        let a = parse_diskstats(
+            &(line("sda", 10, 100, 10, 10, 100, 10, 0) + &line("sda1", 1, 1, 1, 1, 1, 1, 1)),
+        );
         assert_eq!(a.len(), 1);
         // +100 reads (2000 sectors, 200ms), +50 writes (1000 sectors, 100ms) over 500ms, disk busy 250ms
         let b = parse_diskstats(&line("sda", 110, 2100, 210, 60, 1100, 110, 250));

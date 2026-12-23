@@ -84,7 +84,12 @@ pub fn parse_df(text: &str) -> Vec<DiskInfo> {
                 size: parts[1].to_string(),
                 used: parts[2].to_string(),
                 avail: parts[3].to_string(),
-                use_pct: parts.iter().find(|p| p.ends_with('%')).copied().unwrap_or("-").to_string(),
+                use_pct: parts
+                    .iter()
+                    .find(|p| p.ends_with('%'))
+                    .copied()
+                    .unwrap_or("-")
+                    .to_string(),
                 mount: parts[parts.len() - 1].to_string(),
             });
         }
@@ -138,11 +143,14 @@ pub fn parse_psdrive(text: &str) -> Vec<DiskInfo> {
         if parts.len() != 3 || parts[0].is_empty() {
             continue;
         }
-        let (Ok(used), Ok(free)) = (parts[1].trim().parse::<u64>(), parts[2].trim().parse::<u64>()) else {
+        let (Ok(used), Ok(free)) = (
+            parts[1].trim().parse::<u64>(),
+            parts[2].trim().parse::<u64>(),
+        ) else {
             continue;
         };
         let size = used + free;
-        let pct = if size == 0 { 0 } else { used * 100 / size };
+        let pct = (used * 100).checked_div(size).unwrap_or(0);
         rows.push(DiskInfo {
             filesystem: format!("{}:", parts[0]),
             size: human(size),
@@ -195,7 +203,9 @@ pub(crate) fn run_text(program: &str, args: &[&str]) -> Option<String> {
 }
 
 fn logical_cpus() -> usize {
-    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1)
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
 }
 
 fn pct(part: u64, whole: u64) -> String {
@@ -225,7 +235,10 @@ pub fn parse_kv_lines(text: &str) -> Kv {
 }
 
 fn lookup<'a>(pairs: &'a Kv, key: &str) -> Option<&'a str> {
-    pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+    pairs
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.as_str())
 }
 
 /// `/proc/meminfo` text to memory facts (values there are in kB).
@@ -279,9 +292,14 @@ pub fn parse_vm_stat(text: &str) -> Option<(u64, u64)> {
 /// macOS `sysctl -n vm.swapusage`: `total = 2048.00M  used = 1024.00M  free = ...`.
 pub fn parse_swapusage(text: &str) -> (u64, u64) {
     let grab = |label: &str| -> u64 {
-        let Some(rest) = text.split(label).nth(1) else { return 0 };
+        let Some(rest) = text.split(label).nth(1) else {
+            return 0;
+        };
         let rest = rest.trim_start_matches([' ', '=']).trim_start();
-        let num: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+        let num: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || *c == '.')
+            .collect();
         let unit = rest[num.len()..].chars().next().unwrap_or('B');
         let v: f64 = num.parse().unwrap_or(0.0);
         let mult = match unit {
@@ -311,18 +329,30 @@ pub fn parse_loadavg(text: &str) -> Option<(f64, f64, f64)> {
 
 /// `/proc/uptime`: seconds since boot.
 pub fn parse_proc_uptime(text: &str) -> Option<u64> {
-    text.split_whitespace().next()?.parse::<f64>().ok().map(|s| s as u64)
+    text.split_whitespace()
+        .next()?
+        .parse::<f64>()
+        .ok()
+        .map(|s| s as u64)
 }
 
 /// macOS `kern.boottime`: `{ sec = 1700000000, usec = 0 } Tue ...`.
 pub fn parse_boottime(text: &str) -> Option<u64> {
-    text.split("sec =").nth(1)?.trim_start().split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+    text.split("sec =")
+        .nth(1)?
+        .trim_start()
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
 }
 
 /// First `model name` line of `/proc/cpuinfo`.
 pub fn parse_cpuinfo_model(text: &str) -> Option<String> {
     text.lines()
-        .find(|l| l.starts_with("model name") || l.starts_with("Model") || l.starts_with("Hardware"))
+        .find(|l| {
+            l.starts_with("model name") || l.starts_with("Model") || l.starts_with("Hardware")
+        })
         .and_then(|l| l.split_once(':'))
         .map(|(_, v)| v.trim().to_string())
         .filter(|v| !v.is_empty())
@@ -357,7 +387,10 @@ fn windows_facts() -> Kv {
 }
 
 pub fn os_facts() -> Result<Kv, String> {
-    let mut out = vec![kv("family", std::env::consts::OS), kv("arch", std::env::consts::ARCH)];
+    let mut out = vec![
+        kv("family", std::env::consts::OS),
+        kv("arch", std::env::consts::ARCH),
+    ];
     if let Some(h) = run_text("hostname", &[]) {
         out.push(kv("hostname", h));
     }
@@ -376,7 +409,10 @@ pub fn os_facts() -> Result<Kv, String> {
             out.push(kv("kernel", v));
         }
     } else {
-        if let Some(n) = std::fs::read_to_string("/etc/os-release").ok().and_then(|t| parse_os_release(&t)) {
+        if let Some(n) = std::fs::read_to_string("/etc/os-release")
+            .ok()
+            .and_then(|t| parse_os_release(&t))
+        {
             out.push(kv("name", n));
         }
         if let Some(v) = run_text("uname", &["-r"]) {
@@ -400,14 +436,22 @@ pub fn cpu_facts() -> Result<Kv, String> {
         if let Some(m) = run_text("sysctl", &["-n", "machdep.cpu.brand_string"]) {
             out.push(kv("model", m));
         }
-        if let Some((l1, _, _)) = run_text("sysctl", &["-n", "vm.loadavg"]).and_then(|t| parse_loadavg(&t)) {
+        if let Some((l1, _, _)) =
+            run_text("sysctl", &["-n", "vm.loadavg"]).and_then(|t| parse_loadavg(&t))
+        {
             out.push(kv("load_pct", unix_load_pct(l1)));
         }
     } else {
-        if let Some(m) = std::fs::read_to_string("/proc/cpuinfo").ok().and_then(|t| parse_cpuinfo_model(&t)) {
+        if let Some(m) = std::fs::read_to_string("/proc/cpuinfo")
+            .ok()
+            .and_then(|t| parse_cpuinfo_model(&t))
+        {
             out.push(kv("model", m));
         }
-        if let Some((l1, _, _)) = std::fs::read_to_string("/proc/loadavg").ok().and_then(|t| parse_loadavg(&t)) {
+        if let Some((l1, _, _)) = std::fs::read_to_string("/proc/loadavg")
+            .ok()
+            .and_then(|t| parse_loadavg(&t))
+        {
             out.push(kv("load_pct", unix_load_pct(l1)));
         }
     }
@@ -416,7 +460,9 @@ pub fn cpu_facts() -> Result<Kv, String> {
 
 pub fn load_facts() -> Result<Kv, String> {
     if cfg!(windows) {
-        return Err("load averages do not exist on Windows (see `info cpu` for load_pct)".to_string());
+        return Err(
+            "load averages do not exist on Windows (see `info cpu` for load_pct)".to_string(),
+        );
     }
     let text = if cfg!(target_os = "macos") {
         run_text("sysctl", &["-n", "vm.loadavg"])
@@ -432,11 +478,18 @@ pub fn load_facts() -> Result<Kv, String> {
 pub fn memory_facts() -> Result<Kv, String> {
     if cfg!(windows) {
         let w = windows_facts();
-        let kb = |k: &str| lookup(&w, k).and_then(|v| v.trim().parse::<u64>().ok()).map(|v| v * 1024);
+        let kb = |k: &str| {
+            lookup(&w, k)
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .map(|v| v * 1024)
+        };
         let (Some(total), Some(free)) = (kb("mem.total_kb"), kb("mem.free_kb")) else {
             return Err("could not query memory through PowerShell".to_string());
         };
-        Ok(memory_pairs(total, free, total.saturating_sub(free), 0, 0).into_iter().take(4).collect())
+        Ok(memory_pairs(total, free, total.saturating_sub(free), 0, 0)
+            .into_iter()
+            .take(4)
+            .collect())
     } else if cfg!(target_os = "macos") {
         let total: u64 = run_text("sysctl", &["-n", "hw.memsize"])
             .and_then(|t| t.parse().ok())
@@ -445,10 +498,19 @@ pub fn memory_facts() -> Result<Kv, String> {
             .and_then(|t| parse_vm_stat(&t))
             .ok_or_else(|| "could not read vm_stat".to_string())?;
         let avail = (page * free_pages).min(total);
-        let (swap_total, swap_used) = run_text("sysctl", &["-n", "vm.swapusage"]).map(|t| parse_swapusage(&t)).unwrap_or((0, 0));
-        Ok(memory_pairs(total, avail, total - avail, swap_total, swap_used))
+        let (swap_total, swap_used) = run_text("sysctl", &["-n", "vm.swapusage"])
+            .map(|t| parse_swapusage(&t))
+            .unwrap_or((0, 0));
+        Ok(memory_pairs(
+            total,
+            avail,
+            total - avail,
+            swap_total,
+            swap_used,
+        ))
     } else {
-        let text = std::fs::read_to_string("/proc/meminfo").map_err(|e| format!("/proc/meminfo: {e}"))?;
+        let text =
+            std::fs::read_to_string("/proc/meminfo").map_err(|e| format!("/proc/meminfo: {e}"))?;
         Ok(parse_proc_meminfo(&text))
     }
 }
@@ -458,10 +520,15 @@ pub fn uptime_facts() -> Result<Kv, String> {
         lookup(&windows_facts(), "uptime").and_then(|v| v.trim().parse::<u64>().ok())
     } else if cfg!(target_os = "macos") {
         let boot = run_text("sysctl", &["-n", "kern.boottime"]).and_then(|t| parse_boottime(&t));
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs());
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|d| d.as_secs());
         boot.zip(now).map(|(b, n)| n.saturating_sub(b))
     } else {
-        std::fs::read_to_string("/proc/uptime").ok().and_then(|t| parse_proc_uptime(&t))
+        std::fs::read_to_string("/proc/uptime")
+            .ok()
+            .and_then(|t| parse_proc_uptime(&t))
     }
     .ok_or_else(|| "could not read the uptime".to_string())?;
     Ok(vec![kv("seconds", secs), kv("human", human_duration(secs))])
@@ -481,11 +548,11 @@ pub fn human_duration(secs: u64) -> String {
 pub fn proc_facts() -> Result<Kv, String> {
     let all = processes()?;
     let mut out = vec![kv("count", all.len())];
-    if let Some(top) = all
-        .iter()
-        .filter(|p| p.cpu.is_some())
-        .max_by(|a, b| a.cpu.partial_cmp(&b.cpu).unwrap_or(std::cmp::Ordering::Equal))
-    {
+    if let Some(top) = all.iter().filter(|p| p.cpu.is_some()).max_by(|a, b| {
+        a.cpu
+            .partial_cmp(&b.cpu)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    }) {
         out.push(kv("top_cpu_command", &top.command));
         out.push(kv("top_cpu_pid", &top.pid));
         out.push(kv("top_cpu_pct", top.cpu.unwrap_or(0.0)));
@@ -501,7 +568,9 @@ pub fn disk_facts() -> Result<Kv, String> {
     } else {
         all.iter().find(|d| d.mount == "/")
     };
-    let d = root.or_else(|| all.first()).ok_or_else(|| "no disks reported".to_string())?;
+    let d = root
+        .or_else(|| all.first())
+        .ok_or_else(|| "no disks reported".to_string())?;
     Ok(vec![
         kv("mount", &d.mount),
         kv("filesystem", &d.filesystem),
@@ -550,20 +619,36 @@ mod tests {
         assert_eq!(lookup(&m, "used_bytes"), Some("614400"));
         assert_eq!(lookup(&m, "used_pct"), Some("60.0"));
         assert_eq!(lookup(&m, "swap_used_bytes"), Some("51200"));
-        assert_eq!(parse_loadavg("0.52 0.58 0.59 1/345 12345"), Some((0.52, 0.58, 0.59)));
+        assert_eq!(
+            parse_loadavg("0.52 0.58 0.59 1/345 12345"),
+            Some((0.52, 0.58, 0.59))
+        );
         assert_eq!(parse_loadavg("{ 1.20 1.30 1.40 }"), Some((1.2, 1.3, 1.4)));
         assert_eq!(parse_proc_uptime("350735.47 234388.90"), Some(350735));
-        assert_eq!(parse_cpuinfo_model("processor\t: 0\nmodel name\t: Fancy CPU @ 3GHz\n").as_deref(), Some("Fancy CPU @ 3GHz"));
-        assert_eq!(parse_os_release("NAME=x\nPRETTY_NAME=\"Fedora Linux 44\"\n").as_deref(), Some("Fedora Linux 44"));
+        assert_eq!(
+            parse_cpuinfo_model("processor\t: 0\nmodel name\t: Fancy CPU @ 3GHz\n").as_deref(),
+            Some("Fancy CPU @ 3GHz")
+        );
+        assert_eq!(
+            parse_os_release("NAME=x\nPRETTY_NAME=\"Fedora Linux 44\"\n").as_deref(),
+            Some("Fedora Linux 44")
+        );
     }
 
     #[test]
     fn parses_macos_and_windows_output() {
         let vm = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:   100.\nPages inactive:   50.\nPages speculative:  10.\n";
         assert_eq!(parse_vm_stat(vm), Some((16384, 160)));
-        assert_eq!(parse_swapusage("total = 2048.00M  used = 1024.50M  free = 1023.50M  (encrypted)"), (2147483648, 1074266112));
-        assert_eq!(parse_boottime("{ sec = 1700000000, usec = 0 } Tue Nov 14 2023"), Some(1700000000));
-        let w = parse_kv_lines("cpu.model=Intel(R) Core\n\nmem.total_kb=1024\nbad line\nuptime=90\n");
+        assert_eq!(
+            parse_swapusage("total = 2048.00M  used = 1024.50M  free = 1023.50M  (encrypted)"),
+            (2147483648, 1074266112)
+        );
+        assert_eq!(
+            parse_boottime("{ sec = 1700000000, usec = 0 } Tue Nov 14 2023"),
+            Some(1700000000)
+        );
+        let w =
+            parse_kv_lines("cpu.model=Intel(R) Core\n\nmem.total_kb=1024\nbad line\nuptime=90\n");
         assert_eq!(lookup(&w, "cpu.model"), Some("Intel(R) Core"));
         assert_eq!(lookup(&w, "mem.total_kb"), Some("1024"));
         assert_eq!(w.len(), 3);
@@ -578,7 +663,8 @@ mod tests {
 
     #[test]
     fn parses_df() {
-        let r = parse_df("Filesystem Size Used Avail Use% Mounted on\n/dev/sda1 100G 40G 60G 40% /\n");
+        let r =
+            parse_df("Filesystem Size Used Avail Use% Mounted on\n/dev/sda1 100G 40G 60G 40% /\n");
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].mount, "/");
     }

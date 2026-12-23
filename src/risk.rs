@@ -57,11 +57,31 @@ pub fn assess_command(cmd_line: &str) -> RiskAssessment {
 
     // Split on top-level pipeline/chain delimiters roughly
     let lower = trimmed.to_lowercase();
-    if lower.contains("curl ") && (lower.contains("| sh") || lower.contains("|sh") || lower.contains("| bash") || lower.contains("|bash")) {
-        bump(&mut level, RiskLevel::Dangerous, &mut reasons, "Piping remote download directly into a shell executes untrusted code.");
+    if lower.contains("curl ")
+        && (lower.contains("| sh")
+            || lower.contains("|sh")
+            || lower.contains("| bash")
+            || lower.contains("|bash"))
+    {
+        bump(
+            &mut level,
+            RiskLevel::Dangerous,
+            &mut reasons,
+            "Piping remote download directly into a shell executes untrusted code.",
+        );
     }
-    if lower.contains("wget ") && (lower.contains("| sh") || lower.contains("|sh") || lower.contains("| bash") || lower.contains("|bash")) {
-        bump(&mut level, RiskLevel::Dangerous, &mut reasons, "Piping remote download directly into a shell executes untrusted code.");
+    if lower.contains("wget ")
+        && (lower.contains("| sh")
+            || lower.contains("|sh")
+            || lower.contains("| bash")
+            || lower.contains("|bash"))
+    {
+        bump(
+            &mut level,
+            RiskLevel::Dangerous,
+            &mut reasons,
+            "Piping remote download directly into a shell executes untrusted code.",
+        );
     }
 
     for msg in crate::winvocab::whole_line_risks(&lower) {
@@ -82,7 +102,12 @@ pub fn assess_command(cmd_line: &str) -> RiskAssessment {
             continue;
         }
         if tokens[idx] == "sudo" {
-            bump(&mut level, RiskLevel::Dangerous, &mut reasons, "Runs with elevated root privileges (sudo).");
+            bump(
+                &mut level,
+                RiskLevel::Dangerous,
+                &mut reasons,
+                "Runs with elevated root privileges (sudo).",
+            );
             idx += 1;
             if idx >= tokens.len() {
                 continue;
@@ -106,11 +131,25 @@ pub fn assess_command(cmd_line: &str) -> RiskAssessment {
             }
             "reg" => {
                 if let Some((dangerous, msg)) = crate::winvocab::reg_risk(&owned_args) {
-                    bump(&mut level, if dangerous { RiskLevel::Dangerous } else { RiskLevel::Caution }, &mut reasons, msg);
+                    bump(
+                        &mut level,
+                        if dangerous {
+                            RiskLevel::Dangerous
+                        } else {
+                            RiskLevel::Caution
+                        },
+                        &mut reasons,
+                        msg,
+                    );
                 }
             }
             "runas" => {
-                bump(&mut level, RiskLevel::Dangerous, &mut reasons, "Runs a program as another (possibly administrator) user.");
+                bump(
+                    &mut level,
+                    RiskLevel::Dangerous,
+                    &mut reasons,
+                    "Runs a program as another (possibly administrator) user.",
+                );
             }
             _ => {}
         }
@@ -118,104 +157,231 @@ pub fn assess_command(cmd_line: &str) -> RiskAssessment {
         match bin {
             "rm" => {
                 let recursive = args.iter().any(|a| {
-                    *a == "--recursive" || (a.starts_with('-') && !a.starts_with("--") && (a.contains('r') || a.contains('R')))
+                    *a == "--recursive"
+                        || (a.starts_with('-')
+                            && !a.starts_with("--")
+                            && (a.contains('r') || a.contains('R')))
                 });
                 let force = args.iter().any(|a| {
-                    *a == "--force" || (a.starts_with('-') && !a.starts_with("--") && a.contains('f'))
+                    *a == "--force"
+                        || (a.starts_with('-') && !a.starts_with("--") && a.contains('f'))
                 });
                 let targets_root = args.iter().any(|a| crate::winvocab::is_root_like(a));
                 if targets_root {
-                    bump(&mut level, RiskLevel::Dangerous, &mut reasons, "Targets root, home, or current directory with rm.");
+                    bump(
+                        &mut level,
+                        RiskLevel::Dangerous,
+                        &mut reasons,
+                        "Targets root, home, or current directory with rm.",
+                    );
                 } else if recursive && force {
-                    bump(&mut level, RiskLevel::Dangerous, &mut reasons, "Recursive forced deletion (rm -rf) removes files without prompting.");
+                    bump(
+                        &mut level,
+                        RiskLevel::Dangerous,
+                        &mut reasons,
+                        "Recursive forced deletion (rm -rf) removes files without prompting.",
+                    );
                     undoable = true;
                 } else if recursive {
-                    bump(&mut level, RiskLevel::Dangerous, &mut reasons, "Recursive deletion removes entire directory trees.");
+                    bump(
+                        &mut level,
+                        RiskLevel::Dangerous,
+                        &mut reasons,
+                        "Recursive deletion removes entire directory trees.",
+                    );
                     undoable = true;
                 } else {
-                    bump(&mut level, RiskLevel::Caution, &mut reasons, "Deletes files from disk (auto-snapshotted by IntentShell if enabled).");
+                    bump(
+                        &mut level,
+                        RiskLevel::Caution,
+                        &mut reasons,
+                        "Deletes files from disk (auto-snapshotted by IntentShell if enabled).",
+                    );
                     undoable = true;
                 }
             }
             "mv" => {
-                bump(&mut level, RiskLevel::Caution, &mut reasons, "Moves or renames files (may overwrite destination).");
+                bump(
+                    &mut level,
+                    RiskLevel::Caution,
+                    &mut reasons,
+                    "Moves or renames files (may overwrite destination).",
+                );
                 undoable = true;
             }
             "cp" => {
-                bump(&mut level, RiskLevel::Caution, &mut reasons, "Copies files (may overwrite existing destination files).");
+                bump(
+                    &mut level,
+                    RiskLevel::Caution,
+                    &mut reasons,
+                    "Copies files (may overwrite existing destination files).",
+                );
                 undoable = true;
             }
             "chmod" => {
-                let is_777 = args.iter().any(|a| *a == "777" || *a == "0777" || *a == "a+rwx");
+                let is_777 = args
+                    .iter()
+                    .any(|a| *a == "777" || *a == "0777" || *a == "a+rwx");
                 let recursive = args.iter().any(|a| *a == "-R" || *a == "--recursive");
                 if is_777 || recursive {
-                    bump(&mut level, RiskLevel::Dangerous, &mut reasons, "Broad or recursive permission change.");
+                    bump(
+                        &mut level,
+                        RiskLevel::Dangerous,
+                        &mut reasons,
+                        "Broad or recursive permission change.",
+                    );
                 } else {
-                    bump(&mut level, RiskLevel::Caution, &mut reasons, "Changes file permissions.");
+                    bump(
+                        &mut level,
+                        RiskLevel::Caution,
+                        &mut reasons,
+                        "Changes file permissions.",
+                    );
                 }
                 undoable = true;
             }
             "chown" => {
-                bump(&mut level, RiskLevel::Dangerous, &mut reasons, "Changes file ownership.");
+                bump(
+                    &mut level,
+                    RiskLevel::Dangerous,
+                    &mut reasons,
+                    "Changes file ownership.",
+                );
             }
             "dd" => {
-                bump(&mut level, RiskLevel::Dangerous, &mut reasons, "Low-level block copy (dd) can overwrite disks or partitions.");
+                bump(
+                    &mut level,
+                    RiskLevel::Dangerous,
+                    &mut reasons,
+                    "Low-level block copy (dd) can overwrite disks or partitions.",
+                );
             }
             "mkfs" | "fdisk" | "diskutil" | "parted" => {
-                bump(&mut level, RiskLevel::Dangerous, &mut reasons, "Disk formatting or partitioning tool.");
+                bump(
+                    &mut level,
+                    RiskLevel::Dangerous,
+                    &mut reasons,
+                    "Disk formatting or partitioning tool.",
+                );
             }
             "kill" | "killall" | "pkill" => {
-                bump(&mut level, RiskLevel::Caution, &mut reasons, "Terminates running processes.");
+                bump(
+                    &mut level,
+                    RiskLevel::Caution,
+                    &mut reasons,
+                    "Terminates running processes.",
+                );
                 if args.iter().any(|a| *a == "-9" || *a == "-KILL") {
-                    bump(&mut level, RiskLevel::Dangerous, &mut reasons, "Force-kills processes (SIGKILL) with no chance to clean up.");
+                    bump(
+                        &mut level,
+                        RiskLevel::Dangerous,
+                        &mut reasons,
+                        "Force-kills processes (SIGKILL) with no chance to clean up.",
+                    );
                 }
             }
             "shutdown" | "reboot" | "halt" => {
-                bump(&mut level, RiskLevel::Dangerous, &mut reasons, "Shuts down or reboots the system.");
+                bump(
+                    &mut level,
+                    RiskLevel::Dangerous,
+                    &mut reasons,
+                    "Shuts down or reboots the system.",
+                );
             }
             "truncate" => {
-                bump(&mut level, RiskLevel::Caution, &mut reasons, "Truncates file contents in place.");
+                bump(
+                    &mut level,
+                    RiskLevel::Caution,
+                    &mut reasons,
+                    "Truncates file contents in place.",
+                );
                 undoable = true;
             }
             "git" => {
                 if let Some(sub) = args.first() {
                     match *sub {
                         "reset" if args.contains(&"--hard") => {
-                            bump(&mut level, RiskLevel::Dangerous, &mut reasons, "git reset --hard discards uncommitted local changes.");
+                            bump(
+                                &mut level,
+                                RiskLevel::Dangerous,
+                                &mut reasons,
+                                "git reset --hard discards uncommitted local changes.",
+                            );
                         }
                         "clean" if args.iter().any(|a| a.contains('f')) => {
-                            bump(&mut level, RiskLevel::Dangerous, &mut reasons, "git clean -f permanently removes untracked files.");
+                            bump(
+                                &mut level,
+                                RiskLevel::Dangerous,
+                                &mut reasons,
+                                "git clean -f permanently removes untracked files.",
+                            );
                         }
-                        "push" if args.iter().any(|a| *a == "--force" || *a == "-f" || *a == "--force-with-lease") => {
-                            bump(&mut level, RiskLevel::Dangerous, &mut reasons, "Force-push rewrites remote git history.");
+                        "push"
+                            if args.iter().any(|a| {
+                                *a == "--force" || *a == "-f" || *a == "--force-with-lease"
+                            }) =>
+                        {
+                            bump(
+                                &mut level,
+                                RiskLevel::Dangerous,
+                                &mut reasons,
+                                "Force-push rewrites remote git history.",
+                            );
                         }
-                        "checkout" | "restore" | "rebase" | "merge" | "commit" | "push" | "pull" => {
-                            bump(&mut level, RiskLevel::Caution, &mut reasons, "Modifies git working tree, commits, or remote refs.");
+                        "checkout" | "restore" | "rebase" | "merge" | "commit" | "push"
+                        | "pull" => {
+                            bump(
+                                &mut level,
+                                RiskLevel::Caution,
+                                &mut reasons,
+                                "Modifies git working tree, commits, or remote refs.",
+                            );
                         }
                         _ => {}
                     }
                 }
             }
             "mkdir" | "touch" | "ln" | "tee" | "tar" | "unzip" | "rsync" => {
-                bump(&mut level, RiskLevel::Caution, &mut reasons, &format!("Creates or modifies files via '{bin}'."));
+                bump(
+                    &mut level,
+                    RiskLevel::Caution,
+                    &mut reasons,
+                    &format!("Creates or modifies files via '{bin}'."),
+                );
                 if matches!(bin, "touch" | "mkdir") {
                     undoable = true;
                 }
             }
-            "brew" | "apt" | "apt-get" | "dnf" | "pacman" | "npm" | "cargo" | "pip" | "pip3" => {
-                if args.iter().any(|a| matches!(*a, "install" | "uninstall" | "remove" | "upgrade" | "purge" | "update")) {
-                    bump(&mut level, RiskLevel::Caution, &mut reasons, &format!("Modifies installed packages via '{bin}'."));
-                }
+            "brew" | "apt" | "apt-get" | "dnf" | "pacman" | "npm" | "cargo" | "pip" | "pip3"
+                if args.iter().any(|a| {
+                    matches!(
+                        *a,
+                        "install" | "uninstall" | "remove" | "upgrade" | "purge" | "update"
+                    )
+                }) =>
+            {
+                bump(
+                    &mut level,
+                    RiskLevel::Caution,
+                    &mut reasons,
+                    &format!("Modifies installed packages via '{bin}'."),
+                );
             }
             _ => {}
         }
 
         // Check redirections
-        if segment.contains(" > ") || segment.contains(">") && !segment.contains(">>") && !segment.contains("2>&1") {
-            if !segment.contains("/dev/null") {
-                bump(&mut level, RiskLevel::Caution, &mut reasons, "Output redirection '>' overwrites target file if it exists.");
-                undoable = true;
-            }
+        if (segment.contains(" > ")
+            || segment.contains(">") && !segment.contains(">>") && !segment.contains("2>&1"))
+            && !segment.contains("/dev/null")
+        {
+            bump(
+                &mut level,
+                RiskLevel::Caution,
+                &mut reasons,
+                "Output redirection '>' overwrites target file if it exists.",
+            );
+            undoable = true;
         }
     }
 

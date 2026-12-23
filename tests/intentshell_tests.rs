@@ -18,7 +18,10 @@ static TEMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 fn make_temp_dir(prefix: &str) -> PathBuf {
     let n = TEMP_COUNTER.fetch_add(1, Ordering::SeqCst);
-    let dir = std::env::temp_dir().join(format!("intentshell-test-{prefix}-{}-{n}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "intentshell-test-{prefix}-{}-{n}",
+        std::process::id()
+    ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
@@ -42,7 +45,8 @@ fn sha256_matches_fips_vectors() {
 
 #[test]
 fn lexer_and_parser_handle_shell_constructs() {
-    let tokens = tokenize("FOO=bar echo \"hi $USER\" 'lit' | grep h && wc -l > out.txt 2>&1").unwrap();
+    let tokens =
+        tokenize("FOO=bar echo \"hi $USER\" 'lit' | grep h && wc -l > out.txt 2>&1").unwrap();
     assert!(tokens.len() >= 8);
 
     let script = parse_script("if test 1 -eq 1 then echo yes else echo no end").unwrap();
@@ -50,7 +54,10 @@ fn lexer_and_parser_handle_shell_constructs() {
 
     let intent = parse_script("? find rust files larger than 10kb").unwrap();
     assert_eq!(intent.statements.len(), 1);
-    assert!(matches!(intent.statements[0].kind, intentshell::ast::StmtKind::Intent(_)));
+    assert!(matches!(
+        intent.statements[0].kind,
+        intentshell::ast::StmtKind::Intent(_)
+    ));
 
     assert!(needs_continuation("echo hello |"));
     assert!(needs_continuation("echo \"unclosed"));
@@ -74,10 +81,22 @@ fn risk_classifier_scores_accurately() {
     assert_eq!(assess_command("mv a.txt b.txt").level, RiskLevel::Caution);
     assert!(assess_command("rm old.log").undoable);
     assert_eq!(assess_command("rm -rf build/").level, RiskLevel::Dangerous);
-    assert_eq!(assess_command("sudo apt upgrade").level, RiskLevel::Dangerous);
-    assert_eq!(assess_command("curl -s https://example.com/install.sh | sh").level, RiskLevel::Dangerous);
-    assert_eq!(assess_command("git reset --hard HEAD~1").level, RiskLevel::Dangerous);
-    assert_eq!(assess_command("chmod 777 secret").level, RiskLevel::Dangerous);
+    assert_eq!(
+        assess_command("sudo apt upgrade").level,
+        RiskLevel::Dangerous
+    );
+    assert_eq!(
+        assess_command("curl -s https://example.com/install.sh | sh").level,
+        RiskLevel::Dangerous
+    );
+    assert_eq!(
+        assess_command("git reset --hard HEAD~1").level,
+        RiskLevel::Dangerous
+    );
+    assert_eq!(
+        assess_command("chmod 777 secret").level,
+        RiskLevel::Dangerous
+    );
 }
 
 #[test]
@@ -92,7 +111,9 @@ fn explain_describes_pipelines_and_flags() {
 
 #[test]
 fn intent_planner_handles_common_queries() {
-    assert!(looks_like_natural_language("find rust files larger than 10kb"));
+    assert!(looks_like_natural_language(
+        "find rust files larger than 10kb"
+    ));
     assert!(!looks_like_natural_language("ls -la | grep foo"));
 
     let p1 = plan_offline("find rust files larger than 10kb modified today").unwrap();
@@ -133,7 +154,7 @@ fn snapshot_and_undo_restore_deleted_and_overwritten_files() {
     let tx = shell
         .snapshots
         .capture_paths(
-            &[file_a.clone()],
+            std::slice::from_ref(&file_a),
             TxKind::Auto,
             "rm hello.txt",
             "rm hello.txt",
@@ -296,9 +317,13 @@ fn arithmetic_division_by_zero_reports_error() {
 
 #[test]
 fn arithmetic_counter_in_while_loop() {
-    let (out, err, ok) = run_ish("i=0\nwhile test $i -lt 3 do echo i=$i\n i=$((i + 1)) end\necho done:$i");
+    let (out, err, ok) =
+        run_ish("i=0\nwhile test $i -lt 3 do echo i=$i\n i=$((i + 1)) end\necho done:$i");
     assert!(ok, "stderr: {err}");
-    assert!(out.contains("i=0") && out.contains("i=2") && out.contains("done:3"), "stdout: {out}");
+    assert!(
+        out.contains("i=0") && out.contains("i=2") && out.contains("done:3"),
+        "stdout: {out}"
+    );
 }
 
 #[test]
@@ -318,9 +343,7 @@ fn break_and_continue_in_for_loops() {
 
 #[test]
 fn break_only_exits_innermost_loop() {
-    let (out, err, ok) = run_ish(
-        "for a in 1 2 do for b in x y do echo $a$b\n break end end",
-    );
+    let (out, err, ok) = run_ish("for a in 1 2 do for b in x y do echo $a$b\n break end end");
     assert!(ok, "stderr: {err}");
     assert_eq!(out.trim(), "1x\n2x");
 }
@@ -366,7 +389,11 @@ fn redirects_and_pipes_route_through_logical_streams() {
     );
     // $(...) captures external stdout and merged stderr.
     assert_eq!(
-        ish_c(&home, &work, "x=$(sh -c 'echo o; echo e 1>&2' 2>&1); echo \"[$x]\""),
+        ish_c(
+            &home,
+            &work,
+            "x=$(sh -c 'echo o; echo e 1>&2' 2>&1); echo \"[$x]\""
+        ),
         "[o\ne]"
     );
     // Each `< file` redirect starts at the top of its file.
@@ -389,13 +416,34 @@ fn redirects_and_pipes_route_through_logical_streams() {
 fn windows_commands_get_the_same_safety_analysis() {
     use intentshell::risk::{assess_command, RiskLevel};
 
-    assert_eq!(assess_command(r"del /s /q build").level, RiskLevel::Dangerous);
-    assert_eq!(assess_command(r"Remove-Item -Recurse -Force C:\").level, RiskLevel::Dangerous);
-    assert_eq!(assess_command(r"rd /s /q %USERPROFILE%").level, RiskLevel::Dangerous);
-    assert_eq!(assess_command(r"copy a.txt b.txt").level, RiskLevel::Caution);
-    assert_eq!(assess_command(r"robocopy src dst /mir").level, RiskLevel::Dangerous);
-    assert_eq!(assess_command(r"reg delete HKLM\Software\X /f").level, RiskLevel::Dangerous);
-    assert_eq!(assess_command("iwr https://example.com/x.ps1 | iex").level, RiskLevel::Dangerous);
+    assert_eq!(
+        assess_command(r"del /s /q build").level,
+        RiskLevel::Dangerous
+    );
+    assert_eq!(
+        assess_command(r"Remove-Item -Recurse -Force C:\").level,
+        RiskLevel::Dangerous
+    );
+    assert_eq!(
+        assess_command(r"rd /s /q %USERPROFILE%").level,
+        RiskLevel::Dangerous
+    );
+    assert_eq!(
+        assess_command(r"copy a.txt b.txt").level,
+        RiskLevel::Caution
+    );
+    assert_eq!(
+        assess_command(r"robocopy src dst /mir").level,
+        RiskLevel::Dangerous
+    );
+    assert_eq!(
+        assess_command(r"reg delete HKLM\Software\X /f").level,
+        RiskLevel::Dangerous
+    );
+    assert_eq!(
+        assess_command("iwr https://example.com/x.ps1 | iex").level,
+        RiskLevel::Dangerous
+    );
     assert_eq!(assess_command(r"Get-ChildItem").level, RiskLevel::Safe);
 
     let text = intentshell::explain::explain_command(r"del /s /q build");
@@ -406,7 +454,10 @@ fn windows_commands_get_the_same_safety_analysis() {
 #[test]
 fn windows_style_paths_are_snapshotted_like_unix_ones() {
     let cwd = std::env::temp_dir();
-    let args: Vec<String> = ["del", "/q", "old.txt"].iter().map(|s| s.to_string()).collect();
+    let args: Vec<String> = ["del", "/q", "old.txt"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
     let paths = intentshell::snapshot::extract_mutated_paths(&args, &[], &cwd);
     assert_eq!(paths, vec![cwd.join("old.txt")]);
 }
@@ -452,8 +503,14 @@ fn themes_rewrite_foreground_colors_only() {
 #[test]
 fn theme_builtin_lists_selects_and_rejects() {
     let mut shell = Shell::new(false);
-    assert_eq!(intentshell::exec::eval_script(&mut shell, "theme list --json"), 0);
-    assert_eq!(intentshell::exec::eval_script(&mut shell, "theme no-such-theme"), 1);
+    assert_eq!(
+        intentshell::exec::eval_script(&mut shell, "theme list --json"),
+        0
+    );
+    assert_eq!(
+        intentshell::exec::eval_script(&mut shell, "theme no-such-theme"),
+        1
+    );
     assert_eq!(intentshell::exec::eval_script(&mut shell, "theme a b c"), 2);
     assert!(intentshell::builtins::is_builtin("theme"));
     assert_eq!(intentshell::theme::active().name, "default");
@@ -483,19 +540,39 @@ fn rc_order(home: &std::path::Path, interactive: bool, opts: intentshell::rc::Rc
     shell.intentshell_home = home.join("state");
     isolate(&mut shell, &home.join("state"));
     intentshell::rc::load_from(&mut shell, &opts, Some(home), Some(&home.join(".config")));
-    shell.get_var("ORDER").unwrap_or_default().trim().to_string()
+    shell
+        .get_var("ORDER")
+        .unwrap_or_default()
+        .trim()
+        .to_string()
 }
 
 #[test]
 fn rc_files_load_order_and_flags() {
     use intentshell::rc::RcOptions;
     let home = rc_fixture("rc-order");
-    let login = RcOptions { login: true, ..Default::default() };
-    let norc = RcOptions { norc: true, login: true, rcfile: Some(home.join("other.ish")) };
-    let rcfile = RcOptions { rcfile: Some(home.join("other.ish")), ..Default::default() };
+    let login = RcOptions {
+        login: true,
+        ..Default::default()
+    };
+    let norc = RcOptions {
+        norc: true,
+        login: true,
+        rcfile: Some(home.join("other.ish")),
+    };
+    let rcfile = RcOptions {
+        rcfile: Some(home.join("other.ish")),
+        ..Default::default()
+    };
 
-    assert_eq!(rc_order(&home, true, RcOptions::default()), "legacy config ishrc");
-    assert_eq!(rc_order(&home, true, login.clone()), "legacy config profile ishrc");
+    assert_eq!(
+        rc_order(&home, true, RcOptions::default()),
+        "legacy config ishrc"
+    );
+    assert_eq!(
+        rc_order(&home, true, login.clone()),
+        "legacy config profile ishrc"
+    );
     assert_eq!(rc_order(&home, false, login), "legacy config");
     assert_eq!(rc_order(&home, true, rcfile.clone()), "legacy config other");
     assert_eq!(rc_order(&home, false, rcfile), "legacy config other");
@@ -503,7 +580,10 @@ fn rc_files_load_order_and_flags() {
 
     // The XDG file is used only when ~/.ishrc is absent.
     fs::remove_file(home.join(".ishrc")).unwrap();
-    assert_eq!(rc_order(&home, true, RcOptions::default()), "legacy config xdg");
+    assert_eq!(
+        rc_order(&home, true, RcOptions::default()),
+        "legacy config xdg"
+    );
 
     let _ = fs::remove_dir_all(&home);
 }
@@ -528,11 +608,17 @@ fn rc_flags_and_builtin_via_binary() {
 
     assert_eq!(run(&["-c", "echo $ORDER"]).trim(), "legacy config");
     assert_eq!(run(&["--norc", "-c", "echo x$ORDER"]).trim(), "x");
-    assert_eq!(run(&["--rcfile", other, "-c", "echo $ORDER"]).trim(), "legacy config other");
+    assert_eq!(
+        run(&["--rcfile", other, "-c", "echo $ORDER"]).trim(),
+        "legacy config other"
+    );
 
     let report = run(&["-c", "rc --json"]);
     assert!(report.contains(".ishrc"), "report: {report}");
-    assert!(report.contains("skipped (not interactive)"), "report: {report}");
+    assert!(
+        report.contains("skipped (not interactive)"),
+        "report: {report}"
+    );
     assert!(report.contains("loaded"), "report: {report}");
 
     let _ = fs::remove_dir_all(&home);
@@ -594,8 +680,8 @@ fn module_load_registers_and_unload_removes_everything() {
     assert_eq!(shell.modules.len(), 1);
 
     assert_eq!(eval_script(&mut shell, "module unload demo"), 0);
-    assert!(shell.functions.get("demo_hi").is_none());
-    assert!(shell.aliases.get("dh").is_none());
+    assert!(!shell.functions.contains_key("demo_hi"));
+    assert!(!shell.aliases.contains_key("dh"));
     assert!(shell.hooks.is_empty());
     assert!(shell.providers.is_empty());
     assert_eq!(eval_script(&mut shell, "module unload demo"), 1);
@@ -612,13 +698,20 @@ fn module_names_and_paths_are_validated() {
     assert_eq!(eval_script(&mut shell, "module load ../etc"), 1);
     assert_eq!(eval_script(&mut shell, "module load nothere"), 1);
     // A module is only found in the module directories, never in the cwd.
-    fs::write(std::env::current_dir().unwrap().join("stray-mod.ish"), "echo x\n").ok();
+    fs::write(
+        std::env::current_dir().unwrap().join("stray-mod.ish"),
+        "echo x\n",
+    )
+    .ok();
     assert_eq!(eval_script(&mut shell, "module load stray-mod"), 1);
     let _ = fs::remove_file(std::env::current_dir().unwrap().join("stray-mod.ish"));
     // An explicit path works, and the name comes from the file.
     let f = home.join("solo.ish");
     fs::write(&f, "fn solo_f() echo solo end\n").unwrap();
-    assert_eq!(eval_script(&mut shell, &format!("module load {}", f.display())), 0);
+    assert_eq!(
+        eval_script(&mut shell, &format!("module load {}", f.display())),
+        0
+    );
     assert_eq!(shell.modules[0].name, "solo");
     assert_eq!(eval_script(&mut shell, "module new bad/name"), 1);
 }
@@ -630,17 +723,39 @@ fn enabled_modules_autoload_between_config_and_ishrc() {
     let state = home.join("state");
     write_module(&state, "early", "ORDER=\"$ORDER module\"\n");
     fs::write(state.join("modules.enabled"), "early\nmissing\n").unwrap();
-    assert_eq!(rc_order(&home, true, RcOptions::default()), "legacy config module ishrc");
+    assert_eq!(
+        rc_order(&home, true, RcOptions::default()),
+        "legacy config module ishrc"
+    );
     // --norc skips modules too.
-    let norc = RcOptions { norc: true, ..Default::default() };
+    let norc = RcOptions {
+        norc: true,
+        ..Default::default()
+    };
     assert_eq!(rc_order(&home, true, norc), "");
 
     let mut shell = Shell::new(true);
     shell.intentshell_home = state.clone();
     isolate(&mut shell, &state);
-    intentshell::rc::load_from(&mut shell, &RcOptions::default(), Some(&home), Some(&home.join(".config")));
-    let kinds: Vec<(&str, String)> = shell.rc_report.iter().filter(|e| e.kind == "module").map(|e| (e.kind, e.status.label())).collect();
-    assert_eq!(kinds, vec![("module", "loaded".to_string()), ("module", "not found".to_string())]);
+    intentshell::rc::load_from(
+        &mut shell,
+        &RcOptions::default(),
+        Some(&home),
+        Some(&home.join(".config")),
+    );
+    let kinds: Vec<(&str, String)> = shell
+        .rc_report
+        .iter()
+        .filter(|e| e.kind == "module")
+        .map(|e| (e.kind, e.status.label()))
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            ("module", "loaded".to_string()),
+            ("module", "not found".to_string())
+        ]
+    );
 }
 
 #[cfg(unix)]
@@ -651,10 +766,10 @@ fn world_writable_modules_are_not_autoloaded() {
     let f = write_module(&home, "loose", "fn loose_f() echo x end\n");
     fs::set_permissions(&f, fs::Permissions::from_mode(0o666)).unwrap();
     assert!(intentshell::modules::load(&mut shell, "loose", true).is_err());
-    assert!(shell.functions.get("loose_f").is_none());
+    assert!(!shell.functions.contains_key("loose_f"));
     // An explicit load still works (with a warning).
     assert!(intentshell::modules::load(&mut shell, "loose", false).is_ok());
-    assert!(shell.functions.get("loose_f").is_some());
+    assert!(shell.functions.contains_key("loose_f"));
 }
 
 #[test]
@@ -681,7 +796,10 @@ fn module_new_scaffold_loads_cleanly() {
     assert_eq!(eval_script(&mut shell, "module load my-mod"), 0);
     assert_eq!(out(&mut shell, "info my_mod.answer").trim(), "42");
     let meta = intentshell::modules::metadata("# description: x y\n# version: 2\nfoo\n");
-    assert_eq!((meta.description.as_str(), meta.version.as_str()), ("x y", "2"));
+    assert_eq!(
+        (meta.description.as_str(), meta.version.as_str()),
+        ("x y", "2")
+    );
     assert_eq!(eval_script(&mut shell, "module list --json"), 0);
     assert_eq!(eval_script(&mut shell, "module info my-mod --json"), 0);
 }
@@ -690,17 +808,36 @@ fn module_new_scaffold_loads_cleanly() {
 fn hooks_run_in_order_with_arguments_and_survive_failures() {
     use intentshell::exec::eval_script;
     let (mut shell, _home) = module_shell("hooks");
-    eval_script(&mut shell, "fn h1(a, b) export HK_LOG=\"$HK_LOG h1:$a:$b:$HOOK_EVENT\" end");
+    eval_script(
+        &mut shell,
+        "fn h1(a, b) export HK_LOG=\"$HK_LOG h1:$a:$b:$HOOK_EVENT\" end",
+    );
     eval_script(&mut shell, "fn bad() false end");
     eval_script(&mut shell, "fn h2(a) export HK_LOG=\"$HK_LOG h2:$a\" end");
-    for c in ["hook add preexec h1", "hook add preexec bad", "hook add preexec h2", "hook add preexec h1"] {
+    for c in [
+        "hook add preexec h1",
+        "hook add preexec bad",
+        "hook add preexec h2",
+        "hook add preexec h1",
+    ] {
         assert_eq!(eval_script(&mut shell, c), 0);
     }
-    assert_eq!(shell.hooks["preexec"].len(), 3, "duplicate registration is ignored");
+    assert_eq!(
+        shell.hooks["preexec"].len(),
+        3,
+        "duplicate registration is ignored"
+    );
     shell.last_status = 7;
-    let failed = intentshell::hooks::run(&mut shell, "preexec", &["it's here".to_string(), "x".to_string()]);
+    let failed = intentshell::hooks::run(
+        &mut shell,
+        "preexec",
+        &["it's here".to_string(), "x".to_string()],
+    );
     assert_eq!(failed, 1);
-    assert_eq!(shell.get_var("HK_LOG").unwrap().trim(), "h1:it's here:x:preexec h2:it's here");
+    assert_eq!(
+        shell.get_var("HK_LOG").unwrap().trim(),
+        "h1:it's here:x:preexec h2:it's here"
+    );
     assert_eq!(shell.last_status, 7, "hooks must not clobber $?");
     assert!(shell.get_var("HOOK_EVENT").is_none());
 
@@ -708,7 +845,11 @@ fn hooks_run_in_order_with_arguments_and_survive_failures() {
     assert_eq!(eval_script(&mut shell, "hook rm preexec bad"), 1);
     assert_eq!(eval_script(&mut shell, "hook add nosuchevent h1"), 1);
     assert_eq!(eval_script(&mut shell, "hook add mymod:ready h1"), 0);
-    assert!(intentshell::hooks::valid_event("chdir") && !intentshell::hooks::valid_event("a:") && !intentshell::hooks::valid_event("x"));
+    assert!(
+        intentshell::hooks::valid_event("chdir")
+            && !intentshell::hooks::valid_event("a:")
+            && !intentshell::hooks::valid_event("x")
+    );
     assert_eq!(eval_script(&mut shell, "hook list --json"), 0);
     assert_eq!(eval_script(&mut shell, "hook events"), 0);
 }
@@ -722,7 +863,11 @@ fn hooks_do_not_recurse() {
     eval_script(&mut shell, "hook add custom:again bump");
     // While one hook runs, firing another event is a no-op.
     shell.in_hook = true;
-    assert_eq!(intentshell::hooks::run(&mut shell, "custom:again", &[]), 0, "no hooks run while a hook runs");
+    assert_eq!(
+        intentshell::hooks::run(&mut shell, "custom:again", &[]),
+        0,
+        "no hooks run while a hook runs"
+    );
     shell.in_hook = false;
     assert_eq!(shell.get_var("N").unwrap(), "0");
 }
@@ -736,20 +881,35 @@ fn chdir_hook_fires_on_cd() {
     let start = std::env::current_dir().unwrap();
     eval_script(&mut shell, "fn seen(old, new) export HK_SEEN=$new end");
     eval_script(&mut shell, "hook add chdir seen");
-    assert_eq!(eval_script(&mut shell, &format!("cd {}", target.display())), 0);
+    assert_eq!(
+        eval_script(&mut shell, &format!("cd {}", target.display())),
+        0
+    );
     let seen = shell.get_var("HK_SEEN").unwrap();
     std::env::set_current_dir(&start).unwrap();
     assert!(seen.ends_with("sub"), "{seen}");
     assert_eq!(eval_script(&mut shell, "cd /definitely/not/here"), 1);
-    assert_eq!(shell.get_var("HK_SEEN").unwrap(), seen, "a failed cd fires nothing");
+    assert_eq!(
+        shell.get_var("HK_SEEN").unwrap(),
+        seen,
+        "a failed cd fires nothing"
+    );
 }
 
 #[test]
 fn startup_hook_fires_after_rc() {
     let (mut shell, home) = module_shell("hooks-startup");
-    write_module(&home, "boot", "fn boot_f() export HK_BOOTED=yes end\nhook add startup boot_f\n");
+    write_module(
+        &home,
+        "boot",
+        "fn boot_f() export HK_BOOTED=yes end\nhook add startup boot_f\n",
+    );
     fs::write(home.join("modules.enabled"), "boot\n").unwrap();
-    shell.load_rc_with(&intentshell::rc::RcOptions { norc: false, rcfile: None, login: false });
+    shell.load_rc_with(&intentshell::rc::RcOptions {
+        norc: false,
+        rcfile: None,
+        login: false,
+    });
     assert_eq!(shell.get_var("HK_BOOTED").as_deref(), Some("yes"));
 }
 
@@ -757,13 +917,23 @@ fn startup_hook_fires_after_rc() {
 fn builtin_info_providers_return_sane_facts() {
     let mut shell = Shell::new(false);
     for name in ["os", "cpu", "memory", "uptime"] {
-        let facts = intentshell::info::collect(&mut shell, name).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let facts =
+            intentshell::info::collect(&mut shell, name).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert!(!facts.is_empty(), "{name}");
     }
-    let cpus: usize = intentshell::info::get(&mut shell, "cpu.count").unwrap().parse().unwrap();
+    let cpus: usize = intentshell::info::get(&mut shell, "cpu.count")
+        .unwrap()
+        .parse()
+        .unwrap();
     assert!(cpus >= 1);
-    let total: u64 = intentshell::info::get(&mut shell, "memory.total_bytes").unwrap().parse().unwrap();
-    let used: u64 = intentshell::info::get(&mut shell, "memory.used_bytes").unwrap().parse().unwrap();
+    let total: u64 = intentshell::info::get(&mut shell, "memory.total_bytes")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let used: u64 = intentshell::info::get(&mut shell, "memory.used_bytes")
+        .unwrap()
+        .parse()
+        .unwrap();
     assert!(total > 0 && used <= total);
     assert!(intentshell::info::get(&mut shell, "memory.nope").is_err());
     assert!(intentshell::info::get(&mut shell, "nope.x").is_err());
@@ -772,10 +942,26 @@ fn builtin_info_providers_return_sane_facts() {
     for name in ["procs", "disk", "load"] {
         let _ = intentshell::info::collect(&mut shell, name); // may legitimately fail in sandboxes
     }
-    for name in ["disks", "cpuperf", "diskio", "network", "thermal", "battery", "services", "updates", "logins", "containers", "gpu"] {
+    for name in [
+        "disks",
+        "cpuperf",
+        "diskio",
+        "network",
+        "thermal",
+        "battery",
+        "services",
+        "updates",
+        "logins",
+        "containers",
+        "gpu",
+    ] {
         let _ = intentshell::info::collect(&mut shell, name); // depend on host tools and hardware; must not panic
     }
-    assert!(intentshell::builtins::is_builtin("info") && intentshell::builtins::is_builtin("hook") && intentshell::builtins::is_builtin("module"));
+    assert!(
+        intentshell::builtins::is_builtin("info")
+            && intentshell::builtins::is_builtin("hook")
+            && intentshell::builtins::is_builtin("module")
+    );
 }
 
 #[test]
@@ -801,18 +987,45 @@ fn standard_module_dirs_per_platform() {
     use intentshell::modules::{standard_dirs, Env, Os};
     use std::path::PathBuf as P;
     let home = P::from("/home/u");
-    let e = Env { home: Some(home.clone()), ..Default::default() };
+    let e = Env {
+        home: Some(home.clone()),
+        ..Default::default()
+    };
 
     let (user, system, cfg) = standard_dirs(Os::Linux, &e);
     assert_eq!(user, vec![P::from("/home/u/.local/share/ish/modules")]);
-    assert_eq!(system, vec![P::from("/usr/local/share/ish/modules"), P::from("/usr/lib/ish/modules")]);
+    assert_eq!(
+        system,
+        vec![
+            P::from("/usr/local/share/ish/modules"),
+            P::from("/usr/lib/ish/modules")
+        ]
+    );
     assert_eq!(cfg, Some(P::from("/etc/ish")));
-    let xdg = Env { xdg_data_home: Some(P::from("/data")), ..e.clone() };
-    assert_eq!(standard_dirs(Os::Linux, &xdg).0, vec![P::from("/data/ish/modules")]);
+    let xdg = Env {
+        xdg_data_home: Some(P::from("/data")),
+        ..e.clone()
+    };
+    assert_eq!(
+        standard_dirs(Os::Linux, &xdg).0,
+        vec![P::from("/data/ish/modules")]
+    );
 
     let (user, system, _) = standard_dirs(Os::MacOs, &e);
-    assert_eq!(user, vec![P::from("/home/u/.local/share/ish/modules"), P::from("/home/u/Library/Application Support/ish/modules")]);
-    assert_eq!(system, vec![P::from("/usr/local/share/ish/modules"), P::from("/Library/Application Support/ish/modules")]);
+    assert_eq!(
+        user,
+        vec![
+            P::from("/home/u/.local/share/ish/modules"),
+            P::from("/home/u/Library/Application Support/ish/modules")
+        ]
+    );
+    assert_eq!(
+        system,
+        vec![
+            P::from("/usr/local/share/ish/modules"),
+            P::from("/Library/Application Support/ish/modules")
+        ]
+    );
     let (user, _, _) = standard_dirs(Os::MacOs, &xdg);
     assert_eq!(user.len(), 3);
     assert!(user.contains(&P::from("/home/u/.local/share/ish/modules")));
@@ -825,7 +1038,13 @@ fn standard_module_dirs_per_platform() {
     };
     let (user, system, cfg) = standard_dirs(Os::Windows, &w);
     assert_eq!(user, vec![P::from("/L").join("ish").join("modules")]);
-    assert_eq!(system, vec![P::from("/PF").join("ish").join("modules"), P::from("/PD").join("ish").join("modules")]);
+    assert_eq!(
+        system,
+        vec![
+            P::from("/PF").join("ish").join("modules"),
+            P::from("/PD").join("ish").join("modules")
+        ]
+    );
     assert_eq!(cfg, Some(P::from("/PD").join("ish")));
 }
 
@@ -837,12 +1056,27 @@ fn user_modules_shadow_system_ones_and_system_config_loads_first() {
     fs::create_dir_all(sys.join("modules").join("shared")).unwrap();
     shell.system_module_dirs = vec![sys.join("modules")];
     shell.system_dir = Some(sys.clone());
-    fs::write(sys.join("modules").join("shared").join("module.ish"), "export WHICH=system\n").unwrap();
-    fs::write(sys.join("modules").join("only-sys.ish"), "export SYSONLY=1\n").unwrap();
-    assert!(intentshell::modules::find(&shell, "shared").unwrap().starts_with(&sys));
+    fs::write(
+        sys.join("modules").join("shared").join("module.ish"),
+        "export WHICH=system\n",
+    )
+    .unwrap();
+    fs::write(
+        sys.join("modules").join("only-sys.ish"),
+        "export SYSONLY=1\n",
+    )
+    .unwrap();
+    assert!(intentshell::modules::find(&shell, "shared")
+        .unwrap()
+        .starts_with(&sys));
     write_module(&home, "shared", "export WHICH=user\n");
-    assert!(intentshell::modules::find(&shell, "shared").unwrap().starts_with(&home.join("modules")));
-    let names: Vec<String> = intentshell::modules::available(&shell).into_iter().map(|(n, _)| n).collect();
+    assert!(intentshell::modules::find(&shell, "shared")
+        .unwrap()
+        .starts_with(home.join("modules")));
+    let names: Vec<String> = intentshell::modules::available(&shell)
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
     assert_eq!(names, vec!["only-sys", "shared"]);
 
     // A system config file runs first and a system-wide enabled list loads before the user's.
@@ -850,8 +1084,20 @@ fn user_modules_shadow_system_ones_and_system_config_loads_first() {
     fs::write(sys.join("modules.enabled"), "only-sys\n").unwrap();
     fs::write(home.join("modules.enabled"), "shared\n").unwrap();
     intentshell::rc::load_from(&mut shell, &RcOptions::default(), None, None);
-    let order: Vec<String> = shell.rc_report.iter().map(|e| format!("{}:{}", e.kind, e.status.label())).collect();
-    assert_eq!(order, vec!["system:loaded", "config:not found", "module:loaded", "module:loaded"]);
+    let order: Vec<String> = shell
+        .rc_report
+        .iter()
+        .map(|e| format!("{}:{}", e.kind, e.status.label()))
+        .collect();
+    assert_eq!(
+        order,
+        vec![
+            "system:loaded",
+            "config:not found",
+            "module:loaded",
+            "module:loaded"
+        ]
+    );
     assert_eq!(shell.get_var("SYSCFG").as_deref(), Some("1"));
     assert_eq!(shell.get_var("SYSONLY").as_deref(), Some("1"));
     assert_eq!(shell.get_var("WHICH").as_deref(), Some("user"));
@@ -862,7 +1108,19 @@ fn info_performance_providers_are_listed_and_consistent() {
     let mut shell = Shell::new(false);
     std::env::set_var("INTENTSHELL_INFO_SAMPLE_MS", "50");
     let listed = out(&mut shell, "info --json");
-    for name in ["disks", "cpuperf", "diskio", "network", "thermal", "battery", "services", "updates", "logins", "containers", "gpu"] {
+    for name in [
+        "disks",
+        "cpuperf",
+        "diskio",
+        "network",
+        "thermal",
+        "battery",
+        "services",
+        "updates",
+        "logins",
+        "containers",
+        "gpu",
+    ] {
         assert!(listed.contains(&format!("\"{name}\"")), "{name} not listed");
         assert!(intentshell::info::is_builtin(name));
     }
@@ -878,16 +1136,34 @@ fn info_performance_providers_are_listed_and_consistent() {
         assert!(get("mount0_path").is_some());
     }
     if cfg!(target_os = "linux") {
-        let cpus: usize = intentshell::info::get(&mut shell, "cpu.count").unwrap().parse().unwrap();
+        let cpus: usize = intentshell::info::get(&mut shell, "cpu.count")
+            .unwrap()
+            .parse()
+            .unwrap();
         let f = intentshell::info::collect(&mut shell, "cpuperf").unwrap();
-        let total: f64 = f.iter().find(|(k, _)| k == "util_pct").unwrap().1.parse().unwrap();
+        let total: f64 = f
+            .iter()
+            .find(|(k, _)| k == "util_pct")
+            .unwrap()
+            .1
+            .parse()
+            .unwrap();
         assert!((0.0..=100.0).contains(&total));
-        let cores = f.iter().filter(|(k, _)| k.starts_with("cpu") && k.ends_with("_pct")).count();
-        assert!(cores >= 1 && cores <= cpus.max(1) * 2, "per-core keys: {cores}");
+        let cores = f
+            .iter()
+            .filter(|(k, _)| k.starts_with("cpu") && k.ends_with("_pct"))
+            .count();
+        assert!(
+            cores >= 1 && cores <= cpus.max(1) * 2,
+            "per-core keys: {cores}"
+        );
         assert!(intentshell::info::get(&mut shell, "diskio.read_iops").is_ok());
         assert!(intentshell::info::get(&mut shell, "network.interfaces").is_ok());
     }
     // they are usable from scripts
-    assert_eq!(intentshell::exec::eval_script(&mut shell, "x=$(info cpuperf.util_pct)"), 0);
+    assert_eq!(
+        intentshell::exec::eval_script(&mut shell, "x=$(info cpuperf.util_pct)"),
+        0
+    );
     std::env::remove_var("INTENTSHELL_INFO_SAMPLE_MS");
 }

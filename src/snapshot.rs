@@ -261,11 +261,20 @@ impl SnapshotStore {
             for child in dir_iter.flatten() {
                 let name = child.file_name().to_string_lossy().to_string();
                 if skip_heavy_dirs
-                    && matches!(name.as_str(), ".git" | "target" | "node_modules" | ".intentshell")
+                    && matches!(
+                        name.as_str(),
+                        ".git" | "target" | "node_modules" | ".intentshell"
+                    )
                 {
                     continue;
                 }
-                self.capture_single(&child.path(), entries, total_bytes, max_bytes, skip_heavy_dirs)?;
+                self.capture_single(
+                    &child.path(),
+                    entries,
+                    total_bytes,
+                    max_bytes,
+                    skip_heavy_dirs,
+                )?;
             }
         }
         Ok(())
@@ -280,7 +289,8 @@ impl SnapshotStore {
 
     pub fn load_tx(&self, id: &str) -> Result<Transaction, String> {
         let path = self.tx_dir.join(format!("{id}.json"));
-        let data = fs::read_to_string(&path).map_err(|_| format!("transaction '{id}' not found"))?;
+        let data =
+            fs::read_to_string(&path).map_err(|_| format!("transaction '{id}' not found"))?;
         serde_json::from_str(&data).map_err(|e| e.to_string())
     }
 
@@ -308,7 +318,11 @@ impl SnapshotStore {
             .find(|t| t.kind == TxKind::Auto && !t.undone)
     }
 
-    pub fn restore_tx(&self, id: &str, mark_undone: bool) -> Result<(Transaction, usize, usize), String> {
+    pub fn restore_tx(
+        &self,
+        id: &str,
+        mark_undone: bool,
+    ) -> Result<(Transaction, usize, usize), String> {
         let mut tx = self.load_tx(id)?;
         let mut restored = 0usize;
         let mut removed = 0usize;
@@ -336,7 +350,9 @@ impl SnapshotStore {
                         if let Some(parent) = p.parent() {
                             let _ = fs::create_dir_all(parent);
                         }
-                        let data = self.load_blob(hash).map_err(|e| format!("missing blob {hash}: {e}"))?;
+                        let data = self
+                            .load_blob(hash)
+                            .map_err(|e| format!("missing blob {hash}: {e}"))?;
                         fs::write(p, data).map_err(|e| format!("restore {}: {e}", p.display()))?;
                         if let Some(mode) = entry.mode {
                             let _ = sys::set_file_mode(p, mode);
@@ -440,7 +456,11 @@ fn normalize_path(path: &Path) -> PathBuf {
 }
 
 /// Identifies paths that a command + redirections will mutate so we can auto-snapshot them.
-pub fn extract_mutated_paths(args: &[String], redirect_targets: &[String], cwd: &Path) -> Vec<PathBuf> {
+pub fn extract_mutated_paths(
+    args: &[String],
+    redirect_targets: &[String],
+    cwd: &Path,
+) -> Vec<PathBuf> {
     let mut targets = Vec::new();
     for r in redirect_targets {
         if r != "/dev/null" && !r.starts_with('&') {
@@ -506,14 +526,13 @@ pub fn extract_mutated_paths(args: &[String], redirect_targets: &[String], cwd: 
                 }
             }
         }
-        "chmod" => {
+        "chmod"
             // Skip mode argument (first positional)
-            if positionals.len() >= 2 {
+            if positionals.len() >= 2 => {
                 for p in &positionals[1..] {
                     targets.push(absolutize(Path::new(p), cwd));
                 }
             }
-        }
         _ => {}
     }
 

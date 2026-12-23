@@ -36,17 +36,37 @@ pub fn provider_status(shell: &Shell) -> ProviderStatus {
             details: "Deterministic local intent planner (no network calls)".to_string(),
         },
         "openai" => ProviderStatus {
-            active: if has_openai || has_custom { "openai" } else { "offline" }.to_string(),
+            active: if has_openai || has_custom {
+                "openai"
+            } else {
+                "offline"
+            }
+            .to_string(),
             details: if has_openai {
-                format!("OpenAI API (model: {})", shell.config.llm_model.as_deref().unwrap_or("gpt-4o-mini"))
+                format!(
+                    "OpenAI API (model: {})",
+                    shell.config.llm_model.as_deref().unwrap_or("gpt-4o-mini")
+                )
             } else {
                 "OPENAI_API_KEY not set — falling back to offline planner".to_string()
             },
         },
         "anthropic" => ProviderStatus {
-            active: if has_anthropic { "anthropic" } else { "offline" }.to_string(),
+            active: if has_anthropic {
+                "anthropic"
+            } else {
+                "offline"
+            }
+            .to_string(),
             details: if has_anthropic {
-                format!("Anthropic API (model: {})", shell.config.llm_model.as_deref().unwrap_or("claude-3-5-haiku-latest"))
+                format!(
+                    "Anthropic API (model: {})",
+                    shell
+                        .config
+                        .llm_model
+                        .as_deref()
+                        .unwrap_or("claude-3-5-haiku-latest")
+                )
             } else {
                 "ANTHROPIC_API_KEY not set — falling back to offline planner".to_string()
             },
@@ -56,32 +76,54 @@ pub fn provider_status(shell: &Shell) -> ProviderStatus {
             details: format!(
                 "Ollama local ({}, model: {})",
                 env::var("OLLAMA_HOST").unwrap_or_else(|_| "http://127.0.0.1:11434".to_string()),
-                shell.config.llm_model.as_deref().unwrap_or("qwen2.5-coder:7b")
+                shell
+                    .config
+                    .llm_model
+                    .as_deref()
+                    .unwrap_or("qwen2.5-coder:7b")
             ),
         },
         _ => {
             if has_custom {
                 ProviderStatus {
                     active: "custom".to_string(),
-                    details: format!("Custom LLM URL: {}", shell.config.llm_url.as_deref().unwrap_or("")),
+                    details: format!(
+                        "Custom LLM URL: {}",
+                        shell.config.llm_url.as_deref().unwrap_or("")
+                    ),
                 }
             } else if has_openai {
                 ProviderStatus {
                     active: "openai".to_string(),
-                    details: format!("OpenAI API (model: {})", shell.config.llm_model.as_deref().unwrap_or("gpt-4o-mini")),
+                    details: format!(
+                        "OpenAI API (model: {})",
+                        shell.config.llm_model.as_deref().unwrap_or("gpt-4o-mini")
+                    ),
                 }
             } else if has_anthropic {
                 ProviderStatus {
                     active: "anthropic".to_string(),
-                    details: format!("Anthropic API (model: {})", shell.config.llm_model.as_deref().unwrap_or("claude-3-5-haiku-latest")),
+                    details: format!(
+                        "Anthropic API (model: {})",
+                        shell
+                            .config
+                            .llm_model
+                            .as_deref()
+                            .unwrap_or("claude-3-5-haiku-latest")
+                    ),
                 }
             } else if has_ollama {
                 ProviderStatus {
                     active: "ollama".to_string(),
                     details: format!(
                         "Ollama ({}, model: {})",
-                        env::var("OLLAMA_HOST").unwrap_or_else(|_| "http://127.0.0.1:11434".to_string()),
-                        shell.config.llm_model.as_deref().unwrap_or("qwen2.5-coder:7b")
+                        env::var("OLLAMA_HOST")
+                            .unwrap_or_else(|_| "http://127.0.0.1:11434".to_string()),
+                        shell
+                            .config
+                            .llm_model
+                            .as_deref()
+                            .unwrap_or("qwen2.5-coder:7b")
                     ),
                 }
             } else {
@@ -104,7 +146,13 @@ pub fn looks_like_natural_language(input: &str) -> bool {
         return true;
     }
     // Contains typical shell operators -> treat as shell
-    if trimmed.contains('|') || trimmed.contains('>') || trimmed.contains('<') || trimmed.contains(';') || trimmed.contains("&&") || trimmed.contains('=') {
+    if trimmed.contains('|')
+        || trimmed.contains('>')
+        || trimmed.contains('<')
+        || trimmed.contains(';')
+        || trimmed.contains("&&")
+        || trimmed.contains('=')
+    {
         return false;
     }
     let words: Vec<&str> = trimmed.split_whitespace().collect();
@@ -113,14 +161,67 @@ pub fn looks_like_natural_language(input: &str) -> bool {
     }
     let first = words[0].to_lowercase();
     let intent_starters = [
-        "find", "search", "show", "list", "get", "check", "count", "how", "what",
-        "where", "which", "who", "kill", "stop", "delete", "remove", "clean",
-        "create", "make", "compress", "archive", "extract", "unzip", "untar",
-        "rename", "move", "copy", "sort", "disk", "free", "port", "ports",
-        "largest", "biggest", "newest", "oldest", "recent", "undo", "revert",
-        "size", "open", "listen", "listening", "git", "branch", "branches",
-        "compare", "diff", "watch", "tail", "follow", "download", "fetch",
-        "tell", "help", "explain", "run", "build", "test", "my", "all",
+        "find",
+        "search",
+        "show",
+        "list",
+        "get",
+        "check",
+        "count",
+        "how",
+        "what",
+        "where",
+        "which",
+        "who",
+        "kill",
+        "stop",
+        "delete",
+        "remove",
+        "clean",
+        "create",
+        "make",
+        "compress",
+        "archive",
+        "extract",
+        "unzip",
+        "untar",
+        "rename",
+        "move",
+        "copy",
+        "sort",
+        "disk",
+        "free",
+        "port",
+        "ports",
+        "largest",
+        "biggest",
+        "newest",
+        "oldest",
+        "recent",
+        "undo",
+        "revert",
+        "size",
+        "open",
+        "listen",
+        "listening",
+        "git",
+        "branch",
+        "branches",
+        "compare",
+        "diff",
+        "watch",
+        "tail",
+        "follow",
+        "download",
+        "fetch",
+        "tell",
+        "help",
+        "explain",
+        "run",
+        "build",
+        "test",
+        "my",
+        "all",
     ];
     intent_starters.contains(&first.as_str())
 }
@@ -165,7 +266,11 @@ pub fn handle_intent_interactive(shell: &mut Shell, query: &str) -> i32 {
                 String::new()
             }
         );
-        outln!("  {} {}", paint("$", &format!("{BOLD}{BRIGHT_CYAN}")), paint(&current_cmd, BOLD));
+        outln!(
+            "  {} {}",
+            paint("$", &format!("{BOLD}{BRIGHT_CYAN}")),
+            paint(&current_cmd, BOLD)
+        );
         outln!("  {}", paint(&plan.explanation, DIM));
         if !risk.reasons.is_empty() {
             for r in &risk.reasons {
@@ -173,23 +278,36 @@ pub fn handle_intent_interactive(shell: &mut Shell, query: &str) -> i32 {
             }
         }
         if !plan.alternatives.is_empty() {
-            outln!("  {} {}", paint("alt:", GRAY), paint(&plan.alternatives.join("  |  "), GRAY));
+            outln!(
+                "  {} {}",
+                paint("alt:", GRAY),
+                paint(&plan.alternatives.join("  |  "), GRAY)
+            );
         }
 
         if !shell.config.interactive {
-            outln!("{}", paint("  (non-interactive mode: not executing automatically)", DIM));
+            outln!(
+                "{}",
+                paint("  (non-interactive mode: not executing automatically)", DIM)
+            );
             return 0;
         }
 
         let prompt = if risk.level == RiskLevel::Dangerous {
             format!(
                 "  {} ",
-                paint("[y] run (dangerous!)  [d] dry-run  [e] edit  [?] explain  [q] cancel ›", &format!("{BOLD}{RED}"))
+                paint(
+                    "[y] run (dangerous!)  [d] dry-run  [e] edit  [?] explain  [q] cancel ›",
+                    &format!("{BOLD}{RED}")
+                )
             )
         } else {
             format!(
                 "  {} ",
-                paint("[Enter] run  [d] dry-run  [e] edit  [?] explain  [q] cancel ›", CYAN)
+                paint(
+                    "[Enter] run  [d] dry-run  [e] edit  [?] explain  [q] cancel ›",
+                    CYAN
+                )
             )
         };
         out!("{prompt}");
@@ -203,7 +321,10 @@ pub fn handle_intent_interactive(shell: &mut Shell, query: &str) -> i32 {
         match c.as_str() {
             "" => {
                 if risk.level == RiskLevel::Dangerous {
-                    outln!("{}", paint("  Dangerous command requires explicit 'y' to run.", YELLOW));
+                    outln!(
+                        "{}",
+                        paint("  Dangerous command requires explicit 'y' to run.", YELLOW)
+                    );
                     continue;
                 }
                 return crate::exec::eval_script(shell, &current_cmd);
@@ -233,7 +354,10 @@ pub fn handle_intent_interactive(shell: &mut Shell, query: &str) -> i32 {
                 return 0;
             }
             _ => {
-                outln!("{}", paint("  Unknown choice. Use Enter/y, d, e, ?, or q.", DIM));
+                outln!(
+                    "{}",
+                    paint("  Unknown choice. Use Enter/y, d, e, ?, or q.", DIM)
+                );
             }
         }
     }
@@ -248,7 +372,8 @@ pub fn plan_offline(query: &str) -> Result<IntentPlan, String> {
     if contains_any(&lower, &["undo", "revert last", "rollback"]) {
         return Ok(IntentPlan {
             command: "undo".to_string(),
-            explanation: "Rolls back the most recent auto-snapshotted filesystem transaction.".to_string(),
+            explanation: "Rolls back the most recent auto-snapshotted filesystem transaction."
+                .to_string(),
             source: "offline".to_string(),
             alternatives: vec!["tx".to_string(), "snap list".to_string()],
         });
@@ -260,7 +385,9 @@ pub fn plan_offline(query: &str) -> Result<IntentPlan, String> {
             let cmd = format!("lsof -ti :{port} | xargs kill");
             return Ok(IntentPlan {
                 command: cmd,
-                explanation: format!("Finds PIDs listening on TCP/UDP port {port} and sends SIGTERM."),
+                explanation: format!(
+                    "Finds PIDs listening on TCP/UDP port {port} and sends SIGTERM."
+                ),
                 source: "offline".to_string(),
                 alternatives: vec![format!("lsof -i :{port}")],
             });
@@ -279,7 +406,17 @@ pub fn plan_offline(query: &str) -> Result<IntentPlan, String> {
     }
 
     // 3. Open / listening ports
-    if contains_any(&lower, &["listening port", "open port", "all port", "what ports", "list ports", "show ports"]) {
+    if contains_any(
+        &lower,
+        &[
+            "listening port",
+            "open port",
+            "all port",
+            "what ports",
+            "list ports",
+            "show ports",
+        ],
+    ) {
         let cmd = if is_macos {
             "lsof -iTCP -sTCP:LISTEN -n -P".to_string()
         } else {
@@ -287,14 +424,25 @@ pub fn plan_offline(query: &str) -> Result<IntentPlan, String> {
         };
         return Ok(IntentPlan {
             command: cmd,
-            explanation: "Lists all currently listening network ports and owning processes.".to_string(),
+            explanation: "Lists all currently listening network ports and owning processes."
+                .to_string(),
             source: "offline".to_string(),
             alternatives: vec!["lsof -i -P -n".to_string()],
         });
     }
 
     // 4. Disk usage / largest files or folders
-    if contains_any(&lower, &["largest", "biggest", "disk usage", "heavy folder", "space usage", "taking up space"]) {
+    if contains_any(
+        &lower,
+        &[
+            "largest",
+            "biggest",
+            "disk usage",
+            "heavy folder",
+            "space usage",
+            "taking up space",
+        ],
+    ) {
         if contains_any(&lower, &["dir", "folder", "director"]) {
             let cmd = "du -sh */ 2>/dev/null | sort -hr | head -n 15".to_string();
             return Ok(IntentPlan {
@@ -315,26 +463,44 @@ pub fn plan_offline(query: &str) -> Result<IntentPlan, String> {
         }
         return Ok(IntentPlan {
             command: "du -sh ./* 2>/dev/null | sort -hr | head -n 20".to_string(),
-            explanation: "Shows disk usage of items in the current directory, sorted largest first.".to_string(),
+            explanation:
+                "Shows disk usage of items in the current directory, sorted largest first."
+                    .to_string(),
             source: "offline".to_string(),
             alternatives: vec!["df -h".to_string(), "disk".to_string()],
         });
     }
 
     // 5. Free disk space
-    if contains_any(&lower, &["free space", "disk space", "how much space", "filesystem space"]) {
+    if contains_any(
+        &lower,
+        &[
+            "free space",
+            "disk space",
+            "how much space",
+            "filesystem space",
+        ],
+    ) {
         return Ok(IntentPlan {
             command: "df -h".to_string(),
-            explanation: "Displays mounted filesystem capacity and available space in human-readable units.".to_string(),
+            explanation:
+                "Displays mounted filesystem capacity and available space in human-readable units."
+                    .to_string(),
             source: "offline".to_string(),
             alternatives: vec!["disk".to_string()],
         });
     }
 
     // 6. Git intents
-    if lower.contains("git") || contains_any(&lower, &["commit", "branch", "uncommitted", "staged", "stash"]) {
+    if lower.contains("git")
+        || contains_any(
+            &lower,
+            &["commit", "branch", "uncommitted", "staged", "stash"],
+        )
+    {
         if contains_any(&lower, &["recent commit", "last commit", "log", "history"])
-            || (lower.contains("commit") && contains_any(&lower, &["last", "recent", "show", "list"]))
+            || (lower.contains("commit")
+                && contains_any(&lower, &["last", "recent", "show", "list"]))
         {
             let n = extract_number(&tokens).unwrap_or(10);
             return Ok(IntentPlan {
@@ -355,7 +521,8 @@ pub fn plan_offline(query: &str) -> Result<IntentPlan, String> {
         if contains_any(&lower, &["branch"]) {
             return Ok(IntentPlan {
                 command: "git branch -vv".to_string(),
-                explanation: "Lists local branches with tracking info and latest commit subjects.".to_string(),
+                explanation: "Lists local branches with tracking info and latest commit subjects."
+                    .to_string(),
                 source: "offline".to_string(),
                 alternatives: vec!["git branch -a".to_string()],
             });
@@ -387,13 +554,18 @@ pub fn plan_offline(query: &str) -> Result<IntentPlan, String> {
         };
         return Ok(IntentPlan {
             command: cmd,
-            explanation: "Counts lines across matching source files (skipping .git, target, node_modules).".to_string(),
+            explanation:
+                "Counts lines across matching source files (skipping .git, target, node_modules)."
+                    .to_string(),
             source: "offline".to_string(),
             alternatives: vec![],
         });
     }
 
-    if contains_any(&lower, &["count files", "how many files", "number of files"]) {
+    if contains_any(
+        &lower,
+        &["count files", "how many files", "number of files"],
+    ) {
         let ext = extract_extension(&tokens);
         let cmd = match ext {
             Some(e) => format!("find . -type f -name '*.{e}' -not -path '*/.git/*' | wc -l"),
@@ -409,9 +581,41 @@ pub fn plan_offline(query: &str) -> Result<IntentPlan, String> {
 
     // 8. Find files (by extension, size, modified time, or name)
     if contains_any(&lower, &["find", "search", "list", "show"])
-        && contains_any(&lower, &["file", "files", ".rs", ".py", ".js", ".ts", ".go", ".json", ".md", ".log", ".txt", "rust", "python", "javascript", "typescript", "markdown", "json", "log", "modified", "larger", "bigger", "smaller", "empty"])
+        && contains_any(
+            &lower,
+            &[
+                "file",
+                "files",
+                ".rs",
+                ".py",
+                ".js",
+                ".ts",
+                ".go",
+                ".json",
+                ".md",
+                ".log",
+                ".txt",
+                "rust",
+                "python",
+                "javascript",
+                "typescript",
+                "markdown",
+                "json",
+                "log",
+                "modified",
+                "larger",
+                "bigger",
+                "smaller",
+                "empty",
+            ],
+        )
     {
-        let mut find_args = vec!["find".to_string(), ".".to_string(), "-type".to_string(), "f".to_string()];
+        let mut find_args = vec![
+            "find".to_string(),
+            ".".to_string(),
+            "-type".to_string(),
+            "f".to_string(),
+        ];
         find_args.push("-not".to_string());
         find_args.push("-path".to_string());
         find_args.push("'*/.git/*'".to_string());
@@ -454,10 +658,25 @@ pub fn plan_offline(query: &str) -> Result<IntentPlan, String> {
     }
 
     // 9. Search text inside files (grep)
-    if contains_any(&lower, &["search for", "grep", "containing", "occurrences of", "find text"]) {
+    if contains_any(
+        &lower,
+        &[
+            "search for",
+            "grep",
+            "containing",
+            "occurrences of",
+            "find text",
+        ],
+    ) {
         let pattern = extract_quoted(query)
             .or_else(|| {
-                for kw in ["search for ", "grep ", "containing ", "occurrences of ", "find text "] {
+                for kw in [
+                    "search for ",
+                    "grep ",
+                    "containing ",
+                    "occurrences of ",
+                    "find text ",
+                ] {
                     if let Some(pos) = lower.find(kw) {
                         let rest = query[pos + kw.len()..].trim();
                         let word = rest.split_whitespace().next().unwrap_or("");
@@ -473,14 +692,26 @@ pub fn plan_offline(query: &str) -> Result<IntentPlan, String> {
         let cmd = format!("grep -rn --exclude-dir=.git --exclude-dir=target --exclude-dir=node_modules '{escaped}' .");
         return Ok(IntentPlan {
             command: cmd,
-            explanation: format!("Recursively searches file contents for '{pattern}' with line numbers."),
+            explanation: format!(
+                "Recursively searches file contents for '{pattern}' with line numbers."
+            ),
             source: "offline".to_string(),
             alternatives: vec![format!("rg '{escaped}'")],
         });
     }
 
     // 10. Processes
-    if contains_any(&lower, &["process", "processes", "running", "cpu", "memory usage", "ram"]) {
+    if contains_any(
+        &lower,
+        &[
+            "process",
+            "processes",
+            "running",
+            "cpu",
+            "memory usage",
+            "ram",
+        ],
+    ) {
         if contains_any(&lower, &["memory", "ram"]) {
             let cmd = if is_macos {
                 "ps aux -m | head -n 15".to_string()
@@ -518,7 +749,12 @@ pub fn plan_offline(query: &str) -> Result<IntentPlan, String> {
     // 11. Archives (compress / extract)
     if contains_any(&lower, &["extract", "untar", "unzip", "decompress"]) {
         if let Some(archive) = tokens.iter().find(|t| {
-            t.ends_with(".tar.gz") || t.ends_with(".tgz") || t.ends_with(".zip") || t.ends_with(".tar.bz2") || t.ends_with(".tar.xz") || t.ends_with(".tar")
+            t.ends_with(".tar.gz")
+                || t.ends_with(".tgz")
+                || t.ends_with(".zip")
+                || t.ends_with(".tar.bz2")
+                || t.ends_with(".tar.xz")
+                || t.ends_with(".tar")
         }) {
             let cmd = if archive.ends_with(".zip") {
                 format!("unzip {archive}")
@@ -543,10 +779,23 @@ pub fn plan_offline(query: &str) -> Result<IntentPlan, String> {
         let target = tokens
             .last()
             .copied()
-            .filter(|t| !matches!(*t, "compress" | "archive" | "folder" | "dir" | "directory" | "this"))
+            .filter(|t| {
+                !matches!(
+                    *t,
+                    "compress" | "archive" | "folder" | "dir" | "directory" | "this"
+                )
+            })
             .unwrap_or(".");
-        let name = target.trim_end_matches('/').rsplit('/').next().unwrap_or("archive");
-        let name = if name == "." || name.is_empty() { "archive" } else { name };
+        let name = target
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or("archive");
+        let name = if name == "." || name.is_empty() {
+            "archive"
+        } else {
+            name
+        };
         return Ok(IntentPlan {
             command: format!("tar -czvf {name}.tar.gz {target}"),
             explanation: format!("Compresses '{target}' into '{name}.tar.gz'."),
@@ -564,9 +813,16 @@ pub fn plan_offline(query: &str) -> Result<IntentPlan, String> {
             alternatives: vec!["ifconfig".to_string()],
         });
     }
-    if contains_any(&lower, &["system info", "os version", "kernel version", "what os"]) {
+    if contains_any(
+        &lower,
+        &["system info", "os version", "kernel version", "what os"],
+    ) {
         return Ok(IntentPlan {
-            command: if is_macos { "sw_vers && uname -m".to_string() } else { "uname -a".to_string() },
+            command: if is_macos {
+                "sw_vers && uname -m".to_string()
+            } else {
+                "uname -a".to_string()
+            },
             explanation: "Prints operating system version and CPU architecture.".to_string(),
             source: "offline".to_string(),
             alternatives: vec!["uname -a".to_string()],
@@ -574,10 +830,20 @@ pub fn plan_offline(query: &str) -> Result<IntentPlan, String> {
     }
 
     // 13. Directory / files listing
-    if contains_any(&lower, &["list files", "show files", "what is here", "what's here", "files here"]) {
+    if contains_any(
+        &lower,
+        &[
+            "list files",
+            "show files",
+            "what is here",
+            "what's here",
+            "files here",
+        ],
+    ) {
         return Ok(IntentPlan {
             command: "files".to_string(),
-            explanation: "Shows IntentShell's structured table of files in the current directory.".to_string(),
+            explanation: "Shows IntentShell's structured table of files in the current directory."
+                .to_string(),
             source: "offline".to_string(),
             alternatives: vec!["ls -la".to_string()],
         });
@@ -587,7 +853,8 @@ pub fn plan_offline(query: &str) -> Result<IntentPlan, String> {
     if contains_any(&lower, &["snapshot", "backup dir", "save checkpoint"]) {
         return Ok(IntentPlan {
             command: "snap save checkpoint".to_string(),
-            explanation: "Creates a content-addressed snapshot of the current directory.".to_string(),
+            explanation: "Creates a content-addressed snapshot of the current directory."
+                .to_string(),
             source: "offline".to_string(),
             alternatives: vec!["snap list".to_string()],
         });
@@ -617,7 +884,10 @@ fn extract_port(tokens: &[&str]) -> Option<u16> {
     for (i, t) in tokens.iter().enumerate() {
         if *t == "port" || *t == ":" {
             if let Some(next) = tokens.get(i + 1) {
-                if let Ok(p) = next.trim_matches(|c: char| !c.is_ascii_digit()).parse::<u16>() {
+                if let Ok(p) = next
+                    .trim_matches(|c: char| !c.is_ascii_digit())
+                    .parse::<u16>()
+                {
                     return Some(p);
                 }
             }
@@ -674,7 +944,10 @@ fn extract_extension(tokens: &[&str]) -> Option<&'static str> {
 fn extract_size_filter(lower: &str) -> Option<String> {
     let op = if contains_any(lower, &["smaller", "less than", "under", "below"]) {
         '-'
-    } else if contains_any(lower, &["larger", "bigger", "more than", "over", "greater", "above"]) {
+    } else if contains_any(
+        lower,
+        &["larger", "bigger", "more than", "over", "greater", "above"],
+    ) {
         '+'
     } else {
         return None;
@@ -682,7 +955,9 @@ fn extract_size_filter(lower: &str) -> Option<String> {
 
     for token in lower.split_whitespace() {
         let clean = token.trim_matches(|c: char| !c.is_ascii_alphanumeric());
-        let split_at = clean.find(|c: char| !c.is_ascii_digit()).unwrap_or(clean.len());
+        let split_at = clean
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(clean.len());
         if split_at == 0 {
             continue;
         }
@@ -710,7 +985,11 @@ struct LlmCommandJson {
 }
 
 fn plan_via_llm(shell: &Shell, provider: &str, query: &str) -> Result<IntentPlan, String> {
-    let os = if cfg!(target_os = "macos") { "macOS" } else { "Linux" };
+    let os = if cfg!(target_os = "macos") {
+        "macOS"
+    } else {
+        "Linux"
+    };
     let cwd = shell.cwd_display();
     let system_prompt = format!(
         "You are IntentShell, an AI shell assistant on {os}. Current directory: {cwd}. \
@@ -742,7 +1021,8 @@ fn plan_via_llm(shell: &Shell, provider: &str, query: &str) -> Result<IntentPlan
             )
         }
         "ollama" => {
-            let host = env::var("OLLAMA_HOST").unwrap_or_else(|_| "http://127.0.0.1:11434".to_string());
+            let host =
+                env::var("OLLAMA_HOST").unwrap_or_else(|_| "http://127.0.0.1:11434".to_string());
             let model = shell
                 .config
                 .llm_model
@@ -756,7 +1036,11 @@ fn plan_via_llm(shell: &Shell, provider: &str, query: &str) -> Result<IntentPlan
                     {"role": "user", "content": query}
                 ]
             });
-            (format!("{}/api/chat", host.trim_end_matches('/')), vec![], body)
+            (
+                format!("{}/api/chat", host.trim_end_matches('/')),
+                vec![],
+                body,
+            )
         }
         _ => {
             let url = shell
@@ -790,8 +1074,7 @@ fn plan_via_llm(shell: &Shell, provider: &str, query: &str) -> Result<IntentPlan
     let payload = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
     let stdout = crate::http::post_json(&url, &auth_header, &payload, 12)?;
 
-    let resp: serde_json::Value =
-        serde_json::from_slice(&stdout).map_err(|e| e.to_string())?;
+    let resp: serde_json::Value = serde_json::from_slice(&stdout).map_err(|e| e.to_string())?;
     let text = resp
         .pointer("/choices/0/message/content")
         .or_else(|| resp.pointer("/content/0/text"))

@@ -2,7 +2,9 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
-use crate::ansi::{paint, BOLD, BRIGHT_CYAN, BRIGHT_GREEN, BRIGHT_MAGENTA, CYAN, DIM, GREEN, RED, YELLOW};
+use crate::ansi::{
+    paint, BOLD, BRIGHT_CYAN, BRIGHT_GREEN, BRIGHT_MAGENTA, CYAN, DIM, GREEN, RED, YELLOW,
+};
 use crate::dryrun::dryrun_command;
 use crate::explain::explain_command;
 use crate::intent::{handle_intent_interactive, provider_status};
@@ -12,17 +14,52 @@ use crate::sys;
 use crate::table::{format_bytes, format_relative_time, Table};
 
 const BUILTINS: &[&str] = &[
-    "cd", "pwd", "echo", "printf", "export", "set", "unset", "alias", "unalias",
-    "type", "which", "source", ".", "exit", "true", "false", "test", "[",
-    "jobs", "fg", "bg", "read", "shift",
+    "cd",
+    "pwd",
+    "echo",
+    "printf",
+    "export",
+    "set",
+    "unset",
+    "alias",
+    "unalias",
+    "type",
+    "which",
+    "source",
+    ".",
+    "exit",
+    "true",
+    "false",
+    "test",
+    "[",
+    "jobs",
+    "fg",
+    "bg",
+    "read",
+    "shift",
     // IntentShell-native commands
-    "explain", "dryrun", "plan", "snap", "undo", "tx", "ai", "history", "theme", "help", "intentshell",
+    "explain",
+    "dryrun",
+    "plan",
+    "snap",
+    "undo",
+    "tx",
+    "ai",
+    "history",
+    "theme",
+    "help",
+    "intentshell",
     // Structured table builtins
-    "files", "procs", "disk", "env",
+    "files",
+    "procs",
+    "disk",
+    "env",
     // Startup files
     "rc",
     // Extensions
-    "module", "hook", "info",
+    "module",
+    "hook",
+    "info",
 ];
 
 pub fn all_builtins() -> &'static [&'static str] {
@@ -78,7 +115,10 @@ pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
         }
         "read" => cmd_read(shell, args),
         "shift" => {
-            let n = args.first().and_then(|s| s.parse::<usize>().ok()).unwrap_or(1);
+            let n = args
+                .first()
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(1);
             if n <= shell.positional_args.len() {
                 shell.positional_args.drain(0..n);
                 0
@@ -159,7 +199,10 @@ fn cmd_cd(shell: &mut Shell, args: &[String]) -> i32 {
     match env::set_current_dir(&target) {
         Ok(()) => {
             shell.prev_dir = Some(current.clone());
-            let hook_args = [current.display().to_string(), shell.cwd().display().to_string()];
+            let hook_args = [
+                current.display().to_string(),
+                shell.cwd().display().to_string(),
+            ];
             crate::hooks::run(shell, "chdir", &hook_args);
             0
         }
@@ -351,7 +394,11 @@ fn cmd_test(name: &str, args: &[String]) -> i32 {
         }
     }
     let ok = eval_test(slice);
-    if ok { 0 } else { 1 }
+    if ok {
+        0
+    } else {
+        1
+    }
 }
 
 fn eval_test(args: &[String]) -> bool {
@@ -366,7 +413,9 @@ fn eval_test(args: &[String]) -> bool {
             "-z" => args[1].is_empty(),
             "-n" => !args[1].is_empty(),
             "-s" => fs::metadata(&args[1]).map(|m| m.len() > 0).unwrap_or(false),
-            "-L" => fs::symlink_metadata(&args[1]).map(|m| m.file_type().is_symlink()).unwrap_or(false),
+            "-L" => fs::symlink_metadata(&args[1])
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(false),
             "-x" => fs::metadata(&args[1])
                 .map(|m| sys::is_executable(std::path::Path::new(&args[1]), &m))
                 .unwrap_or(false),
@@ -418,7 +467,11 @@ fn cmd_fg(shell: &mut Shell, args: &[String]) -> i32 {
         let id: usize = s.trim_start_matches('%').parse().unwrap_or(0);
         shell.jobs.iter().position(|j| j.id == id)
     } else {
-        if shell.jobs.is_empty() { None } else { Some(shell.jobs.len() - 1) }
+        if shell.jobs.is_empty() {
+            None
+        } else {
+            Some(shell.jobs.len() - 1)
+        }
     };
     let Some(pos) = idx else {
         errln!("intentshell: fg: no matching job");
@@ -497,7 +550,11 @@ fn cmd_snap(shell: &mut Shell, args: &[String]) -> i32 {
                 "manual checkpoint".to_string()
             };
             let cwd = shell.cwd();
-            match shell.snapshots.capture_directory(&cwd, &label, shell.config.auto_snapshot_max_bytes) {
+            match shell.snapshots.capture_directory(
+                &cwd,
+                &label,
+                shell.config.auto_snapshot_max_bytes,
+            ) {
                 Ok(tx) => {
                     outln!(
                         "{} Saved snapshot {} ({} entries) — \"{}\"",
@@ -533,7 +590,10 @@ fn cmd_snap(shell: &mut Shell, args: &[String]) -> i32 {
                 ]);
             }
             if json {
-                outln!("{}", serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default());
+                outln!(
+                    "{}",
+                    serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default()
+                );
             } else {
                 out!("{}", tbl.render());
             }
@@ -626,7 +686,11 @@ fn cmd_tx(shell: &mut Shell, args: &[String]) -> i32 {
                     "{}  {:?}  {}  {}",
                     paint(&tx.id, &format!("{BOLD}{BRIGHT_CYAN}")),
                     tx.kind,
-                    if tx.undone { paint("[undone]", DIM) } else { paint("[active]", GREEN) },
+                    if tx.undone {
+                        paint("[undone]", DIM)
+                    } else {
+                        paint("[active]", GREEN)
+                    },
                     format_relative_time(tx.timestamp)
                 );
                 outln!("  command: {}", tx.command);
@@ -663,7 +727,10 @@ fn cmd_tx(shell: &mut Shell, args: &[String]) -> i32 {
         ]);
     }
     if json {
-        outln!("{}", serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default());
+        outln!(
+            "{}",
+            serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default()
+        );
     } else {
         out!("{}", tbl.render());
     }
@@ -683,7 +750,11 @@ fn cmd_ai(shell: &mut Shell, args: &[String]) -> i32 {
             );
             outln!(
                 "  auto-intent: {}  (toggle with `ai auto on|off`)",
-                if shell.config.auto_intent { paint("ON", GREEN) } else { paint("OFF", YELLOW) }
+                if shell.config.auto_intent {
+                    paint("ON", GREEN)
+                } else {
+                    paint("OFF", YELLOW)
+                }
             );
             0
         }
@@ -703,17 +774,36 @@ fn cmd_ai(shell: &mut Shell, args: &[String]) -> i32 {
                 outln!("{} LLM model set to '{m}'", paint("✦", BRIGHT_MAGENTA));
                 0
             } else {
-                outln!("{}", shell.config.llm_model.as_deref().unwrap_or("(default)"));
+                outln!(
+                    "{}",
+                    shell.config.llm_model.as_deref().unwrap_or("(default)")
+                );
                 0
             }
         }
-        "auto" => {
-            match args.get(1).map(|s| s.as_str()) {
-                Some("on") => { shell.config.auto_intent = true; outln!("auto-intent ON"); 0 }
-                Some("off") => { shell.config.auto_intent = false; outln!("auto-intent OFF"); 0 }
-                _ => { outln!("{}", if shell.config.auto_intent { "on" } else { "off" }); 0 }
+        "auto" => match args.get(1).map(|s| s.as_str()) {
+            Some("on") => {
+                shell.config.auto_intent = true;
+                outln!("auto-intent ON");
+                0
             }
-        }
+            Some("off") => {
+                shell.config.auto_intent = false;
+                outln!("auto-intent OFF");
+                0
+            }
+            _ => {
+                outln!(
+                    "{}",
+                    if shell.config.auto_intent {
+                        "on"
+                    } else {
+                        "off"
+                    }
+                );
+                0
+            }
+        },
         "ask" => {
             let q = args[1..].join(" ");
             handle_intent_interactive(shell, &q)
@@ -732,7 +822,10 @@ fn cmd_history(shell: &mut Shell, args: &[String]) -> i32 {
         return 0;
     }
     let json = args.iter().any(|a| a == "--json");
-    let query = args.iter().find(|a| !a.starts_with('-')).map(|s| s.as_str());
+    let query = args
+        .iter()
+        .find(|a| !a.starts_with('-'))
+        .map(|s| s.as_str());
     if let Some(q) = query {
         let matches = shell.history.search_fuzzy(q);
         let mut tbl = Table::new(vec!["When", "Exit", "Command"]);
@@ -744,7 +837,10 @@ fn cmd_history(shell: &mut Shell, args: &[String]) -> i32 {
             ]);
         }
         if json {
-            outln!("{}", serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default());
+            outln!(
+                "{}",
+                serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default()
+            );
         } else {
             out!("{}", tbl.render());
         }
@@ -766,7 +862,10 @@ fn cmd_history(shell: &mut Shell, args: &[String]) -> i32 {
         ]);
     }
     if json {
-        outln!("{}", serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default());
+        outln!(
+            "{}",
+            serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default()
+        );
     } else {
         out!("{}", tbl.render());
     }
@@ -815,24 +914,42 @@ fn cmd_files(args: &[String]) -> i32 {
             name.clone()
         };
         let mode = sys::mode_display(&meta);
-        let size = if ft.is_dir() { "-".to_string() } else { format_bytes(meta.len()) };
+        let size = if ft.is_dir() {
+            "-".to_string()
+        } else {
+            format_bytes(meta.len())
+        };
         let mtime = meta
             .modified()
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        rows.push((ft.is_dir(), name, kind.to_string(), styled_name, mode, size, format_relative_time(mtime)));
+        rows.push((
+            ft.is_dir(),
+            name,
+            kind.to_string(),
+            styled_name,
+            mode,
+            size,
+            format_relative_time(mtime),
+        ));
     }
 
-    rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase())));
+    rows.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
+    });
 
     let mut tbl = Table::new(vec!["Name", "Type", "Mode", "Size", "Modified"]);
     for (_, _, kind, styled_name, mode, size, mtime) in rows {
         tbl.add_row(vec![styled_name, kind, mode, size, mtime]);
     }
     if json {
-        outln!("{}", serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default());
+        outln!(
+            "{}",
+            serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default()
+        );
     } else {
         out!("{}", tbl.render());
     }
@@ -841,7 +958,10 @@ fn cmd_files(args: &[String]) -> i32 {
 
 fn cmd_procs(args: &[String]) -> i32 {
     let json = args.iter().any(|a| a == "--json");
-    let filter = args.iter().find(|a| !a.starts_with('-')).map(|s| s.to_lowercase());
+    let filter = args
+        .iter()
+        .find(|a| !a.starts_with('-'))
+        .map(|s| s.to_lowercase());
     let procs = match crate::sysinfo::processes() {
         Ok(p) => p,
         Err(e) => {
@@ -864,11 +984,22 @@ fn cmd_procs(args: &[String]) -> i32 {
     });
     let mut tbl = Table::new(vec!["PID", "CPU", "MEM", "Command"]);
     for p in rows.into_iter().take(25) {
-        let cpu = p.cpu.map(|c| format!("{c}%")).unwrap_or_else(|| "-".to_string());
-        tbl.add_row(vec![p.pid, cpu, p.mem.unwrap_or_else(|| "-".to_string()), p.command]);
+        let cpu = p
+            .cpu
+            .map(|c| format!("{c}%"))
+            .unwrap_or_else(|| "-".to_string());
+        tbl.add_row(vec![
+            p.pid,
+            cpu,
+            p.mem.unwrap_or_else(|| "-".to_string()),
+            p.command,
+        ]);
     }
     if json {
-        outln!("{}", serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default());
+        outln!(
+            "{}",
+            serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default()
+        );
     } else {
         out!("{}", tbl.render());
     }
@@ -884,12 +1015,29 @@ fn cmd_disk(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let mut tbl = Table::new(vec!["Filesystem", "Size", "Used", "Avail", "Use%", "Mounted"]);
+    let mut tbl = Table::new(vec![
+        "Filesystem",
+        "Size",
+        "Used",
+        "Avail",
+        "Use%",
+        "Mounted",
+    ]);
     for d in disks {
-        tbl.add_row(vec![d.filesystem, d.size, d.used, d.avail, d.use_pct, d.mount]);
+        tbl.add_row(vec![
+            d.filesystem,
+            d.size,
+            d.used,
+            d.avail,
+            d.use_pct,
+            d.mount,
+        ]);
     }
     if json {
-        outln!("{}", serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default());
+        outln!(
+            "{}",
+            serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default()
+        );
     } else {
         out!("{}", tbl.render());
     }
@@ -900,10 +1048,17 @@ fn cmd_rc(shell: &Shell, args: &[String]) -> i32 {
     let json = args.iter().any(|a| a == "--json");
     let mut tbl = Table::new(vec!["File", "Kind", "Status"]);
     for e in &shell.rc_report {
-        tbl.add_row(vec![e.path.display().to_string(), e.kind.to_string(), e.status.label()]);
+        tbl.add_row(vec![
+            e.path.display().to_string(),
+            e.kind.to_string(),
+            e.status.label(),
+        ]);
     }
     if json {
-        outln!("{}", serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default());
+        outln!(
+            "{}",
+            serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default()
+        );
     } else {
         out!("{}", tbl.render());
     }
@@ -912,7 +1067,10 @@ fn cmd_rc(shell: &Shell, args: &[String]) -> i32 {
 
 fn cmd_env(args: &[String]) -> i32 {
     let json = args.iter().any(|a| a == "--json");
-    let filter = args.iter().find(|a| !a.starts_with('-')).map(|s| s.to_lowercase());
+    let filter = args
+        .iter()
+        .find(|a| !a.starts_with('-'))
+        .map(|s| s.to_lowercase());
     let mut pairs: Vec<(String, String)> = env::vars().collect();
     pairs.sort_by(|a, b| a.0.cmp(&b.0));
     let mut tbl = Table::new(vec!["Variable", "Value"]);
@@ -922,7 +1080,11 @@ fn cmd_env(args: &[String]) -> i32 {
                 continue;
             }
         }
-        let val = if k.contains("KEY") || k.contains("TOKEN") || k.contains("SECRET") || k.contains("PASS") {
+        let val = if k.contains("KEY")
+            || k.contains("TOKEN")
+            || k.contains("SECRET")
+            || k.contains("PASS")
+        {
             "••••••••".to_string()
         } else {
             v
@@ -930,7 +1092,10 @@ fn cmd_env(args: &[String]) -> i32 {
         tbl.add_row(vec![k, val]);
     }
     if json {
-        outln!("{}", serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default());
+        outln!(
+            "{}",
+            serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default()
+        );
     } else {
         out!("{}", tbl.render());
     }
@@ -950,10 +1115,23 @@ fn cmd_intentshell(shell: &Shell, args: &[String]) -> i32 {
                 "{} {}  ({})",
                 paint("IntentShell", &format!("{BOLD}{BRIGHT_MAGENTA}")),
                 env!("CARGO_PKG_VERSION"),
-                if cfg!(target_os = "macos") { "macOS" } else { "Linux" }
+                if cfg!(target_os = "macos") {
+                    "macOS"
+                } else {
+                    "Linux"
+                }
             );
             outln!("  home:         {}", shell.intentshell_home.display());
-            outln!("  auto-snap:    {} ({} blobs, {})", if shell.config.auto_snapshot { "ON" } else { "OFF" }, blobs, format_bytes(bytes));
+            outln!(
+                "  auto-snap:    {} ({} blobs, {})",
+                if shell.config.auto_snapshot {
+                    "ON"
+                } else {
+                    "OFF"
+                },
+                blobs,
+                format_bytes(bytes)
+            );
             outln!("  intent:       {} ({})", st.active, st.details);
             outln!("  history:      {} entries", shell.history.entries.len());
             0
@@ -964,7 +1142,11 @@ fn cmd_intentshell(shell: &Shell, args: &[String]) -> i32 {
 fn cmd_theme(args: &[String]) -> i32 {
     use crate::theme;
     let json = args.iter().any(|a| a == "--json");
-    let rest: Vec<&str> = args.iter().filter(|a| *a != "--json").map(|s| s.as_str()).collect();
+    let rest: Vec<&str> = args
+        .iter()
+        .filter(|a| *a != "--json")
+        .map(|s| s.as_str())
+        .collect();
     let tc = theme::truecolor();
     match rest.as_slice() {
         [] | ["list"] | ["ls"] => {
@@ -981,7 +1163,10 @@ fn cmd_theme(args: &[String]) -> i32 {
                         })
                     })
                     .collect();
-                outln!("{}", serde_json::to_string_pretty(&items).unwrap_or_default());
+                outln!(
+                    "{}",
+                    serde_json::to_string_pretty(&items).unwrap_or_default()
+                );
                 return 0;
             }
             let mut tbl = Table::new(vec!["", "Theme", "Description", "Palette"]);
@@ -992,7 +1177,11 @@ fn cmd_theme(args: &[String]) -> i32 {
                     String::new()
                 };
                 tbl.add_row(vec![
-                    if t.name == active { "*".to_string() } else { String::new() },
+                    if t.name == active {
+                        "*".to_string()
+                    } else {
+                        String::new()
+                    },
                     t.name.to_string(),
                     t.description.to_string(),
                     palette,
@@ -1005,7 +1194,10 @@ fn cmd_theme(args: &[String]) -> i32 {
         ["show"] | ["current"] => {
             let t = theme::active();
             if json {
-                outln!("{}", serde_json::json!({"name": t.name, "description": t.description, "dark": t.dark}));
+                outln!(
+                    "{}",
+                    serde_json::json!({"name": t.name, "description": t.description, "dark": t.dark})
+                );
             } else {
                 outln!("{}", t.name);
             }
@@ -1036,7 +1228,10 @@ fn cmd_theme(args: &[String]) -> i32 {
 
 fn theme_unknown(name: &str) -> i32 {
     let names: Vec<&str> = crate::theme::all().iter().map(|t| t.name).collect();
-    errln!("theme: unknown theme '{name}' (available: {})", names.join(", "));
+    errln!(
+        "theme: unknown theme '{name}' (available: {})",
+        names.join(", ")
+    );
     1
 }
 
@@ -1059,26 +1254,92 @@ fn theme_preview(t: &crate::theme::Theme, tc: bool) {
 }
 
 fn cmd_help() -> i32 {
-    outln!("{}", paint("IntentShell — Intent-Aware, Snapshot-Safe Shell", &format!("{BOLD}{BRIGHT_MAGENTA}")));
-    outln!("{}", paint("────────────────────────────────────────────────────────", DIM));
-    outln!("  {} <query>           Plan & run natural language (e.g. `? find large rs files`)", paint("?", BRIGHT_MAGENTA));
-    outln!("  {} <cmd>       Explain any command, pipeline, flags, and safety risks", paint("explain", BRIGHT_CYAN));
-    outln!("  {} <cmd>        Preview filesystem impact without touching disk", paint("dryrun", BRIGHT_CYAN));
-    outln!("  {} [id]           Roll back last auto-snapshotted file transaction", paint("undo", BRIGHT_GREEN));
-    outln!("  {} <subcmd>       Snapshots: save [label], list, restore <id>, drop <id>, on/off", paint("snap", BRIGHT_GREEN));
-    outln!("  {} [show <id>]      Inspect recorded filesystem transactions (--json)", paint("tx", BRIGHT_GREEN));
-    outln!("  {} [--json]            Startup files considered, and whether they loaded", paint("rc", CYAN));
-    outln!("  {} <subcmd>        Modules: list, load, unload, enable, new, ...", paint("module", CYAN));
-    outln!("  {} <subcmd>          Hooks the core fires: list, events, add, rm, run", paint("hook", CYAN));
-    outln!("  {} [name[.key]]      System info: os, cpu, memory, load, uptime, procs, disk (--json)", paint("info", CYAN));
-    outln!("  {} <subcmd>         AI planner: status, provider, model, auto, ask", paint("ai", BRIGHT_MAGENTA));
-    outln!("  {} [query]     Search command history (--json, clear)", paint("history", CYAN));
-    outln!("  {} [name]        List or switch color themes (list, preview NAME, --json)", paint("theme", CYAN));
-    outln!("  {} [-a] [--json] Structured directory listing (aliased as `ll`)", paint("files", CYAN));
-    outln!("  {} [filter]      Structured process table (--json)", paint("procs", CYAN));
-    outln!("  {} [--json]       Structured disk space overview", paint("disk", CYAN));
-    outln!("  {} [filter]        Structured environment table (masks secrets)", paint("env", CYAN));
-    outln!("  {}                IntentShell diagnostics & configuration summary", paint("intentshell", CYAN));
+    outln!(
+        "{}",
+        paint(
+            "IntentShell — Intent-Aware, Snapshot-Safe Shell",
+            &format!("{BOLD}{BRIGHT_MAGENTA}")
+        )
+    );
+    outln!(
+        "{}",
+        paint(
+            "────────────────────────────────────────────────────────",
+            DIM
+        )
+    );
+    outln!(
+        "  {} <query>           Plan & run natural language (e.g. `? find large rs files`)",
+        paint("?", BRIGHT_MAGENTA)
+    );
+    outln!(
+        "  {} <cmd>       Explain any command, pipeline, flags, and safety risks",
+        paint("explain", BRIGHT_CYAN)
+    );
+    outln!(
+        "  {} <cmd>        Preview filesystem impact without touching disk",
+        paint("dryrun", BRIGHT_CYAN)
+    );
+    outln!(
+        "  {} [id]           Roll back last auto-snapshotted file transaction",
+        paint("undo", BRIGHT_GREEN)
+    );
+    outln!(
+        "  {} <subcmd>       Snapshots: save [label], list, restore <id>, drop <id>, on/off",
+        paint("snap", BRIGHT_GREEN)
+    );
+    outln!(
+        "  {} [show <id>]      Inspect recorded filesystem transactions (--json)",
+        paint("tx", BRIGHT_GREEN)
+    );
+    outln!(
+        "  {} [--json]            Startup files considered, and whether they loaded",
+        paint("rc", CYAN)
+    );
+    outln!(
+        "  {} <subcmd>        Modules: list, load, unload, enable, new, ...",
+        paint("module", CYAN)
+    );
+    outln!(
+        "  {} <subcmd>          Hooks the core fires: list, events, add, rm, run",
+        paint("hook", CYAN)
+    );
+    outln!(
+        "  {} [name[.key]]      System info: os, cpu, memory, load, uptime, procs, disk (--json)",
+        paint("info", CYAN)
+    );
+    outln!(
+        "  {} <subcmd>         AI planner: status, provider, model, auto, ask",
+        paint("ai", BRIGHT_MAGENTA)
+    );
+    outln!(
+        "  {} [query]     Search command history (--json, clear)",
+        paint("history", CYAN)
+    );
+    outln!(
+        "  {} [name]        List or switch color themes (list, preview NAME, --json)",
+        paint("theme", CYAN)
+    );
+    outln!(
+        "  {} [-a] [--json] Structured directory listing (aliased as `ll`)",
+        paint("files", CYAN)
+    );
+    outln!(
+        "  {} [filter]      Structured process table (--json)",
+        paint("procs", CYAN)
+    );
+    outln!(
+        "  {} [--json]       Structured disk space overview",
+        paint("disk", CYAN)
+    );
+    outln!(
+        "  {} [filter]        Structured environment table (masks secrets)",
+        paint("env", CYAN)
+    );
+    outln!(
+        "  {}                IntentShell diagnostics & configuration summary",
+        paint("intentshell", CYAN)
+    );
     outln!();
     outln!("{}", paint("REPL Shortcuts:", BOLD));
     outln!("  Tab               Context-aware completion (paths, PATH, git, intentshell)");

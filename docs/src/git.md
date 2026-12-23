@@ -1,17 +1,18 @@
 # The git module
 
-`modules/git/` is a [module](modules.md) that looks after local git
+`modules/git/main.rs` builds `ish-module-git`, a native [module](modules.md) (a Rust binary) that looks after local git
 repositories from `ish`: a status that says what to do next, commits that check
 what they are about to record, one-step sync, undo with automatic backups,
 cleanup, a health check, releases, worktrees and a view over many repositories.
 It calls the ordinary `git` binary and adds one command, `gx` (so it never
-shadows `git`), and an `info git` provider. Helper code that is awkward in `ish`
-(diff scanning, tables) is `gx.sh` in the same directory.
+shadows `git`), and an `info git` provider. The scan for secrets is built in, so
+nothing besides `git` is needed.
 
 ## Install
 
 ```console
-$ module load ./modules/git/module.ish      # try it
+$ cargo build --release
+$ module load target/release/ish-module-git   # try it
 $ module enable git                         # load at every startup
 $ gx help
 ```

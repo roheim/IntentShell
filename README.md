@@ -50,7 +50,13 @@ IntentShell combines seamless POSIX/Unix command passthrough with a built-in saf
   - `modules/apache/module.ish` manages Apache HTTPD 2.4 (service, virtual hosts, Let's Encrypt, logs, health check): copy it into a module directory and run `apache help`. See [docs/src/apache.md](docs/src/apache.md).
   - `modules/math/` is a calculator and maths toolbox: `math '2*(3+4)^2'`, variables, statistics (also from a file column), unit/data-size/time/base conversion, percentages, loans and interest, primes and factors, big numbers, matrices, equation solving, derivatives and integrals, and ASCII plots. Pure POSIX awk. See `docs/src/math.md`.
   - `modules/netdiag/` is a native (Rust) network diagnostics module: `netdiag dns HOST`, `netdiag port HOST 80,443`, `netdiag tls HOST --warn 30` for DNS, open ports and TLS certificate expiry. Build it with `modules/netdiag/build.sh`. See `docs/src/netdiag.md`.
+  - `modules/services/` is a native (Rust) module for systemd and launchd: `svc failed`, `svc logs NAME`, `svc restart NAME`, `svc restart --failed`. See `docs/src/services.md`.
+  - `modules/apache/` builds `ish-module-apache`, a native module managing Apache HTTPD 2.4 (service, virtual hosts, Let's Encrypt, logs, health check): load it and run `apache help`. See [docs/src/apache.md](docs/src/apache.md).
+  - `modules/math/` is a calculator and maths toolbox: `math '2*(3+4)^2'`, variables, statistics (also from a file column), unit/data-size/time/base conversion, percentages, loans and interest, primes and factors, big numbers, matrices, equation solving, derivatives and integrals, and ASCII plots. A native Rust module (`ish-module-math`). See `docs/src/math.md`.
   - `modules/mongodb/` manages MongoDB (command `mdb`): `mdb start|stop|restart|status|check`, `mdb health`, `mdb perf`, `mdb ops|slow|killop`, `mdb repl`, `mdb dbs|colls|indexes`, `mdb users|roles`, `mdb config set` (checked and rolled back), `mdb logs`, `mdb backup|restore`. Passwords never reach a command line, `--json` and `--dry-run` work throughout. See [docs/src/mongodb.md](docs/src/mongodb.md).
+  - `modules/redis/` is a native (Rust binary) module for Redis (command `redis`): `redis service start|stop|restart|status`, `redis memory [key K]`, `redis clients [count|kill|kill-idle]`, `redis slow [N|threshold|reset]`, `redis status`, with `--json` throughout. No dependencies. See [docs/src/redis.md](docs/src/redis.md).
+  - `modules/backup/` is a native (Rust) module that adds `backup`: scheduled file and database backups (SQLite, PostgreSQL, MySQL, MongoDB, any dump command) with checksums, retention, and restore tests that really restore. See [docs/src/backup.md](docs/src/backup.md).
+  - `modules/postgres/` (command `pgdb`) and `modules/mysql/` (command `mydb`, MySQL and MariaDB) are native Rust modules, each its own package: service control, `health`, `perf`, `queries`/`locks`/`kill`, `replication`, `sizes`, `indexes`, `users`, `config set` (checked and rolled back), `logs`, `backup`/`restore`. Reads run read-only, passwords never reach a command line, `--json` and `--dry-run` work throughout. See [docs/src/postgres.md](docs/src/postgres.md) and [docs/src/mysql.md](docs/src/mysql.md).
   - Hooks let modules react to the core: `hook add chdir my_fn` (events: `startup`, `prompt`, `preexec`, `postexec`, `chdir`, `exit`).
   - `info` reads system facts (`os`, `cpu`, `memory`, `load`, `uptime`, `procs`, `disk`, and `disks` for every mount, `cpuperf` for per-core and total CPU use, `diskio` for throughput, IOPS and latency, `network`, `thermal`, `battery`, `services`, `updates`, `logins`, `containers`, `gpu`) as a table, `--json`, or one bare value (`info memory.used_pct`); modules add providers with `info register`.
 
@@ -164,7 +170,7 @@ Built in an `archlinux` container with `makepkg`; installs the man pages and reg
 
 ### Install a module package
 
-Each module (`modules/<name>/`, such as `nginx`, `apache`, `git`, `mongodb` and `math`) is packaged separately as `ish-module-<name>`, so you only install the ones you want:
+Each module (`modules/<name>/`, such as `nginx`, `apache`, `git`, `mongodb`, `postgres`, `mysql` and `math`) is packaged separately as `ish-module-<name>`, so you only install the ones you want:
 
 ```bash
 ./build.sh modules                    # deb, rpm, arch and macOS packages for every module -> dist/modules/

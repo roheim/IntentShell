@@ -53,7 +53,12 @@ pub fn pipe_pair() -> io::Result<(File, File)> {
     if ok == 0 {
         return Err(io::Error::last_os_error());
     }
-    unsafe { Ok((File::from_raw_handle(r as RawHandle), File::from_raw_handle(w as RawHandle))) }
+    unsafe {
+        Ok((
+            File::from_raw_handle(r as RawHandle),
+            File::from_raw_handle(w as RawHandle),
+        ))
+    }
 }
 
 /// A `Stdio` that refers to this process's real stdout (used for `2>&1`
@@ -81,7 +86,10 @@ pub fn init_terminal() {
         SetConsoleCP(CP_UTF8);
         let out = GetStdHandle(STD_OUTPUT_HANDLE);
         if let Some(m) = get_mode(out) {
-            SetConsoleMode(out, m | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+            SetConsoleMode(
+                out,
+                m | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+            );
         }
     }
 }
@@ -100,16 +108,25 @@ impl RawModeGuard {
             let stdin = GetStdHandle(STD_INPUT_HANDLE);
             let stdout = GetStdHandle(STD_OUTPUT_HANDLE);
             let orig_in = get_mode(stdin).ok_or_else(io::Error::last_os_error)?;
-            let raw_in = (orig_in & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT))
+            let raw_in = (orig_in
+                & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT))
                 | ENABLE_VIRTUAL_TERMINAL_INPUT;
             if SetConsoleMode(stdin, raw_in) == 0 {
                 return Err(io::Error::last_os_error());
             }
             let orig_out = get_mode(stdout);
             if let Some(m) = orig_out {
-                SetConsoleMode(stdout, m | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+                SetConsoleMode(
+                    stdout,
+                    m | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+                );
             }
-            Ok(Self { stdin, stdout, orig_in, orig_out })
+            Ok(Self {
+                stdin,
+                stdout,
+                orig_in,
+                orig_out,
+            })
         }
     }
 }
@@ -170,7 +187,12 @@ pub fn is_executable(path: &Path, meta: &Metadata) -> bool {
 
 /// `rw` or `r-` depending on the read-only attribute.
 pub fn mode_display(meta: &Metadata) -> String {
-    if meta.permissions().readonly() { "r-" } else { "rw" }.to_string()
+    if meta.permissions().readonly() {
+        "r-"
+    } else {
+        "rw"
+    }
+    .to_string()
 }
 
 /// Apply the read-only attribute from Unix-style mode bits.
@@ -183,7 +205,10 @@ pub fn set_file_mode(path: &Path, mode: u32) -> io::Result<()> {
 /// Create a symbolic link at `link` pointing to `target` (needs Developer
 /// Mode or an elevated prompt).
 pub fn symlink(target: &str, link: &Path) -> io::Result<()> {
-    let resolved = link.parent().map(|p| p.join(target)).unwrap_or_else(|| PathBuf::from(target));
+    let resolved = link
+        .parent()
+        .map(|p| p.join(target))
+        .unwrap_or_else(|| PathBuf::from(target));
     if resolved.is_dir() {
         std::os::windows::fs::symlink_dir(target, link)
     } else {
@@ -213,7 +238,11 @@ pub fn is_path_like(word: &str) -> bool {
 
 fn pathext() -> Vec<String> {
     match std::env::var("PATHEXT") {
-        Ok(v) if !v.is_empty() => v.split(';').filter(|s| !s.is_empty()).map(|s| s.to_ascii_lowercase()).collect(),
+        Ok(v) if !v.is_empty() => v
+            .split(';')
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_ascii_lowercase())
+            .collect(),
         _ => vec![".com".into(), ".exe".into(), ".bat".into(), ".cmd".into()],
     }
 }

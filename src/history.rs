@@ -70,7 +70,11 @@ impl History {
         if let Some(parent) = self.path.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&self.path) {
+        if let Ok(mut f) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+        {
             if let Ok(json) = serde_json::to_string(&entry) {
                 let _ = writeln!(f, "{json}");
             }
@@ -154,7 +158,12 @@ pub fn fuzzy_score(haystack: &str, needle: &str) -> Option<i64> {
             if hc == nc {
                 let gap = hi.saturating_sub(last_idx);
                 score -= gap as i64;
-                if hi == 0 || matches!(haystack.as_bytes().get(hi.saturating_sub(1)), Some(b' ' | b'/' | b'-' | b'_')) {
+                if hi == 0
+                    || matches!(
+                        haystack.as_bytes().get(hi.saturating_sub(1)),
+                        Some(b' ' | b'/' | b'-' | b'_')
+                    )
+                {
                     score += 10;
                 }
                 last_idx = hi + 1;

@@ -1,0 +1,13 @@
+[package]
+name = "ish-module-redis"
+version = "0.5.0"
+edition = "2021"
+description = "Redis management module for IntentShell (service, memory, clients, slow log)"
+license = "GPL-2.0-only"
+
+# A standalone crate (not part of the shell's build). No dependencies.
+[workspace]
+
+[[bin]]
+name = "module"
+path = "src/main.rs"

@@ -17,13 +17,27 @@ use std::process::{Command, ExitStatus, Stdio};
 pub fn pipe_pair() -> io::Result<(File, File)> {
     let mut fds: [c_int; 2] = [0; 2];
     unsafe {
-        #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd", target_os = "dragonfly"))]
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "android",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd",
+            target_os = "dragonfly"
+        ))]
         {
             if libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
                 return Err(io::Error::last_os_error());
             }
         }
-        #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd", target_os = "dragonfly")))]
+        #[cfg(not(any(
+            target_os = "linux",
+            target_os = "android",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd",
+            target_os = "dragonfly"
+        )))]
         {
             if libc::pipe(fds.as_mut_ptr()) != 0 {
                 return Err(io::Error::last_os_error());
@@ -175,7 +189,13 @@ pub fn cpu_ticks_per_core() -> Option<Vec<[u64; 4]>> {
         let mut info_count: libc::mach_msg_type_number_t = 0;
         #[allow(deprecated)]
         let host = libc::mach_host_self();
-        let rc = libc::host_processor_info(host, libc::PROCESSOR_CPU_LOAD_INFO, &mut count, &mut info, &mut info_count);
+        let rc = libc::host_processor_info(
+            host,
+            libc::PROCESSOR_CPU_LOAD_INFO,
+            &mut count,
+            &mut info,
+            &mut info_count,
+        );
         if rc != 0 || info.is_null() {
             return None;
         }
@@ -187,10 +207,19 @@ pub fn cpu_ticks_per_core() -> Option<Vec<[u64; 4]>> {
                 break;
             }
             let t = |s: libc::c_int| *info.add(base + s as usize) as u32 as u64;
-            out.push([t(libc::CPU_STATE_USER), t(libc::CPU_STATE_SYSTEM), t(libc::CPU_STATE_IDLE), t(libc::CPU_STATE_NICE)]);
+            out.push([
+                t(libc::CPU_STATE_USER),
+                t(libc::CPU_STATE_SYSTEM),
+                t(libc::CPU_STATE_IDLE),
+                t(libc::CPU_STATE_NICE),
+            ]);
         }
         #[allow(deprecated)]
-        libc::vm_deallocate(libc::mach_task_self(), info as libc::vm_address_t, info_count as libc::vm_size_t * std::mem::size_of::<libc::integer_t>());
+        libc::vm_deallocate(
+            libc::mach_task_self(),
+            info as libc::vm_address_t,
+            info_count as libc::vm_size_t * std::mem::size_of::<libc::integer_t>(),
+        );
         Some(out)
     }
 }

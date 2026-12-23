@@ -21,24 +21,23 @@ pub fn complete(shell: &Shell, line: &str, cursor: usize) -> CompletionResult {
     let prefix = &before[word_start..];
     let tokens: Vec<&str> = before.split_whitespace().collect();
 
-    let is_first_word = word_start == 0
-        || before[..word_start]
-            .trim_end()
-            .ends_with(|c| matches!(c, '|' | ';' | '&'));
+    let is_first_word =
+        word_start == 0 || before[..word_start].trim_end().ends_with(['|', ';', '&']);
 
-    let candidates: Vec<String> = if is_first_word && !prefix.contains('/') && !prefix.starts_with('.') {
-        complete_command(shell, prefix)
-    } else if !is_first_word && tokens.len() <= 2 && !prefix.contains('/') {
-        let cmd = tokens.first().copied().unwrap_or("");
-        let sub = complete_subcommand(cmd, prefix);
-        if !sub.is_empty() {
-            sub
+    let candidates: Vec<String> =
+        if is_first_word && !prefix.contains('/') && !prefix.starts_with('.') {
+            complete_command(shell, prefix)
+        } else if !is_first_word && tokens.len() <= 2 && !prefix.contains('/') {
+            let cmd = tokens.first().copied().unwrap_or("");
+            let sub = complete_subcommand(cmd, prefix);
+            if !sub.is_empty() {
+                sub
+            } else {
+                complete_path(prefix)
+            }
         } else {
             complete_path(prefix)
-        }
-    } else {
-        complete_path(prefix)
-    };
+        };
 
     if candidates.is_empty() {
         return CompletionResult {
@@ -111,26 +110,38 @@ fn complete_command(shell: &Shell, prefix: &str) -> Vec<String> {
 fn complete_subcommand(cmd: &str, prefix: &str) -> Vec<String> {
     let options: &[&str] = match cmd {
         "git" => &[
-            "add", "branch", "checkout", "clone", "commit", "diff", "fetch",
-            "init", "log", "merge", "pull", "push", "rebase", "reset",
-            "restore", "show", "stash", "status", "switch", "tag",
+            "add", "branch", "checkout", "clone", "commit", "diff", "fetch", "init", "log",
+            "merge", "pull", "push", "rebase", "reset", "restore", "show", "stash", "status",
+            "switch", "tag",
         ],
         "snap" => &["save", "list", "restore", "drop", "on", "off", "status"],
         "ai" => &["status", "provider", "model", "auto", "ask"],
         "tx" => &["show", "--json"],
         "history" => &["clear", "--json"],
         "theme" => &[
-            "list", "show", "preview", "--json", "default", "dracula", "nord", "solarized-dark",
-            "solarized-light", "gruvbox", "monokai", "tokyo-night", "catppuccin", "one-dark",
+            "list",
+            "show",
+            "preview",
+            "--json",
+            "default",
+            "dracula",
+            "nord",
+            "solarized-dark",
+            "solarized-light",
+            "gruvbox",
+            "monokai",
+            "tokyo-night",
+            "catppuccin",
+            "one-dark",
         ],
         "intentshell" => &["version", "status"],
         "cargo" => &[
-            "add", "bench", "build", "check", "clean", "clippy", "doc",
-            "fmt", "init", "install", "new", "run", "test", "update",
+            "add", "bench", "build", "check", "clean", "clippy", "doc", "fmt", "init", "install",
+            "new", "run", "test", "update",
         ],
         "docker" => &[
-            "build", "compose", "exec", "images", "inspect", "logs",
-            "ps", "pull", "push", "rm", "rmi", "run", "start", "stop",
+            "build", "compose", "exec", "images", "inspect", "logs", "ps", "pull", "push", "rm",
+            "rmi", "run", "start", "stop",
         ],
         _ => return vec![],
     };
@@ -152,7 +163,11 @@ fn complete_path(prefix: &str) -> Vec<String> {
         } else {
             d
         };
-        (d.to_string(), dd.to_string(), expanded[pos + 1..].to_string())
+        (
+            d.to_string(),
+            dd.to_string(),
+            expanded[pos + 1..].to_string(),
+        )
     } else {
         (".".to_string(), String::new(), expanded)
     };
