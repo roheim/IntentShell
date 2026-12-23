@@ -75,7 +75,9 @@ fn backup_test_restore_files_and_dump() {
     let to = e.home.parent().unwrap().join("restored");
     let (c, out) = e.run(&["restore", "docs", "--to", to.to_str().unwrap()]);
     assert_eq!(c, 0, "{out}");
-    let rel = e.data.strip_prefix("/").unwrap();
+    // the job stores canonical paths (on macOS the temp dir is a symlink into /private)
+    let data = std::fs::canonicalize(&e.data).unwrap();
+    let rel = data.strip_prefix("/").unwrap();
     assert_eq!(std::fs::read_to_string(to.join(rel).join("sub/b.txt")).unwrap(), "beta\n");
     assert!(!to.join(rel).join("skip.tmp").exists());
     assert!(to.join("db/cmd.facts.dump").is_file());
