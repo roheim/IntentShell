@@ -35,7 +35,7 @@ inner() {
     if [ "$(id -u)" -ne 0 ]; then SUDO=sudo; else SUDO=; fi
     $SUDO apt-get update
     $SUDO apt-get install -y --no-install-recommends \
-        build-essential debhelper fakeroot dpkg-dev ca-certificates tar gzip xz-utils curl cargo
+        build-essential debhelper fakeroot dpkg-dev ca-certificates tar gzip xz-utils curl cargo iproute2
 
     # Cargo.lock is format v4 and needs Cargo 1.78+. If the distro's default
     # cargo is older, use a versioned toolchain package (Ubuntu 24.04, Debian

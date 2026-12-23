@@ -2,7 +2,7 @@ Source: intentshell
 Section: shells
 Priority: optional
 Maintainer: roheim <297956+roheim@users.noreply.github.com>
-Build-Depends: debhelper-compat (= 13), cargo (>= 1.78) | cargo-1.80 | cargo-1.85, gcc
+Build-Depends: debhelper-compat (= 13), cargo (>= 1.78) | cargo-1.80 | cargo-1.85, gcc, iproute2
 Standards-Version: 4.6.2
 Homepage: https://github.com/roheim/IntentShell
 Rules-Requires-Root: no
