@@ -1,5 +1,5 @@
 # description: Manage MongoDB: service control, safe config changes, health, performance, slow operations, replication, sizes, indexes, users, backups
-# version: 0.1.0
+# version: 0.5.0
 #
 # Usage: mdb help
 #

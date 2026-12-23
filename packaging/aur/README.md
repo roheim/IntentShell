@@ -60,7 +60,7 @@ copy `PKGBUILD`, `.SRCINFO`, `intentshell.install` in, `git add`, `git commit`,
 checks `.SRCINFO` is current, installs the package, runs `ish` and checks
 `/etc/shells` is set and cleaned up. Needs Docker and network access.
 
-Last run (Arch container, 0.4.0): both packages build, all tests pass, `.SRCINFO`
+Last run (Arch container, 0.5.0): both packages build, all tests pass, `.SRCINFO`
 is current, `ish` runs and `/etc/shells` is managed correctly. `namcap` reports
 only informational warnings: `ld-linux` unused and `gcc-libs` "may not be
 needed" (the binary does link `libgcc_s`, so the dependency stays).

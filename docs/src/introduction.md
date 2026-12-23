@@ -29,7 +29,7 @@ $ undo
 ↺ Undid tx-0003 (rm report.txt) — 1 restored, 0 removed
 ```
 
-The version documented here is **0.4.0**.
+The version documented here is **0.5.0**.
 
 ## What it is not
 

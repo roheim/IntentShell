@@ -1,5 +1,5 @@
 # description: Maintain local git repositories: status, safe commits, sync, undo and recovery, cleanup, health, releases, worktrees, many repos
-# version: 0.1.0
+# version: 0.5.0
 #
 # Usage: gx help
 #

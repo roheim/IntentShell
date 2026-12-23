@@ -15,7 +15,7 @@
 %bcond_without check
 
 Name:           intentshell
-Version:        0.4.0
+Version:        0.5.0
 Release:        1%{?dist}
 Summary:        Intent-aware, snapshot-safe, AI-native shell
 
@@ -101,6 +101,9 @@ fi
 %{_mandir}/man7/ish-*.7*
 
 %changelog
+* Wed Dec 23 2026 roheim <297956+roheim@users.noreply.github.com> - 0.5.0-1
+- Update to 0.5.0: all bundled modules versioned 0.5.0, release workflow
+
 * Tue Dec 22 2026 roheim <297956+roheim@users.noreply.github.com> - 0.4.0-1
 - Update to 0.4.0: Arch Linux packaging, distro/release selector for build-rpm.sh, push.sh release helper
 
