@@ -64,7 +64,7 @@ struct Rig {
 }
 
 fn module_path() -> String {
-    format!("{}/modules/nginx/module.ish", env!("CARGO_MANIFEST_DIR"))
+    env!("CARGO_BIN_EXE_ish-module-nginx").to_string()
 }
 
 fn write_exec(path: &Path, body: &str) {

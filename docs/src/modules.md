@@ -333,3 +333,22 @@ Each `command:` becomes a command. Typing `mycmd a b` runs `BIN mycmd a b` with
 Functions and builtins take precedence over module commands. `module unload` removes the
 commands; `module info NAME` lists them. Native modules do not register hooks or info
 providers yet.
+
+### Bundled native modules
+
+The `postgres` ([`pgdb`](postgres.md)) and `mysql` ([`mydb`](mysql.md)) modules are native. In
+the repository a native module is a directory under `modules/` with
+
+- `main.rs`, the Rust source, built as `[[bin]] name = "ish-module-NAME"` in the root `Cargo.toml`
+  (standard library plus `serde_json` only; `modules/dbcommon/lib.rs` is shared code that the two
+  database modules include with `#[path]`);
+- `module.ish`, only the `# description:` and `# version:` header comments, which the package
+  tooling and `module list` read when no binary is installed.
+
+`cargo build --release` produces `target/release/ish-module-NAME`; copy it to
+`NAME/module.bin` in a module directory. `./build.sh modules` does the work for packages: it
+compiles each native module (inside the container for deb, rpm and arch, so the binary matches
+that distribution's libc), and the resulting `ish-module-NAME` package is **per CPU
+architecture** (`amd64`/`x86_64`/`aarch64`) and contains just `module.ish` and `module.bin`. Tests
+for a native module run its binary (`env!("CARGO_BIN_EXE_ish-module-NAME")`) against stub programs,
+see `tests/postgres_module_tests.rs`.

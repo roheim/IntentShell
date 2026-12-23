@@ -33,6 +33,8 @@ pub struct ModuleState {
     pub aliases: Vec<String>,
     /// Commands a native (binary) module registered; empty for `ish` modules.
     pub commands: Vec<String>,
+    /// Shell-variable prefixes passed to a native module (default `NAME_`; extra ones from `env:` manifest lines).
+    pub env_prefixes: Vec<String>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -297,6 +299,11 @@ pub fn metadata(text: &str) -> Meta {
 /// Metadata and commands of a native module, from `BIN --ish-manifest`:
 /// lines of `description: ...`, `version: ...` and one `command: NAME` per command.
 pub fn native_manifest(path: &Path) -> Result<(Meta, Vec<String>), String> {
+    native_manifest_full(path).map(|m| (m.0, m.1))
+}
+
+/// Like [`native_manifest`], plus `hook: EVENT`, `info: NAME` and `env: PREFIX_` lines.
+pub fn native_manifest_full(path: &Path) -> Result<(Meta, Vec<String>, Vec<String>, Vec<String>, Vec<String>), String> {
     let out = std::process::Command::new(path)
         .arg("--ish-manifest")
         .stdin(std::process::Stdio::null())
@@ -313,6 +320,9 @@ pub fn native_manifest(path: &Path) -> Result<(Meta, Vec<String>), String> {
     let text = String::from_utf8_lossy(&out.stdout);
     let mut meta = Meta::default();
     let mut cmds = Vec::new();
+    let mut hooks = Vec::new();
+    let mut infos = Vec::new();
+    let mut envs = Vec::new();
     for line in text.lines() {
         let Some((k, v)) = line.split_once(':') else {
             continue;
@@ -322,10 +332,13 @@ pub fn native_manifest(path: &Path) -> Result<(Meta, Vec<String>), String> {
             "description" => meta.description = v.to_string(),
             "version" => meta.version = v.to_string(),
             "command" if valid_name(v) => cmds.push(v.to_string()),
+            "hook" if crate::hooks::valid_event(v) => hooks.push(v.to_string()),
+            "info" if crate::info::valid_name(v) => infos.push(v.to_string()),
+            "env" if !v.is_empty() && v.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') => envs.push(v.to_string()),
             _ => {}
         }
     }
-    Ok((meta, cmds))
+    Ok((meta, cmds, hooks, infos, envs))
 }
 
 /// Metadata of any module file, script or native.
@@ -472,7 +485,7 @@ pub fn load(shell: &mut Shell, spec: &str, auto: bool) -> Result<Loaded, String>
         );
     }
     if is_native(&path) {
-        let (_, cmds) = native_manifest(&path)?;
+        let (_, cmds, hooks, infos, envs) = native_manifest_full(&path)?;
         for c in &cmds {
             if let Some(other) = shell.native_commands.get(c) {
                 return Err(format!(
@@ -492,6 +505,17 @@ pub fn load(shell: &mut Shell, spec: &str, auto: bool) -> Result<Loaded, String>
             aliases: vec![],
             commands: cmds,
         });
+        // `hook: EVENT` runs `BIN --ish-hook EVENT ARGS`; `info: NAME` runs `BIN --ish-info NAME`.
+        let q = format!("'{}'", path.display().to_string().replace('\'', "'\\''"));
+        let prev_owner = shell.current_module.replace(name.clone());
+        for ev in &hooks {
+            crate::hooks::add(shell, ev, &format!("{q} --ish-hook {ev}"));
+        }
+        for n in &infos {
+            let _ = crate::info::register(shell, n, &format!("{q} --ish-info {n}"));
+        }
+        shell.current_module = prev_owner;
+        shell.modules.push(ModuleState { name, path, status: 0, functions: vec![], aliases: vec![], commands: cmds, env_prefixes: envs });
         return Ok(Loaded::Fresh(0));
     }
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -541,6 +565,7 @@ pub fn load(shell: &mut Shell, spec: &str, auto: bool) -> Result<Loaded, String>
         aliases,
         commands: vec![],
     });
+    shell.modules.push(ModuleState { name, path, status, functions, aliases, commands: vec![], env_prefixes: vec![] });
     Ok(Loaded::Fresh(status))
 }
 

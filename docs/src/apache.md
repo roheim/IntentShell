@@ -1,6 +1,7 @@
 # Apache HTTPD module
 
-`modules/apache/module.ish` in the source tree is a [module](modules.md) that
+`modules/apache/` in the source tree builds `ish-module-apache`, a native [module](modules.md) (a Rust
+binary that carries its `ish` script inside) that
 manages Apache HTTPD 2.4: the service, virtual hosts, Let's Encrypt
 certificates, logs and a health check. It adds one command, `apache`, and an
 `info apache` provider. Linux (Debian/Ubuntu, RHEL/Fedora, SUSE) and Homebrew
@@ -8,11 +9,12 @@ certificates, logs and a health check. It adds one command, `apache`, and an
 
 ## Installing
 
-Copy it into a module directory and load it:
+Build it, copy it into a module directory and enable it:
 
 ```console
+$ cargo build --release
 $ mkdir -p ~/.local/share/ish/modules/apache
-$ cp modules/apache/module.ish ~/.local/share/ish/modules/apache/
+$ cp target/release/ish-module-apache ~/.local/share/ish/modules/apache/module.bin
 $ module enable apache       # load at every startup
 ```
 

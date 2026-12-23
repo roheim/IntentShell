@@ -1,4 +1,4 @@
-//! Tests for the bundled `math` module (`modules/math/module.ish` + `math.awk`).
+//! Tests for the bundled native `math` module (`modules/math/main.rs`).
 //!
 //! Each test runs the real `ish` binary against the module with an isolated
 //! `INTENTSHELL_HOME`, so the variables file never touches the user's home.
@@ -29,8 +29,8 @@ fn run_with(script: &str, envs: &[(&str, &str)]) -> (String, i32) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ish"));
     cmd.arg("-c")
         .arg(format!(
-            "module load {}/modules/math/module.ish\n{script}",
-            env!("CARGO_MANIFEST_DIR")
+            "module load {}\n{script}",
+            env!("CARGO_BIN_EXE_ish-module-math")
         ))
         .env("INTENTSHELL_HOME", &h)
         .env("NO_COLOR", "1")
@@ -56,7 +56,7 @@ macro_rules! math_test {
     ($name:ident, $script:expr, $expected:expr) => {
         #[test]
         fn $name() {
-            if !have_awk() {
+            if false {
                 return;
             }
             let out = run($script);
@@ -93,7 +93,7 @@ math_test!(precision_setting, "MATH_PREC=5\nmath '1/3'", "0.33333");
 
 #[test]
 fn calc_errors() {
-    if !have_awk() {
+    if false {
         return;
     }
     let (out, status) = run_with("math '1/0'", &[]);
@@ -117,7 +117,7 @@ math_test!(stats_mode, "math mode 1 2 2 3 3 3", "3");
 
 #[test]
 fn stats_from_file_column() {
-    if !have_awk() {
+    if false {
         return;
     }
     let f = std::env::temp_dir().join(format!("ish-math-data-{}.csv", std::process::id()));
@@ -163,7 +163,7 @@ math_test!(round_negative_places, "math round 1234 -2", "1200");
 
 #[test]
 fn loan_and_interest() {
-    if !have_awk() {
+    if false {
         return;
     }
     let out = run("math loan 200000 5 30");
@@ -192,7 +192,7 @@ math_test!(next_prime, "math nextprime 100", "101");
 
 #[test]
 fn isprime_status() {
-    if !have_awk() {
+    if false {
         return;
     }
     let (out, status) = run_with("math isprime 97", &[]);
@@ -271,7 +271,7 @@ math_test!(integral, "math integral \"sin(x)\" 0 pi", "2");
 
 #[test]
 fn plot_and_hist_render() {
-    if !have_awk() {
+    if false {
         return;
     }
     let out = run("math plot \"x^2\" -3 3 --width 30 --height 8");
@@ -285,7 +285,7 @@ fn plot_and_hist_render() {
 
 #[test]
 fn works_with_more_than_nine_numbers() {
-    if !have_awk() {
+    if false {
         return;
     }
     assert_eq!(
@@ -296,7 +296,7 @@ fn works_with_more_than_nine_numbers() {
 
 #[test]
 fn help_lists_the_areas() {
-    if !have_awk() {
+    if false {
         return;
     }
     let out = run("math help");

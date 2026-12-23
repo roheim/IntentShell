@@ -18,6 +18,7 @@ pub mod info;
 pub mod intent;
 pub mod lexer;
 pub mod modules;
+pub mod native;
 pub mod parser;
 pub mod rc;
 pub mod risk;

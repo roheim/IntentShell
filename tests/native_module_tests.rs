@@ -67,3 +67,68 @@ fn native_module_listed_and_loaded_by_path() {
     let _ = std::fs::remove_dir_all(&home);
     assert!(out.contains("demo2:x:"), "{out}");
 }
+
+#[test]
+fn native_module_hooks_info_and_events() {
+    let home = setup("c");
+    let bin = home.join("modules/demo/module.bin");
+    std::fs::write(
+        &bin,
+        "#!/bin/sh\n\
+         case \"$1\" in\n\
+           --ish-manifest) printf 'description: d\\nversion: 1\\ncommand: demo\\nhook: demo:ping\\ninfo: demoinfo\\n'; exit 0;;\n\
+           --ish-hook) echo \"HOOK $2 $3\"; exit 0;;\n\
+           --ish-info) echo 'answer=42'; exit 0;;\n\
+         esac\n\
+         printf 'demo:ping\\tone\\n' >> \"$ISH_EVENT_FILE\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = ish(&home, "module load demo\ninfo demoinfo\ndemo");
+    let _ = std::fs::remove_dir_all(&home);
+    assert!(out.contains("42"), "{out}");
+    assert!(out.contains("HOOK demo:ping one"), "{out}");
+}
+
+#[test]
+fn native_module_can_run_script_in_the_shell() {
+    let home = setup("d");
+    let bin = home.join("modules/demo/module.bin");
+    std::fs::write(
+        &bin,
+        "#!/bin/sh\n\
+         if [ \"$1\" = --ish-manifest ]; then printf 'description: d\\nversion: 1\\ncommand: demo\\n'; exit 0; fi\n\
+         printf '!export DEMO_OUT=hello\\n' >> \"$ISH_EVENT_FILE\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = ish(&home, "module load demo\ndemo\necho got=$DEMO_OUT");
+    let _ = std::fs::remove_dir_all(&home);
+    assert!(out.contains("got=hello"), "{out}");
+}
+
+#[test]
+fn embedded_module_manifest_and_info() {
+    let bin = env!("CARGO_BIN_EXE_ish-module-nginx");
+    let m = Command::new(bin).arg("--ish-manifest").output().unwrap();
+    let text = String::from_utf8_lossy(&m.stdout);
+    assert!(text.contains("command: ngx") && text.contains("info: nginx") && text.contains("env: NGX_"), "{text}");
+    let home = std::env::temp_dir().join(format!("ish-native-info-{}", std::process::id()));
+    let out = ish(&home, &format!("module load {bin}\ninfo nginx"));
+    let _ = std::fs::remove_dir_all(&home);
+    assert!(out.contains("running"), "{out}");
+}
+
+#[test]
+fn event_sink_receives_custom_events() {
+    use intentshell::shell::Shell;
+    let file = std::env::temp_dir().join(format!("ish-sink-{}", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let mut shell = Shell::new(false);
+    shell.event_sink = Some(file.clone());
+    intentshell::hooks::run(&mut shell, "demo:ev", &["a".to_string(), "b".to_string()]);
+    intentshell::hooks::run(&mut shell, "startup", &[]);
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let _ = std::fs::remove_file(&file);
+    assert_eq!(text, "demo:ev\ta\tb\n");
+}

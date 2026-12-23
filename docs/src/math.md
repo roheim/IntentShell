@@ -1,28 +1,24 @@
 # The math module
 
-`modules/math/` in the source tree is a [module](modules.md) that turns `ish`
+`modules/math/main.rs` in the source tree builds `ish-module-math`, a native
+[module](modules.md) (a Rust binary, standard library only) that turns `ish`
 into a calculator and a small maths toolbox. It adds the commands `math` and
-`calc`. The work is done by `math.awk`, a POSIX awk program that sits next to
-`module.ish`, so it runs the same on Linux and macOS and needs nothing
-installed beyond `awk`.
+`calc`, runs the same on Linux, macOS and Windows, and needs nothing installed.
 
 ## Install
 
 ```console
-$ mkdir -p ~/.local/share/ish/modules
-$ cp -r modules/math ~/.local/share/ish/modules/
+$ cargo build --release
+$ mkdir -p ~/.local/share/ish/modules/math
+$ cp target/release/ish-module-math ~/.local/share/ish/modules/math/module.bin
 $ module enable math         # load it at every startup
 $ math help
 ```
 
-or try it without installing: `module load ./modules/math/module.ish`. It is
-also packaged on its own as `ish-module-math` (see
-`packaging/modules/README.md`).
+or try it without installing: `module load target/release/ish-module-math`.
 
 Quote anything that contains spaces, parentheses or `*`, so `ish` hands it to
-the module as one argument: `math '2*(3+4)^2'`. The module reads up to 24
-words after `math`; for longer data lists use one comma list
-(`math mean 1,2,3,...`) or `--file`.
+the module as one argument: `math '2*(3+4)^2'`.
 
 ## Calculator
 
@@ -127,7 +123,7 @@ $ math big pow 2 100       # also add sub mul div mod gcd cmp modpow; math fib 1
 ```
 
 `math big ...` works on whole numbers of any size using exact string
-arithmetic. Everything else uses awk's doubles, exact up to 2^53.
+arithmetic. Everything else uses doubles, exact up to 2^53.
 
 ## Matrices, equations, calculus and plots
 
@@ -162,7 +158,8 @@ with `--var NAME`. `solve` also finds double roots such as `(x-1)^2`.
 | `MATH_PREC` | `12` | significant digits shown |
 | `MATH_ANGLE` | `rad` | `deg` makes `sin`, `cos`, `tan` and their inverses use degrees |
 | `MATH_VARS` | `$INTENTSHELL_HOME/math.vars` | file for `math set` variables |
-| `MATH_AWK` | `awk` | the awk to run (`gawk`, `mawk`, macOS `awk` all work) |
+
+These can be exported, or set as ordinary `ish` variables: shell variables named after the module (`MATH_*`) are passed to a native module.
 
 ## Hooks
 

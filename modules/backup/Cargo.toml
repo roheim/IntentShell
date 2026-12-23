@@ -1,0 +1,13 @@
+[package]
+name = "ish-module-backup"
+version = "0.5.0"
+edition = "2021"
+description = "IntentShell module: scheduled file and database backups with restore tests"
+license = "GPL-2.0-only"
+
+# Standalone crate (not part of the shell's build): std only, no dependencies.
+[workspace]
+
+[[bin]]
+name = "ish-module-backup"
+path = "src/main.rs"

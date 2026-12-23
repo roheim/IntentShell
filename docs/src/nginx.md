@@ -1,6 +1,7 @@
 # The nginx module
 
-`modules/nginx/module.ish` in the source tree is a [module](modules.md) that
+`modules/nginx/` in the source tree builds `ish-module-nginx`, a native [module](modules.md) (a Rust
+binary that carries its `ish` script inside) that
 manages NGINX from `ish`: start and stop the server, add and edit domains,
 get Let's Encrypt certificates, read logs, check health and security. It is a
 plain `ish` script that calls `nginx`, `certbot`, `curl`, `openssl`, `awk` and
@@ -12,13 +13,14 @@ macOS. Windows is not supported.
 ## Install
 
 ```console
-$ mkdir -p ~/.local/share/ish/modules
-$ cp -r modules/nginx ~/.local/share/ish/modules/
+$ cargo build --release
+$ mkdir -p ~/.local/share/ish/modules/nginx
+$ cp target/release/ish-module-nginx ~/.local/share/ish/modules/nginx/module.bin
 $ module enable nginx        # load it at every startup
 $ ngx help
 ```
 
-or try it without installing: `module load ./modules/nginx/module.ish`.
+or try it without installing: `module load target/release/ish-module-nginx`.
 
 Changing files under `/etc/nginx` needs root. When you are not root the module
 runs those steps through `sudo`; set `NGX_SUDO=0` to never do that.

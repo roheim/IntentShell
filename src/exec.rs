@@ -290,8 +290,8 @@ fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
     }
 
     // Command provided by a native (binary) module
-    if let Some((nargs, nassigns)) = native_rewrite(shell, &args, &assigns) {
-        return exec_external(shell, &nargs, &nassigns, &cmd.redirects);
+    if let Some(status) = native_dispatch(shell, &args, &assigns, &cmd.redirects) {
+        return status;
     }
 
     // External command?
@@ -344,14 +344,31 @@ fn native_rewrite(
     if shell.functions.contains_key(&args[0]) || is_builtin(&args[0]) {
         return None;
     }
-    let bin = shell.native_commands.get(&args[0])?;
-    let mut nargs = vec![bin.display().to_string(), args[0].clone()];
-    nargs.extend_from_slice(&args[1..]);
+    let (bin, nargs, module) = match shell.native_commands.get(&args[0]) {
+        Some(bin) => {
+            let mut v = vec![bin.display().to_string(), args[0].clone()];
+            v.extend_from_slice(&args[1..]);
+            (bin.clone(), v, shell.modules.iter().find(|m| m.commands.contains(&args[0])))
+        }
+        None => {
+            let m = shell.modules.iter().find(|m| crate::modules::is_native(&m.path) && m.path.display().to_string() == args[0])?;
+            (m.path.clone(), args.to_vec(), Some(m))
+        }
+    };
     let mut nassigns = assigns.to_vec();
-    nassigns.push((
-        "INTENTSHELL_HOME".to_string(),
-        shell.intentshell_home.display().to_string(),
-    ));
+    nassigns.push(("INTENTSHELL_HOME".to_string(), shell.intentshell_home.display().to_string()));
+    // Settings: shell variables named MODULE_* (e.g. MATH_PREC for module `math`)
+    // reach the module even when they were not exported.
+    if let Some(m) = module {
+        let mut prefixes = vec![format!("{}_", m.name.to_uppercase().replace(['-', '.'], "_"))];
+        prefixes.extend(m.env_prefixes.iter().cloned());
+        for (k, v) in &shell.vars {
+            if prefixes.iter().any(|p| k.starts_with(p.as_str())) && !nassigns.iter().any(|(n, _)| n == k) {
+                nassigns.push((k.clone(), v.clone()));
+            }
+        }
+    }
+    nassigns.push(("ISH_MODULE_BIN".to_string(), bin.display().to_string()));
     nassigns.push((
         "ISH_MODULE_DIR".to_string(),
         bin.parent()
@@ -359,6 +376,53 @@ fn native_rewrite(
             .unwrap_or_default(),
     ));
     Some((nargs, nassigns))
+}
+
+/// Run a native module command, then act on what it asked for in `ISH_EVENT_FILE`:
+/// lines `EVENT<TAB>ARG...` fire a custom hook event; lines starting with `!` are
+/// `ish` script run in the shell as the module (so it can `export`, `hook add`, ...).
+fn native_dispatch(
+    shell: &mut Shell,
+    args: &[String],
+    assigns: &[(String, String)],
+    redirects: &[Redirect],
+) -> Option<i32> {
+    let (nargs, mut nassigns) = native_rewrite(shell, args, assigns)?;
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let evfile = std::env::temp_dir().join(format!(
+        "ish-events-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    nassigns.push(("ISH_EVENT_FILE".to_string(), evfile.display().to_string()));
+    let status = exec_external(shell, &nargs, &nassigns, redirects);
+    if let Ok(text) = std::fs::read_to_string(&evfile) {
+        let _ = std::fs::remove_file(&evfile);
+        let owner = shell
+            .modules
+            .iter()
+            .find(|m| m.path.display().to_string() == nargs[0])
+            .map(|m| m.name.clone());
+        for line in text.lines() {
+            if let Some(script) = line.strip_prefix('!') {
+                let prev = std::mem::replace(&mut shell.current_module, owner.clone());
+                let saved = shell.last_status;
+                crate::exec::eval_script(shell, script);
+                shell.return_signal = None;
+                shell.last_status = saved;
+                shell.current_module = prev;
+                continue;
+            }
+            let mut f = line.split('\t').map(str::to_string);
+            if let Some(ev) = f.next() {
+                if crate::hooks::valid_event(&ev) && !crate::hooks::is_core_event(&ev) {
+                    let rest: Vec<String> = f.collect();
+                    crate::hooks::run(shell, &ev, &rest);
+                }
+            }
+        }
+    }
+    Some(status)
 }
 
 /// The redirections of one command, opened in order.

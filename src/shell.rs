@@ -114,6 +114,9 @@ pub struct Shell {
     pub system_dir: Option<PathBuf>,
     /// True while hooks run, so hooks cannot trigger hooks.
     pub in_hook: bool,
+    /// When set, every custom hook event that fires is also appended here as
+    /// `EVENT<TAB>ARG...` (used by native modules that forward events to their parent shell).
+    pub event_sink: Option<std::path::PathBuf>,
 }
 
 impl Shell {
@@ -157,6 +160,7 @@ impl Shell {
             native_commands: HashMap::new(),
             current_module: None,
             in_hook: false,
+            event_sink: None,
             user_module_dirs: Vec::new(),
             system_module_dirs: Vec::new(),
             system_dir: None,

@@ -139,8 +139,8 @@ $ packaging/modules/verify.sh                     # build and install-test in di
 ```
 
 The set of modules comes from the directory listing and each package's name,
-version and description from the `# version:` and `# description:` header lines
-of `module.ish`, so a new module needs no packaging changes. Details:
+version and description from the binary's `--ish-manifest` (native modules) or the
+`# version:` and `# description:` header lines of `module.ish`, so a new module needs no packaging changes. Details:
 `packaging/modules/README.md`.
 
 ## Continuous integration
