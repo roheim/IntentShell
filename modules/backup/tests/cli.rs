@@ -186,3 +186,45 @@ fn sqlite_dump_is_restored_and_checked_when_sqlite3_exists() {
     assert_eq!(c, 0, "{out}");
     assert!(out.contains("restored into a scratch database, integrity ok, 1 tables"), "{out}");
 }
+
+/// A stand-in mongodump that, like the real one, exits 0 for a missing database.
+#[test]
+fn an_empty_mongo_dump_is_a_failure_and_the_name_is_kept_with_a_uri() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = Env::new("mongo");
+    let bin = e.data.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let tool = bin.join("mongodump");
+    std::fs::write(
+        &tool,
+        "#!/bin/sh\necho \"$*\" >> \"$0.args\"\nfor a in \"$@\"; do case $a in --archive=*) echo x > \"${a#*=}\";; esac; done\ncase \"$*\" in *'--db shop'*) echo 'done dumping `shop.t` (1 document)' >&2;; esac\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let run = |args: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_ish-module-backup"))
+            .args(args)
+            .env("INTENTSHELL_HOME", &e.home)
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        (
+            o.status.success(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            ),
+        )
+    };
+    let uri = "MONGO_URI=mongodb://127.0.0.1:1";
+    assert!(run(&["add", "good", "--db", "mongo:shop", "--env", uri]).0);
+    assert!(run(&["add", "bad", "--db", "mongo:nosuch", "--env", uri]).0);
+    let (ok, out) = run(&["run", "good"]);
+    assert!(ok, "{out}");
+    let (ok, out) = run(&["run", "bad"]);
+    assert!(!ok && out.contains("nothing was dumped"), "{out}");
+    let args = std::fs::read_to_string(bin.join("mongodump.args")).unwrap();
+    assert!(args.contains("--db nosuch"), "{args}");
+}
