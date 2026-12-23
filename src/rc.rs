@@ -73,7 +73,12 @@ pub fn load(shell: &mut Shell, opts: &RcOptions) {
 }
 
 /// [`load`] with the home and config directories given explicitly.
-pub fn load_from(shell: &mut Shell, opts: &RcOptions, home: Option<&Path>, config_home: Option<&Path>) {
+pub fn load_from(
+    shell: &mut Shell,
+    opts: &RcOptions,
+    home: Option<&Path>,
+    config_home: Option<&Path>,
+) {
     let interactive = shell.config.interactive;
     let mut report: Vec<RcEntry> = Vec::new();
 
@@ -86,7 +91,11 @@ pub fn load_from(shell: &mut Shell, opts: &RcOptions, home: Option<&Path>, confi
     if let Some(h) = &home {
         plan.push((h.join(".intentshellrc"), "legacy", norc));
     }
-    plan.push((shell.intentshell_home.join("config.intentshell"), "config", norc));
+    plan.push((
+        shell.intentshell_home.join("config.intentshell"),
+        "config",
+        norc,
+    ));
     if let Some(h) = &home {
         let why = norc.or(if !interactive {
             Some("not interactive")
@@ -98,9 +107,17 @@ pub fn load_from(shell: &mut Shell, opts: &RcOptions, home: Option<&Path>, confi
         plan.push((h.join(".ish_profile"), "profile", why));
     }
     match &opts.rcfile {
-        Some(p) => plan.push((PathBuf::from(crate::expand::expand_tilde(&p.to_string_lossy())), "rcfile", norc)),
+        Some(p) => plan.push((
+            PathBuf::from(crate::expand::expand_tilde(&p.to_string_lossy())),
+            "rcfile",
+            norc,
+        )),
         None => {
-            let why = norc.or(if interactive { None } else { Some("not interactive") });
+            let why = norc.or(if interactive {
+                None
+            } else {
+                Some("not interactive")
+            });
             if let Some(h) = &home {
                 plan.push((h.join(".ishrc"), "ishrc", why));
             }

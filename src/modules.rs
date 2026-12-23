@@ -44,8 +44,13 @@ pub struct Meta {
 pub fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
-        && name.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+        && name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
         && !name.contains("..")
 }
 
@@ -80,7 +85,11 @@ pub struct Env {
 
 impl Env {
     pub fn from_env() -> Env {
-        let abs = |k: &str| env::var_os(k).map(PathBuf::from).filter(|p| p.is_absolute());
+        let abs = |k: &str| {
+            env::var_os(k)
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+        };
         Env {
             home: crate::sys::home_dir(),
             xdg_data_home: abs("XDG_DATA_HOME"),
@@ -104,20 +113,34 @@ impl Env {
 pub fn standard_dirs(os: Os, e: &Env) -> (Vec<PathBuf>, Vec<PathBuf>, Option<PathBuf>) {
     let mut user = Vec::new();
     let mut system = Vec::new();
-    let sys_cfg;
-    match os {
+    let sys_cfg = match os {
         Os::Windows => {
-            user.extend(e.local_app_data.iter().map(|d| d.join("ish").join("modules")));
-            system.extend(e.program_files.iter().map(|d| d.join("ish").join("modules")));
+            user.extend(
+                e.local_app_data
+                    .iter()
+                    .map(|d| d.join("ish").join("modules")),
+            );
+            system.extend(
+                e.program_files
+                    .iter()
+                    .map(|d| d.join("ish").join("modules")),
+            );
             system.extend(e.program_data.iter().map(|d| d.join("ish").join("modules")));
-            sys_cfg = e.program_data.as_ref().map(|d| d.join("ish"));
+            e.program_data.as_ref().map(|d| d.join("ish"))
         }
         _ => {
-            let data = e.xdg_data_home.clone().or_else(|| e.home.as_ref().map(|h| h.join(".local").join("share")));
+            let data = e
+                .xdg_data_home
+                .clone()
+                .or_else(|| e.home.as_ref().map(|h| h.join(".local").join("share")));
             user.extend(data.map(|d| d.join("ish").join("modules")));
             if os == Os::MacOs {
                 if let Some(h) = &e.home {
-                    let mac = h.join("Library").join("Application Support").join("ish").join("modules");
+                    let mac = h
+                        .join("Library")
+                        .join("Application Support")
+                        .join("ish")
+                        .join("modules");
                     if !user.contains(&mac) {
                         user.push(mac);
                     }
@@ -133,9 +156,9 @@ pub fn standard_dirs(os: Os, e: &Env) -> (Vec<PathBuf>, Vec<PathBuf>, Option<Pat
                 system.push(PathBuf::from("/usr/local/share/ish/modules"));
                 system.push(PathBuf::from("/usr/lib/ish/modules"));
             }
-            sys_cfg = Some(PathBuf::from("/etc/ish"));
+            Some(PathBuf::from("/etc/ish"))
         }
-    }
+    };
     (user, system, sys_cfg)
 }
 
@@ -165,7 +188,11 @@ pub fn search_dirs(shell: &Shell) -> Vec<PathBuf> {
 
 /// The directory `module new` writes to: the first per-user directory.
 pub fn new_module_dir(shell: &Shell) -> PathBuf {
-    shell.user_module_dirs.first().cloned().unwrap_or_else(|| shell.intentshell_home.join("modules"))
+    shell
+        .user_module_dirs
+        .first()
+        .cloned()
+        .unwrap_or_else(|| shell.intentshell_home.join("modules"))
 }
 
 /// File name of a native module's executable inside `NAME/`.
@@ -176,7 +203,10 @@ pub const NATIVE_PREFIX: &str = "ish-module-";
 /// A native module is an executable, not an `ish` script: `NAME/module.bin` or
 /// `ish-module-NAME` (optionally with `.exe` on Windows).
 pub fn is_native(path: &Path) -> bool {
-    let f = path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+    let f = path
+        .file_name()
+        .map(|f| f.to_string_lossy().to_string())
+        .unwrap_or_default();
     let f = f.strip_suffix(".exe").unwrap_or(&f);
     f == NATIVE_NESTED || f.starts_with(NATIVE_PREFIX)
 }
@@ -193,7 +223,10 @@ fn entry_in(dir: &Path, name: &str) -> Option<PathBuf> {
             return Some(p);
         }
     }
-    for f in [format!("{NATIVE_PREFIX}{name}"), format!("{NATIVE_PREFIX}{name}.exe")] {
+    for f in [
+        format!("{NATIVE_PREFIX}{name}"),
+        format!("{NATIVE_PREFIX}{name}.exe"),
+    ] {
         let p = dir.join(f);
         if is_exec_file(&p) {
             return Some(p);
@@ -224,7 +257,10 @@ pub fn available(shell: &Shell) -> Vec<(String, PathBuf)> {
             .map(|e| {
                 let n = e.file_name().to_string_lossy().to_string();
                 let n = n.strip_suffix(".exe").map(str::to_string).unwrap_or(n);
-                let n = n.strip_prefix(NATIVE_PREFIX).map(str::to_string).unwrap_or(n);
+                let n = n
+                    .strip_prefix(NATIVE_PREFIX)
+                    .map(str::to_string)
+                    .unwrap_or(n);
                 n.strip_suffix(".ish").map(str::to_string).unwrap_or(n)
             })
             .collect();
@@ -245,7 +281,9 @@ pub fn available(shell: &Shell) -> Vec<(String, PathBuf)> {
 pub fn metadata(text: &str) -> Meta {
     let mut m = Meta::default();
     for line in text.lines().take(20) {
-        let Some(c) = line.trim().strip_prefix('#') else { continue };
+        let Some(c) = line.trim().strip_prefix('#') else {
+            continue;
+        };
         let c = c.trim();
         if let Some(v) = c.strip_prefix("description:") {
             m.description = v.trim().to_string();
@@ -266,13 +304,19 @@ pub fn native_manifest(path: &Path) -> Result<(Meta, Vec<String>), String> {
         .output()
         .map_err(|e| format!("{}: {e}", path.display()))?;
     if !out.status.success() {
-        return Err(format!("{}: --ish-manifest failed ({})", path.display(), out.status));
+        return Err(format!(
+            "{}: --ish-manifest failed ({})",
+            path.display(),
+            out.status
+        ));
     }
     let text = String::from_utf8_lossy(&out.stdout);
     let mut meta = Meta::default();
     let mut cmds = Vec::new();
     for line in text.lines() {
-        let Some((k, v)) = line.split_once(':') else { continue };
+        let Some((k, v)) = line.split_once(':') else {
+            continue;
+        };
         let v = v.trim();
         match k.trim() {
             "description" => meta.description = v.to_string(),
@@ -289,7 +333,9 @@ pub fn file_meta(path: &Path) -> Meta {
     if is_native(path) {
         native_manifest(path).map(|(m, _)| m).unwrap_or_default()
     } else {
-        fs::read_to_string(path).map(|t| metadata(&t)).unwrap_or_default()
+        fs::read_to_string(path)
+            .map(|t| metadata(&t))
+            .unwrap_or_default()
     }
 }
 
@@ -313,7 +359,11 @@ pub fn enabled(shell: &Shell) -> Vec<String> {
 
 /// Modules enabled system-wide (`<system dir>/modules.enabled`, e.g. `/etc/ish`).
 pub fn system_enabled(shell: &Shell) -> Vec<String> {
-    shell.system_dir.as_ref().map(|d| read_names(&d.join("modules.enabled"))).unwrap_or_default()
+    shell
+        .system_dir
+        .as_ref()
+        .map(|d| read_names(&d.join("modules.enabled")))
+        .unwrap_or_default()
 }
 
 pub fn set_enabled(shell: &Shell, name: &str, on: bool) -> std::io::Result<()> {
@@ -344,34 +394,61 @@ pub enum Loaded {
 
 /// Resolve `spec` (a module name, or a path to a `.ish` file or module directory).
 fn resolve(shell: &Shell, spec: &str) -> Result<(String, PathBuf), String> {
-    if spec.contains('/') || spec.contains('\\') || spec.ends_with(".ish") || spec.starts_with(NATIVE_PREFIX) {
+    if spec.contains('/')
+        || spec.contains('\\')
+        || spec.ends_with(".ish")
+        || spec.starts_with(NATIVE_PREFIX)
+    {
         let p = PathBuf::from(crate::expand::expand_tilde(spec));
         let file = if p.is_dir() {
-            [NATIVE_NESTED, "module.bin.exe", "module.ish"].iter().map(|f| p.join(f)).find(|f| f.is_file()).unwrap_or_else(|| p.join("module.ish"))
+            [NATIVE_NESTED, "module.bin.exe", "module.ish"]
+                .iter()
+                .map(|f| p.join(f))
+                .find(|f| f.is_file())
+                .unwrap_or_else(|| p.join("module.ish"))
         } else {
             p.clone()
         };
         if !file.is_file() {
             return Err(format!("{spec}: no such module file"));
         }
-        let nested = file.file_name().is_some_and(|f| f == "module.ish" || f == NATIVE_NESTED || f == "module.bin.exe");
-        let name = if nested { file.parent().and_then(|d| d.file_name()) } else { file.file_stem() }
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_default();
-        let name = name.trim_end_matches(".ish").trim_start_matches(NATIVE_PREFIX).to_string();
+        let nested = file
+            .file_name()
+            .is_some_and(|f| f == "module.ish" || f == NATIVE_NESTED || f == "module.bin.exe");
+        let name = if nested {
+            file.parent().and_then(|d| d.file_name())
+        } else {
+            file.file_stem()
+        }
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+        let name = name
+            .trim_end_matches(".ish")
+            .trim_start_matches(NATIVE_PREFIX)
+            .to_string();
         if !valid_name(&name) {
-            return Err(format!("{spec}: cannot derive a valid module name ('{name}')"));
+            return Err(format!(
+                "{spec}: cannot derive a valid module name ('{name}')"
+            ));
         }
         return Ok((name, file));
     }
     if !valid_name(spec) {
-        return Err(format!("invalid module name '{spec}' (letters, digits, - _ .)"));
+        return Err(format!(
+            "invalid module name '{spec}' (letters, digits, - _ .)"
+        ));
     }
     match find(shell, spec) {
         Some(p) => Ok((spec.to_string(), p)),
         None => {
-            let dirs: Vec<String> = search_dirs(shell).iter().map(|d| d.display().to_string()).collect();
-            Err(format!("module '{spec}' not found (searched {})", dirs.join(", ")))
+            let dirs: Vec<String> = search_dirs(shell)
+                .iter()
+                .map(|d| d.display().to_string())
+                .collect();
+            Err(format!(
+                "module '{spec}' not found (searched {})",
+                dirs.join(", ")
+            ))
         }
     }
 }
@@ -384,21 +461,37 @@ pub fn load(shell: &mut Shell, spec: &str, auto: bool) -> Result<Loaded, String>
     }
     if too_open(&path) {
         if auto {
-            return Err(format!("{} is group- or world-writable; refusing to auto-load it", path.display()));
+            return Err(format!(
+                "{} is group- or world-writable; refusing to auto-load it",
+                path.display()
+            ));
         }
-        errln!("intentshell: warning: {} is group- or world-writable", path.display());
+        errln!(
+            "intentshell: warning: {} is group- or world-writable",
+            path.display()
+        );
     }
     if is_native(&path) {
         let (_, cmds) = native_manifest(&path)?;
         for c in &cmds {
             if let Some(other) = shell.native_commands.get(c) {
-                return Err(format!("command '{c}' is already provided by {}", other.display()));
+                return Err(format!(
+                    "command '{c}' is already provided by {}",
+                    other.display()
+                ));
             }
         }
         for c in &cmds {
             shell.native_commands.insert(c.clone(), path.clone());
         }
-        shell.modules.push(ModuleState { name, path, status: 0, functions: vec![], aliases: vec![], commands: cmds });
+        shell.modules.push(ModuleState {
+            name,
+            path,
+            status: 0,
+            functions: vec![],
+            aliases: vec![],
+            commands: cmds,
+        });
         return Ok(Loaded::Fresh(0));
     }
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -408,7 +501,10 @@ pub fn load(shell: &mut Shell, spec: &str, auto: bool) -> Result<Loaded, String>
     let prev_owner = shell.current_module.replace(name.clone());
     let saved_dir = shell.vars.get("MODULE_DIR").cloned();
     let saved_name = shell.vars.get("MODULE_NAME").cloned();
-    let dir = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
+    let dir = path
+        .parent()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
     shell.vars.insert("MODULE_DIR".to_string(), dir);
     shell.vars.insert("MODULE_NAME".to_string(), name.clone());
 
@@ -420,7 +516,9 @@ pub fn load(shell: &mut Shell, spec: &str, auto: bool) -> Result<Loaded, String>
     shell.current_module = prev_owner;
 
     // What this module added, minus anything a module it loaded itself already owns.
-    let claimed = |n: &String, pick: fn(&ModuleState) -> &Vec<String>| shell.modules.iter().any(|m| pick(m).contains(n));
+    let claimed = |n: &String, pick: fn(&ModuleState) -> &Vec<String>| {
+        shell.modules.iter().any(|m| pick(m).contains(n))
+    };
     let mut functions: Vec<String> = shell
         .functions
         .keys()
@@ -435,7 +533,14 @@ pub fn load(shell: &mut Shell, spec: &str, auto: bool) -> Result<Loaded, String>
         .collect();
     functions.sort();
     aliases.sort();
-    shell.modules.push(ModuleState { name, path, status, functions, aliases, commands: vec![] });
+    shell.modules.push(ModuleState {
+        name,
+        path,
+        status,
+        functions,
+        aliases,
+        commands: vec![],
+    });
     Ok(Loaded::Fresh(status))
 }
 
@@ -470,7 +575,9 @@ pub fn unload(shell: &mut Shell, name: &str) -> Result<(), String> {
 /// Load every enabled module, recording each in `shell.rc_report`.
 /// Called by the startup-file loader between `config.intentshell` and the rc files.
 pub fn autoload(shell: &mut Shell) {
-    if env::var("INTENTSHELL_MODULES").is_ok_and(|v| matches!(v.to_lowercase().as_str(), "0" | "false" | "off")) {
+    if env::var("INTENTSHELL_MODULES")
+        .is_ok_and(|v| matches!(v.to_lowercase().as_str(), "0" | "false" | "off"))
+    {
         return;
     }
     let mut names = system_enabled(shell);
@@ -487,10 +594,18 @@ pub fn autoload(shell: &mut Shell) {
             Ok(Loaded::AlreadyLoaded) => RcStatus::Skipped("already loaded"),
             Err(e) => {
                 errln!("intentshell: module {name}: {e}");
-                if find(shell, &name).is_none() { RcStatus::Missing } else { RcStatus::Failed(1) }
+                if find(shell, &name).is_none() {
+                    RcStatus::Missing
+                } else {
+                    RcStatus::Failed(1)
+                }
             }
         };
-        shell.rc_report.push(RcEntry { path, kind: "module", status });
+        shell.rc_report.push(RcEntry {
+            path,
+            kind: "module",
+            status,
+        });
     }
 }
 
@@ -516,7 +631,9 @@ hook add chdir NAME_on_cd
 
 fn scaffold(shell: &Shell, name: &str) -> Result<PathBuf, String> {
     if !valid_name(name) || name.contains('.') {
-        return Err(format!("invalid module name '{name}' (letters, digits, - and _)"));
+        return Err(format!(
+            "invalid module name '{name}' (letters, digits, - and _)"
+        ));
     }
     if find(shell, name).is_some() {
         return Err(format!("module '{name}' already exists"));
@@ -525,7 +642,12 @@ fn scaffold(shell: &Shell, name: &str) -> Result<PathBuf, String> {
     let dir = new_module_dir(shell).join(name);
     fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let file = dir.join("module.ish");
-    let body = TEMPLATE.replace("NAME_", &format!("{ident}_")).replace("info register NAME ", &format!("info register {ident} ")).replace("`info NAME`", &format!("`info {ident}`")).replace("`module load NAME`", &format!("`module load {name}`")).replace("`module enable NAME`", &format!("`module enable {name}`"));
+    let body = TEMPLATE
+        .replace("NAME_", &format!("{ident}_"))
+        .replace("info register NAME ", &format!("info register {ident} "))
+        .replace("`info NAME`", &format!("`info {ident}`"))
+        .replace("`module load NAME`", &format!("`module load {name}`"))
+        .replace("`module enable NAME`", &format!("`module enable {name}`"));
     fs::write(&file, body).map_err(|e| format!("{}: {e}", file.display()))?;
     Ok(file)
 }
@@ -535,7 +657,11 @@ const USAGE: &str =
 
 pub fn cmd(shell: &mut Shell, args: &[String]) -> i32 {
     let json = args.iter().any(|a| a == "--json");
-    let rest: Vec<&str> = args.iter().filter(|a| *a != "--json").map(|s| s.as_str()).collect();
+    let rest: Vec<&str> = args
+        .iter()
+        .filter(|a| *a != "--json")
+        .map(|s| s.as_str())
+        .collect();
     let fail = |msg: String| {
         errln!("intentshell: module: {msg}");
         1
@@ -543,8 +669,17 @@ pub fn cmd(shell: &mut Shell, args: &[String]) -> i32 {
     match rest.as_slice() {
         [] | ["list"] | ["ls"] => {
             let en = enabled(shell);
-            let mut tbl = Table::new(vec!["Module", "Version", "Enabled", "Loaded", "Description"]);
-            let mut names: Vec<(String, Option<PathBuf>)> = available(shell).into_iter().map(|(n, p)| (n, Some(p))).collect();
+            let mut tbl = Table::new(vec![
+                "Module",
+                "Version",
+                "Enabled",
+                "Loaded",
+                "Description",
+            ]);
+            let mut names: Vec<(String, Option<PathBuf>)> = available(shell)
+                .into_iter()
+                .map(|(n, p)| (n, Some(p)))
+                .collect();
             for m in &shell.modules {
                 if !names.iter().any(|(n, _)| *n == m.name) {
                     names.push((m.name.clone(), Some(m.path.clone())));
@@ -558,17 +693,28 @@ pub fn cmd(shell: &mut Shell, args: &[String]) -> i32 {
                     Some(m) => paint(&format!("error ({})", m.status), RED),
                     None => "no".to_string(),
                 };
-                let loaded = if json { crate::ansi::strip_ansi(&loaded) } else { loaded };
+                let loaded = if json {
+                    crate::ansi::strip_ansi(&loaded)
+                } else {
+                    loaded
+                };
                 tbl.add_row(vec![
                     name.clone(),
-                    if meta.version.is_empty() { "-".to_string() } else { meta.version },
+                    if meta.version.is_empty() {
+                        "-".to_string()
+                    } else {
+                        meta.version
+                    },
                     if en.contains(&name) { "yes" } else { "no" }.to_string(),
                     loaded,
                     meta.description,
                 ]);
             }
             if json {
-                outln!("{}", serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default());
+                outln!(
+                    "{}",
+                    serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default()
+                );
             } else if tbl.rows.is_empty() {
                 outln!("{}", paint("No modules installed. `module new NAME` creates one; `module path` shows where they live.", YELLOW));
             } else {
@@ -593,8 +739,14 @@ pub fn cmd(shell: &mut Shell, args: &[String]) -> i32 {
             Err(e) => fail(e),
         },
         ["reload", name] => {
-            let spec = shell.modules.iter().find(|m| m.name == *name).map(|m| m.path.display().to_string());
-            let Some(spec) = spec else { return fail(format!("module '{name}' is not loaded")) };
+            let spec = shell
+                .modules
+                .iter()
+                .find(|m| m.name == *name)
+                .map(|m| m.path.display().to_string());
+            let Some(spec) = spec else {
+                return fail(format!("module '{name}' is not loaded"));
+            };
             if let Err(e) = unload(shell, name) {
                 return fail(e);
             }
@@ -606,22 +758,36 @@ pub fn cmd(shell: &mut Shell, args: &[String]) -> i32 {
         }
         ["enable", name] => {
             if find(shell, name).is_none() {
-                return fail(format!("module '{name}' not found; install it first (`module path` shows where)"));
+                return fail(format!(
+                    "module '{name}' not found; install it first (`module path` shows where)"
+                ));
             }
             match set_enabled(shell, name, true) {
                 Ok(()) => {
                     outln!("{} will load at startup", name);
                     0
                 }
-                Err(e) => fail(format!("cannot write {}: {e}", enabled_file(shell).display())),
+                Err(e) => fail(format!(
+                    "cannot write {}: {e}",
+                    enabled_file(shell).display()
+                )),
             }
         }
         ["disable", name] => match set_enabled(shell, name, false) {
             Ok(()) => 0,
-            Err(e) => fail(format!("cannot write {}: {e}", enabled_file(shell).display())),
+            Err(e) => fail(format!(
+                "cannot write {}: {e}",
+                enabled_file(shell).display()
+            )),
         },
         ["info", name] => {
-            let Some(path) = shell.modules.iter().find(|m| m.name == *name).map(|m| m.path.clone()).or_else(|| find(shell, name)) else {
+            let Some(path) = shell
+                .modules
+                .iter()
+                .find(|m| m.name == *name)
+                .map(|m| m.path.clone())
+                .or_else(|| find(shell, name))
+            else {
                 return fail(format!("module '{name}' not found"));
             };
             let meta = file_meta(&path);
@@ -630,12 +796,21 @@ pub fn cmd(shell: &mut Shell, args: &[String]) -> i32 {
                 let mut h: Vec<String> = shell
                     .hooks
                     .iter()
-                    .flat_map(|(ev, l)| l.iter().filter(|e| e.owner.as_deref() == Some(*name)).map(move |e| format!("{ev}: {}", e.command)))
+                    .flat_map(|(ev, l)| {
+                        l.iter()
+                            .filter(|e| e.owner.as_deref() == Some(*name))
+                            .map(move |e| format!("{ev}: {}", e.command))
+                    })
                     .collect();
                 h.sort();
                 h
             };
-            let mut providers: Vec<String> = shell.providers.iter().filter(|(_, p)| p.owner.as_deref() == Some(*name)).map(|(n, _)| n.clone()).collect();
+            let mut providers: Vec<String> = shell
+                .providers
+                .iter()
+                .filter(|(_, p)| p.owner.as_deref() == Some(*name))
+                .map(|(n, _)| n.clone())
+                .collect();
             providers.sort();
             if json {
                 let v = serde_json::json!({
@@ -655,19 +830,68 @@ pub fn cmd(shell: &mut Shell, args: &[String]) -> i32 {
                 });
                 outln!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
             } else {
-                outln!("{} {}", paint(name, crate::ansi::BOLD), paint(&meta.version, DIM));
+                outln!(
+                    "{} {}",
+                    paint(name, crate::ansi::BOLD),
+                    paint(&meta.version, DIM)
+                );
                 if !meta.description.is_empty() {
                     outln!("  {}", meta.description);
                 }
                 outln!("  file:      {}", path.display());
-                outln!("  enabled:   {}", if enabled(shell).contains(&name.to_string()) { "yes" } else { "no" });
-                outln!("  loaded:    {}", if state.is_some() { "yes" } else { "no" });
+                outln!(
+                    "  enabled:   {}",
+                    if enabled(shell).contains(&name.to_string()) {
+                        "yes"
+                    } else {
+                        "no"
+                    }
+                );
+                outln!(
+                    "  loaded:    {}",
+                    if state.is_some() { "yes" } else { "no" }
+                );
                 if let Some(s) = &state {
-                    outln!("  functions: {}", if s.functions.is_empty() { "-".to_string() } else { s.functions.join(" ") });
-                    outln!("  commands:  {}", if s.commands.is_empty() { "-".to_string() } else { s.commands.join(" ") });
-                    outln!("  aliases:   {}", if s.aliases.is_empty() { "-".to_string() } else { s.aliases.join(" ") });
-                    outln!("  hooks:     {}", if hooks.is_empty() { "-".to_string() } else { hooks.join("; ") });
-                    outln!("  providers: {}", if providers.is_empty() { "-".to_string() } else { providers.join(" ") });
+                    outln!(
+                        "  functions: {}",
+                        if s.functions.is_empty() {
+                            "-".to_string()
+                        } else {
+                            s.functions.join(" ")
+                        }
+                    );
+                    outln!(
+                        "  commands:  {}",
+                        if s.commands.is_empty() {
+                            "-".to_string()
+                        } else {
+                            s.commands.join(" ")
+                        }
+                    );
+                    outln!(
+                        "  aliases:   {}",
+                        if s.aliases.is_empty() {
+                            "-".to_string()
+                        } else {
+                            s.aliases.join(" ")
+                        }
+                    );
+                    outln!(
+                        "  hooks:     {}",
+                        if hooks.is_empty() {
+                            "-".to_string()
+                        } else {
+                            hooks.join("; ")
+                        }
+                    );
+                    outln!(
+                        "  providers: {}",
+                        if providers.is_empty() {
+                            "-".to_string()
+                        } else {
+                            providers.join(" ")
+                        }
+                    );
                 }
             }
             0

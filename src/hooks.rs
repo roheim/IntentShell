@@ -17,10 +17,22 @@ use crate::table::Table;
 pub const EVENTS: &[(&str, &str)] = &[
     ("startup", "after the startup files and modules have loaded"),
     ("prompt", "before each interactive prompt is drawn"),
-    ("preexec", "before an interactive command line runs; $1 is the line"),
-    ("postexec", "after it ran; $1 is the line, $2 its exit status"),
-    ("chdir", "after `cd` succeeded; $1 is the old directory, $2 the new one"),
-    ("exit", "when the shell is about to exit; $1 is the exit status"),
+    (
+        "preexec",
+        "before an interactive command line runs; $1 is the line",
+    ),
+    (
+        "postexec",
+        "after it ran; $1 is the line, $2 its exit status",
+    ),
+    (
+        "chdir",
+        "after `cd` succeeded; $1 is the old directory, $2 the new one",
+    ),
+    (
+        "exit",
+        "when the shell is about to exit; $1 is the exit status",
+    ),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,7 +53,11 @@ pub fn valid_event(name: &str) -> bool {
     }
     match name.split_once(':') {
         Some((ns, ev)) => {
-            let ok = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+            let ok = |s: &str| {
+                !s.is_empty()
+                    && s.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            };
             ok(ns) && ok(ev)
         }
         None => false,
@@ -64,7 +80,9 @@ pub fn run(shell: &mut Shell, event: &str, args: &[String]) -> usize {
     shell.in_hook = true;
     let saved_status = shell.last_status;
     let saved_vars = shell.vars.get("HOOK_EVENT").cloned();
-    shell.vars.insert("HOOK_EVENT".to_string(), event.to_string());
+    shell
+        .vars
+        .insert("HOOK_EVENT".to_string(), event.to_string());
     let mut failures = 0;
     for entry in entries {
         let line = std::iter::once(entry.command.clone())
@@ -75,7 +93,10 @@ pub fn run(shell: &mut Shell, event: &str, args: &[String]) -> usize {
         shell.return_signal = None;
         if code != 0 {
             failures += 1;
-            errln!("intentshell: hook {event}: '{}' exited with status {code}", entry.command);
+            errln!(
+                "intentshell: hook {event}: '{}' exited with status {code}",
+                entry.command
+            );
         }
         if shell.should_exit.is_some() {
             break;
@@ -96,12 +117,17 @@ pub fn add(shell: &mut Shell, event: &str, command: &str) -> bool {
     if list.iter().any(|h| h.command == command) {
         return false;
     }
-    list.push(HookEntry { command: command.to_string(), owner });
+    list.push(HookEntry {
+        command: command.to_string(),
+        owner,
+    });
     true
 }
 
 pub fn remove(shell: &mut Shell, event: &str, command: &str) -> bool {
-    let Some(list) = shell.hooks.get_mut(event) else { return false };
+    let Some(list) = shell.hooks.get_mut(event) else {
+        return false;
+    };
     let before = list.len();
     list.retain(|h| h.command != command);
     let removed = list.len() != before;
@@ -123,7 +149,11 @@ const USAGE: &str = "usage: hook [list | events | add EVENT COMMAND | rm EVENT C
 
 pub fn cmd(shell: &mut Shell, args: &[String]) -> i32 {
     let json = args.iter().any(|a| a == "--json");
-    let rest: Vec<&str> = args.iter().filter(|a| *a != "--json").map(|s| s.as_str()).collect();
+    let rest: Vec<&str> = args
+        .iter()
+        .filter(|a| *a != "--json")
+        .map(|s| s.as_str())
+        .collect();
     match rest.as_slice() {
         [] | ["list"] => {
             let mut events: Vec<&String> = shell.hooks.keys().collect();
@@ -131,7 +161,11 @@ pub fn cmd(shell: &mut Shell, args: &[String]) -> i32 {
             let mut tbl = Table::new(vec!["Event", "Command", "Module"]);
             for ev in events {
                 for h in &shell.hooks[ev] {
-                    tbl.add_row(vec![ev.clone(), h.command.clone(), h.owner.clone().unwrap_or_else(|| "-".into())]);
+                    tbl.add_row(vec![
+                        ev.clone(),
+                        h.command.clone(),
+                        h.owner.clone().unwrap_or_else(|| "-".into()),
+                    ]);
                 }
             }
             print_table(&tbl, json);
@@ -144,7 +178,13 @@ pub fn cmd(shell: &mut Shell, args: &[String]) -> i32 {
             }
             print_table(&tbl, json);
             if !json {
-                outln!("{}", paint("Custom events are allowed when namespaced, e.g. mymod:refreshed.", DIM));
+                outln!(
+                    "{}",
+                    paint(
+                        "Custom events are allowed when namespaced, e.g. mymod:refreshed.",
+                        DIM
+                    )
+                );
             }
             0
         }
@@ -174,7 +214,11 @@ pub fn cmd(shell: &mut Shell, args: &[String]) -> i32 {
             let was = std::mem::replace(&mut shell.in_hook, false);
             let failed = run(shell, event, &extra);
             shell.in_hook = was;
-            if failed > 0 { 1 } else { 0 }
+            if failed > 0 {
+                1
+            } else {
+                0
+            }
         }
         _ => {
             errln!("intentshell: hook: {USAGE}");
@@ -194,11 +238,16 @@ fn unknown_event(event: &str) -> i32 {
 
 fn print_table(tbl: &Table, json: bool) {
     if json {
-        outln!("{}", serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default());
+        outln!(
+            "{}",
+            serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default()
+        );
     } else if tbl.rows.is_empty() {
-        outln!("{}", paint("No hooks registered. Try `hook events`.", YELLOW));
+        outln!(
+            "{}",
+            paint("No hooks registered. Try `hook events`.", YELLOW)
+        );
     } else {
         out!("{}", tbl.render());
     }
 }
-

@@ -3,22 +3,22 @@ use crate::ast::{Word, WordPart};
 #[derive(Debug, Clone, PartialEq)]
 pub enum Token {
     Word(Word),
-    Pipe,          // |
-    AndAnd,        // &&
-    OrOr,          // ||
-    Amp,           // &
-    Semi,          // ;
-    Newline,       // \n
-    LParen,        // (
-    RParen,        // )
-    Gt,            // >
-    GtGt,          // >>
-    Lt,            // <
-    TwoGt,         // 2>
-    TwoGtGt,       // 2>>
-    TwoGtAmpOne,   // 2>&1
-    AmpGt,         // &>
-    AmpGtGt,       // &>>
+    Pipe,        // |
+    AndAnd,      // &&
+    OrOr,        // ||
+    Amp,         // &
+    Semi,        // ;
+    Newline,     // \n
+    LParen,      // (
+    RParen,      // )
+    Gt,          // >
+    GtGt,        // >>
+    Lt,          // <
+    TwoGt,       // 2>
+    TwoGtGt,     // 2>>
+    TwoGtAmpOne, // 2>&1
+    AmpGt,       // &>
+    AmpGtGt,     // &>>
 }
 
 #[derive(Debug, Clone)]
@@ -252,7 +252,10 @@ fn lex_word(chars: &[char], i: &mut usize) -> Result<Word, LexError> {
 
     while *i < chars.len() {
         let c = chars[*i];
-        if matches!(c, ' ' | '\t' | '\r' | '\n' | '|' | '&' | ';' | '>' | '<' | '(' | ')') {
+        if matches!(
+            c,
+            ' ' | '\t' | '\r' | '\n' | '|' | '&' | ';' | '>' | '<' | '(' | ')'
+        ) {
             break;
         }
         match c {
@@ -494,7 +497,10 @@ fn lex_dollar(chars: &[char], i: &mut usize) -> Result<Option<WordPart>, LexErro
             return Err(LexError::UnclosedBrace);
         }
         if let Some((name, def)) = inner.split_once(":-") {
-            return Ok(Some(WordPart::VarDefault(name.to_string(), def.to_string())));
+            return Ok(Some(WordPart::VarDefault(
+                name.to_string(),
+                def.to_string(),
+            )));
         }
         return Ok(Some(WordPart::Var(inner)));
     }
@@ -545,16 +551,15 @@ pub fn needs_continuation(input: &str) -> bool {
                     }
                     Token::Word(w) => {
                         if let Some(s) = w.as_literal() {
-                            if at_stmt_start && matches!(s.as_str(), "if" | "for" | "while" | "fn") {
+                            if at_stmt_start && matches!(s.as_str(), "if" | "for" | "while" | "fn")
+                            {
                                 depth += 1;
                                 at_stmt_start = false;
                             } else if depth > 0 && matches!(s.as_str(), "end" | "fi" | "done") {
                                 depth -= 1;
                                 at_stmt_start = true;
-                            } else if matches!(s.as_str(), "then" | "do" | "else") {
-                                at_stmt_start = true;
                             } else {
-                                at_stmt_start = false;
+                                at_stmt_start = matches!(s.as_str(), "then" | "do" | "else");
                             }
                         } else {
                             at_stmt_start = false;
@@ -579,6 +584,22 @@ fn backslash_escapes(next: char) -> bool {
     }
     matches!(
         next,
-        ' ' | '\t' | '"' | '\'' | '$' | '`' | '|' | '&' | ';' | '<' | '>' | '(' | ')' | '*' | '?' | '[' | ']' | '#'
+        ' ' | '\t'
+            | '"'
+            | '\''
+            | '$'
+            | '`'
+            | '|'
+            | '&'
+            | ';'
+            | '<'
+            | '>'
+            | '('
+            | ')'
+            | '*'
+            | '?'
+            | '['
+            | ']'
+            | '#'
     )
 }

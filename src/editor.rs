@@ -1,6 +1,8 @@
 use std::io::{self, Read, Write};
 
-use crate::ansi::{display_width, paint, BOLD, BRIGHT_CYAN, BRIGHT_MAGENTA, CYAN, DIM, GRAY, GREEN, YELLOW};
+use crate::ansi::{
+    display_width, paint, BOLD, BRIGHT_CYAN, BRIGHT_MAGENTA, CYAN, DIM, GRAY, GREEN, YELLOW,
+};
 use crate::complete::complete;
 use crate::explain::explain_command;
 use crate::highlight::highlight_line;
@@ -123,9 +125,7 @@ pub fn read_line_interactive(shell: &Shell, prompt: &str, continuation: bool) ->
             }
             // Ctrl+B (left)
             2 => {
-                if cursor > 0 {
-                    cursor -= 1;
-                }
+                cursor = cursor.saturating_sub(1);
                 render(&buf, cursor, prompt);
             }
             // Ctrl+F (right or accept ghost)
@@ -175,9 +175,7 @@ pub fn read_line_interactive(shell: &Shell, prompt: &str, continuation: bool) ->
             24 => {
                 let line: String = buf.iter().collect();
                 if !line.trim().is_empty() {
-                    let mut stdout = io::stdout();
-                    let _ = stdout.write_all(b"\r\n");
-                    drop(stdout);
+                    let _ = io::stdout().write_all(b"\r\n");
                     let explanation = explain_command(&line).replace('\n', "\r\n");
                     print!("{explanation}\r\n");
                     let _ = io::stdout().flush();
@@ -186,7 +184,8 @@ pub fn read_line_interactive(shell: &Shell, prompt: &str, continuation: bool) ->
             }
             // Ctrl+R (fuzzy reverse history search)
             18 => {
-                if let Some(selected) = fuzzy_history_picker(shell, &buf.iter().collect::<String>()) {
+                if let Some(selected) = fuzzy_history_picker(shell, &buf.iter().collect::<String>())
+                {
                     buf = selected.chars().collect();
                     cursor = buf.len();
                 }
@@ -223,7 +222,8 @@ pub fn read_line_interactive(shell: &Shell, prompt: &str, continuation: bool) ->
                     let _ = stdout.write_all(display.join("  ").as_bytes());
                     if res.candidates.len() > 24 {
                         let _ = stdout.write_all(
-                            paint(&format!("  …(+{} more)", res.candidates.len() - 24), DIM).as_bytes(),
+                            paint(&format!("  …(+{} more)", res.candidates.len() - 24), DIM)
+                                .as_bytes(),
                         );
                     }
                     let _ = stdout.write_all(b"\r\n");
@@ -296,9 +296,7 @@ pub fn read_line_interactive(shell: &Shell, prompt: &str, continuation: bool) ->
                         }
                         // Left arrow
                         b'D' => {
-                            if cursor > 0 {
-                                cursor -= 1;
-                            }
+                            cursor = cursor.saturating_sub(1);
                             render(&buf, cursor, prompt);
                         }
                         // Home
@@ -393,7 +391,10 @@ fn fuzzy_history_picker(shell: &Shell, initial: &str) -> Option<String> {
             "{} {}  {}",
             paint("⌕ history ›", &format!("{BOLD}{BRIGHT_CYAN}")),
             query,
-            paint(&format!("({} matches — Enter select, Esc cancel)", matches.len()), DIM)
+            paint(
+                &format!("({} matches — Enter select, Esc cancel)", matches.len()),
+                DIM
+            )
         ));
         for (idx, entry) in matches.iter().take(max_show).enumerate() {
             let marker = if idx == selected {
@@ -515,7 +516,10 @@ pub fn format_prompt(shell: &Shell) -> String {
     let status_dot = if shell.last_status == 0 {
         paint("❯", &format!("{BOLD}{CYAN}"))
     } else {
-        paint(&format!("{} ❯", shell.last_status), &format!("{BOLD}{}", crate::ansi::BRIGHT_RED))
+        paint(
+            &format!("{} ❯", shell.last_status),
+            &format!("{BOLD}{}", crate::ansi::BRIGHT_RED),
+        )
     };
     let snap_badge = if shell.config.auto_snapshot {
         paint("↺", DIM)
@@ -523,8 +527,19 @@ pub fn format_prompt(shell: &Shell) -> String {
         String::new()
     };
     if snap_badge.is_empty() {
-        format!("{} {}{} ", paint(&cwd, &format!("{BOLD}{}", CYAN)), branch, status_dot)
+        format!(
+            "{} {}{} ",
+            paint(&cwd, &format!("{BOLD}{}", CYAN)),
+            branch,
+            status_dot
+        )
     } else {
-        format!("{} {}{} {} ", paint(&cwd, &format!("{BOLD}{}", CYAN)), branch, snap_badge, status_dot)
+        format!(
+            "{} {}{} {} ",
+            paint(&cwd, &format!("{BOLD}{}", CYAN)),
+            branch,
+            snap_badge,
+            status_dot
+        )
     }
 }

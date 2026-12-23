@@ -16,7 +16,11 @@ pub fn eval(shell: &Shell, expr: &str) -> Result<i64, String> {
     let v = p.ternary()?;
     p.skip_ws();
     if p.pos < p.chars.len() {
-        return Err(format!("unexpected '{}' in '{}'", p.chars[p.pos], expr.trim()));
+        return Err(format!(
+            "unexpected '{}' in '{}'",
+            p.chars[p.pos],
+            expr.trim()
+        ));
     }
     Ok(v)
 }

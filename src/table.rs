@@ -118,7 +118,10 @@ impl Table {
                         .get(i)
                         .map(|s| crate::ansi::strip_ansi(s))
                         .unwrap_or_default();
-                    map.insert(h.to_lowercase().replace(' ', "_"), serde_json::Value::String(val));
+                    map.insert(
+                        h.to_lowercase().replace(' ', "_"),
+                        serde_json::Value::String(val),
+                    );
                 }
                 serde_json::Value::Object(map)
             })

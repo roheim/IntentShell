@@ -33,15 +33,25 @@ fn ish(home: &PathBuf, script: &str) -> String {
         .stdin(std::process::Stdio::null())
         .output()
         .unwrap();
-    format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
 }
 
 #[test]
 fn native_module_runs_commands_in_pipelines_and_unloads() {
     let home = setup("a");
-    let out = ish(&home, "module load demo\ndemo hi | cat\nmodule info demo\nmodule unload demo\ndemo hi");
+    let out = ish(
+        &home,
+        "module load demo\ndemo hi | cat\nmodule info demo\nmodule unload demo\ndemo hi",
+    );
     let _ = std::fs::remove_dir_all(&home);
-    assert!(out.contains(&format!("demo:hi:{}", home.display())), "{out}");
+    assert!(
+        out.contains(&format!("demo:hi:{}", home.display())),
+        "{out}"
+    );
     assert!(out.contains("commands:  demo demo2"), "{out}");
     assert!(out.contains("1.2.3"), "{out}");
     assert!(out.contains("command not found: demo"), "{out}");

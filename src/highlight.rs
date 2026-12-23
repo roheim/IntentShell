@@ -16,7 +16,13 @@ fn highlight_standard(line: &str) -> String {
         return line.to_string();
     }
     let trimmed = line.trim_start();
-    if trimmed.starts_with('?') && (trimmed.len() == 1 || trimmed.as_bytes().get(1).is_some_and(|b| b.is_ascii_whitespace())) {
+    if trimmed.starts_with('?')
+        && (trimmed.len() == 1
+            || trimmed
+                .as_bytes()
+                .get(1)
+                .is_some_and(|b| b.is_ascii_whitespace()))
+    {
         let leading = &line[..line.len() - trimmed.len()];
         return format!(
             "{leading}{BOLD}{BRIGHT_MAGENTA}?{RESET}{MAGENTA}{}{RESET}",
@@ -55,10 +61,8 @@ fn highlight_standard(line: &str) -> String {
             if i < chars.len() && chars[i] == c {
                 i += 1;
             }
-            if c == '>' || c == '<' {
-                if i < chars.len() && chars[i] == '&' {
-                    i += 1;
-                }
+            if (c == '>' || c == '<') && i < chars.len() && chars[i] == '&' {
+                i += 1;
             }
             let op: String = chars[start..i].iter().collect();
             out.push_str(&format!("{BOLD}{YELLOW}{op}{RESET}"));
@@ -118,7 +122,9 @@ fn highlight_standard(line: &str) -> String {
                     i += 1;
                 }
             } else {
-                while i < chars.len() && (chars[i].is_alphanumeric() || matches!(chars[i], '_' | '?' | '$' | '@')) {
+                while i < chars.len()
+                    && (chars[i].is_alphanumeric() || matches!(chars[i], '_' | '?' | '$' | '@'))
+                {
                     i += 1;
                 }
             }
@@ -142,9 +148,28 @@ fn highlight_standard(line: &str) -> String {
             if is_first_stage {
                 first_cmd_word = word.clone();
             }
-            if matches!(word.as_str(), "if" | "then" | "elif" | "else" | "for" | "in" | "while" | "do" | "end" | "fi" | "done" | "fn" | "return" | "break" | "continue") {
+            if matches!(
+                word.as_str(),
+                "if" | "then"
+                    | "elif"
+                    | "else"
+                    | "for"
+                    | "in"
+                    | "while"
+                    | "do"
+                    | "end"
+                    | "fi"
+                    | "done"
+                    | "fn"
+                    | "return"
+                    | "break"
+                    | "continue"
+            ) {
                 out.push_str(&format!("{BOLD}{MAGENTA}{word}{RESET}"));
-            } else if matches!(word.as_str(), "sudo" | "rm" | "dd" | "mkfs" | "shutdown" | "reboot") {
+            } else if matches!(
+                word.as_str(),
+                "sudo" | "rm" | "dd" | "mkfs" | "shutdown" | "reboot"
+            ) {
                 out.push_str(&format!("{BOLD}{BRIGHT_RED}{word}{RESET}"));
             } else if is_builtin(&word) {
                 out.push_str(&format!("{BOLD}{BRIGHT_GREEN}{word}{RESET}"));
@@ -161,7 +186,10 @@ fn highlight_standard(line: &str) -> String {
             }
             expect_cmd = false;
         } else if word.starts_with('-') {
-            if first_cmd_word == "rm" && (word.contains('r') || word.contains('R')) && word.contains('f') {
+            if first_cmd_word == "rm"
+                && (word.contains('r') || word.contains('R'))
+                && word.contains('f')
+            {
                 out.push_str(&format!("{BOLD}{BRIGHT_RED}{word}{RESET}"));
             } else {
                 out.push_str(&format!("{BRIGHT_BLUE}{word}{RESET}"));

@@ -87,7 +87,11 @@ fn write_exec(path: &Path, body: &str) {
 }
 
 fn node_path() -> Option<String> {
-    let out = Command::new("sh").arg("-c").arg("command -v node").output().ok()?;
+    let out = Command::new("sh")
+        .arg("-c")
+        .arg("command -v node")
+        .output()
+        .ok()?;
     let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if p.is_empty() {
         None
@@ -170,10 +174,15 @@ fn healthy() -> Value {
 impl Rig {
     fn new(tag: &str) -> Rig {
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("ish-mongodb-{tag}-{}-{n}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("ish-mongodb-{tag}-{}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("data")).unwrap();
-        fs::write(dir.join("mongod.conf"), CONF.replace("DIR", &dir.display().to_string())).unwrap();
+        fs::write(
+            dir.join("mongod.conf"),
+            CONF.replace("DIR", &dir.display().to_string()),
+        )
+        .unwrap();
         fs::write(dir.join("mongod.log"), "").unwrap();
         write_exec(&dir.join("mongod"), STUB_MONGOD);
         write_exec(&dir.join("mongodump"), STUB_DUMP);
@@ -182,7 +191,10 @@ impl Rig {
         if have_node {
             write_exec(
                 &dir.join("mongosh"),
-                &format!("#!/bin/sh\nexec node '{}/tests/fixtures/mongodb/fake-mongosh.js' \"$@\"\n", env!("CARGO_MANIFEST_DIR")),
+                &format!(
+                    "#!/bin/sh\nexec node '{}/tests/fixtures/mongodb/fake-mongosh.js' \"$@\"\n",
+                    env!("CARGO_MANIFEST_DIR")
+                ),
             );
         }
         let rig = Rig { dir, have_node };
@@ -246,10 +258,19 @@ impl Rig {
         for (k, v) in extra {
             cmd.env(k, v);
         }
-        let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
         child.stdin.take().unwrap().write_all(stdin.as_bytes()).ok();
         let out = child.wait_with_output().unwrap();
-        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
         (text, out.status.code().unwrap_or(-1))
     }
 
@@ -275,7 +296,11 @@ fn parse_json(out: &str) -> Value {
     if let Ok(v) = serde_json::from_str::<Value>(out.trim()) {
         return v;
     }
-    let line = out.lines().rev().find(|l| l.trim_start().starts_with('{') || l.trim_start().starts_with('[')).unwrap_or_else(|| panic!("no JSON in:\n{out}"));
+    let line = out
+        .lines()
+        .rev()
+        .find(|l| l.trim_start().starts_with('{') || l.trim_start().starts_with('['))
+        .unwrap_or_else(|| panic!("no JSON in:\n{out}"));
     serde_json::from_str(line).unwrap_or_else(|e| panic!("bad JSON ({e}) in:\n{out}"))
 }
 
@@ -286,7 +311,16 @@ fn help_and_unknown_command() {
     let rig = Rig::new("help");
     let (out, rc) = rig.run("mdb help");
     assert_eq!(rc, 0, "{out}");
-    for word in ["mdb start", "mdb health", "mdb perf", "mdb slow", "mdb repl", "mdb indexes", "mdb backup", "mdb config"] {
+    for word in [
+        "mdb start",
+        "mdb health",
+        "mdb perf",
+        "mdb slow",
+        "mdb repl",
+        "mdb indexes",
+        "mdb backup",
+        "mdb config",
+    ] {
         assert!(out.contains(word), "help lacks {word}:\n{out}");
     }
     let (out, rc) = rig.run("mdb frobnicate");
@@ -300,7 +334,10 @@ fn command_name_does_not_shadow_mongo_binaries() {
     let (out, _) = rig.run("module info mongodb");
     assert!(out.contains("mdb"), "{out}");
     for name in ["mongod", "mongo", "mongosh"] {
-        assert!(!out.lines().any(|l| l.trim() == name), "module defines {name}:\n{out}");
+        assert!(
+            !out.lines().any(|l| l.trim() == name),
+            "module defines {name}:\n{out}"
+        );
     }
 }
 
@@ -311,11 +348,24 @@ fn check_accepts_and_rejects_configuration() {
     let rig = Rig::new("check");
     let (out, rc) = rig.run("mdb check");
     assert_eq!(rc, 0, "{out}");
-    assert!(out.contains("mongod accepts the configuration") && out.contains("configuration ok"), "{out}");
-    fs::write(rig.conf(), format!("{}\nBROKEN: 1\n", CONF.replace("DIR", &rig.dir.display().to_string()))).unwrap();
+    assert!(
+        out.contains("mongod accepts the configuration") && out.contains("configuration ok"),
+        "{out}"
+    );
+    fs::write(
+        rig.conf(),
+        format!(
+            "{}\nBROKEN: 1\n",
+            CONF.replace("DIR", &rig.dir.display().to_string())
+        ),
+    )
+    .unwrap();
     let (out, rc) = rig.run("mdb check");
     assert_eq!(rc, 1, "{out}");
-    assert!(out.contains("[FAIL] mongod:") && out.contains("configuration has errors"), "{out}");
+    assert!(
+        out.contains("[FAIL] mongod:") && out.contains("configuration has errors"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -328,11 +378,19 @@ fn check_lints_the_file_itself() {
     fs::write(rig.conf(), "net:\n  port: abc\n  bindIp: 0.0.0.0\n").unwrap();
     let (out, rc) = rig.run("mdb check");
     assert_eq!(rc, 1);
-    assert!(out.contains("net.port is not a port number") && out.contains("bindIp is 0.0.0.0 but authentication is off"), "{out}");
+    assert!(
+        out.contains("net.port is not a port number")
+            && out.contains("bindIp is 0.0.0.0 but authentication is off"),
+        "{out}"
+    );
     let (out, _) = rig.run("mdb check --json");
     let v = parse_json(&out);
     assert_eq!(v["ok"], json!(false));
-    assert!(v["checks"].as_array().unwrap().iter().any(|c| c["level"] == "fail"));
+    assert!(v["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["level"] == "fail"));
 }
 
 #[test]
@@ -345,7 +403,10 @@ fn config_get_and_secrets_are_never_printed() {
     let (out, rc) = rig.run("mdb config get net.port\nmdb config show\nmdb check\nmdb config get net2.tls.certificateKeyFilePassword");
     assert!(out.contains("27017"), "{out}");
     assert!(!out.contains("hunter2"), "a secret leaked:\n{out}");
-    assert!(out.contains("<redacted>") && out.contains("refusing to print"), "{out}");
+    assert!(
+        out.contains("<redacted>") && out.contains("refusing to print"),
+        "{out}"
+    );
     assert_eq!(rc, 1);
     let (out, rc) = rig.run("mdb config set setParameter.tlsPassword abc");
     assert_eq!(rc, 1);
@@ -358,28 +419,47 @@ fn config_set_edits_in_place_inserts_and_dry_runs() {
     let before = rig.read("mongod.conf");
     let (out, rc) = rig.run("mdb config set net.port 27020 --dry-run");
     assert_eq!(rc, 0, "{out}");
-    assert!(out.contains("port: 27020") && out.contains("would run: configuration check"), "{out}");
+    assert!(
+        out.contains("port: 27020") && out.contains("would run: configuration check"),
+        "{out}"
+    );
     assert_eq!(rig.read("mongod.conf"), before, "dry run changed the file");
 
     let (out, rc) = rig.run("mdb config set net.port 27020");
     assert_eq!(rc, 0, "{out}");
-    assert!(out.contains("net.port set to 27020") && out.contains("config ok"), "{out}");
+    assert!(
+        out.contains("net.port set to 27020") && out.contains("config ok"),
+        "{out}"
+    );
     let now = rig.read("mongod.conf");
-    assert!(now.contains("  port: 27020") && !now.contains("27017"), "{now}");
-    assert!(now.contains("security:\n  authorization: enabled"), "other sections untouched:\n{now}");
+    assert!(
+        now.contains("  port: 27020") && !now.contains("27017"),
+        "{now}"
+    );
+    assert!(
+        now.contains("security:\n  authorization: enabled"),
+        "other sections untouched:\n{now}"
+    );
 
     // a key under sections that do not exist yet creates them, at the right depth
     let (out, rc) = rig.run("mdb config set storage.wiredTiger.engineConfig.cacheSizeGB 2");
     assert_eq!(rc, 0, "{out}");
     let now = rig.read("mongod.conf");
-    assert!(now.contains("storage:\n  dbPath:") && now.contains("  wiredTiger:\n    engineConfig:\n      cacheSizeGB: 2"), "{now}");
+    assert!(
+        now.contains("storage:\n  dbPath:")
+            && now.contains("  wiredTiger:\n    engineConfig:\n      cacheSizeGB: 2"),
+        "{now}"
+    );
     let (out, _) = rig.run("mdb config get storage.wiredTiger.engineConfig.cacheSizeGB");
     assert_eq!(out.trim(), "2");
 
     // a brand new top-level section goes at the end
     let (_, rc) = rig.run("mdb config set operationProfiling.slowOpThresholdMs 50");
     assert_eq!(rc, 0);
-    assert!(rig.read("mongod.conf").trim_end().ends_with("operationProfiling:\n  slowOpThresholdMs: 50"));
+    assert!(rig
+        .read("mongod.conf")
+        .trim_end()
+        .ends_with("operationProfiling:\n  slowOpThresholdMs: 50"));
 
     // it also validated the result with the stub mongod
     assert!(rig.read("calls.log").contains("--outputConfig"));
@@ -391,11 +471,24 @@ fn config_set_rolls_back_a_change_that_fails_the_check_and_can_restore() {
     let before = rig.read("mongod.conf");
     let (out, rc) = rig.run("mdb config set storage.dbPath /does/not/exist");
     assert_eq!(rc, 1, "{out}");
-    assert!(out.contains("storage.dbPath /does/not/exist does not exist") && out.contains("restoring the previous file"), "{out}");
-    assert_eq!(rig.read("mongod.conf"), before, "the bad change was not rolled back");
+    assert!(
+        out.contains("storage.dbPath /does/not/exist does not exist")
+            && out.contains("restoring the previous file"),
+        "{out}"
+    );
+    assert_eq!(
+        rig.read("mongod.conf"),
+        before,
+        "the bad change was not rolled back"
+    );
 
     // validation of keys and values
-    for bad in ["mdb config set net.port", "mdb config set 1bad x", "mdb config set net.bindIp 'a b'", "mdb config set net.bindIp 'x;y'"] {
+    for bad in [
+        "mdb config set net.port",
+        "mdb config set 1bad x",
+        "mdb config set net.bindIp 'a b'",
+        "mdb config set net.bindIp 'x;y'",
+    ] {
         let (out, rc) = rig.run(bad);
         assert_eq!(rc, 1, "{bad}: {out}");
     }
@@ -420,7 +513,10 @@ fn config_set_fires_a_hook() {
         m = marker.display()
     ));
     assert_eq!(rc, 0, "{out}");
-    assert_eq!(fs::read_to_string(&marker).unwrap().trim(), "mdb:config net.port 27040");
+    assert_eq!(
+        fs::read_to_string(&marker).unwrap().trim(),
+        "mdb:config net.port 27040"
+    );
 }
 
 // --------------------------------------------------------------- service ----
@@ -434,8 +530,14 @@ fn start_stop_restart_status_cycle() {
 
     let (out, rc) = rig.run("mdb start --dry-run");
     assert_eq!(rc, 0, "{out}");
-    assert!(out.contains("would run:") && out.contains("--fork"), "{out}");
-    assert!(!rig.dir.join("mongod.pid").exists(), "dry run started mongod");
+    assert!(
+        out.contains("would run:") && out.contains("--fork"),
+        "{out}"
+    );
+    assert!(
+        !rig.dir.join("mongod.pid").exists(),
+        "dry run started mongod"
+    );
 
     let (out, rc) = rig.run("mdb start");
     assert_eq!(rc, 0, "{out}");
@@ -446,7 +548,10 @@ fn start_stop_restart_status_cycle() {
 
     let (out, rc) = rig.run("mdb status");
     assert_eq!(rc, 0, "{out}");
-    assert!(out.contains("running (pid ") && out.contains("config:       ok"), "{out}");
+    assert!(
+        out.contains("running (pid ") && out.contains("config:       ok"),
+        "{out}"
+    );
 
     let (out, rc) = rig.run("mdb restart --dry-run");
     assert_eq!(rc, 0, "{out}");
@@ -454,7 +559,11 @@ fn start_stop_restart_status_cycle() {
     let (out, rc) = rig.run("mdb restart");
     assert_eq!(rc, 0, "{out}");
     assert!(out.contains("mongod restarted"), "{out}");
-    assert_ne!(rig.read("mongod.pid").trim(), pid1, "restart did not start a new process");
+    assert_ne!(
+        rig.read("mongod.pid").trim(),
+        pid1,
+        "restart did not start a new process"
+    );
 
     let (out, rc) = rig.run("mdb stop");
     assert_eq!(rc, 0, "{out}");
@@ -469,11 +578,22 @@ fn start_and_restart_refuse_a_broken_config() {
     let (_, rc) = rig.run("mdb start");
     assert_eq!(rc, 0);
     let pid = rig.read("mongod.pid");
-    fs::write(rig.conf(), format!("{}\nBROKEN: 1\n", CONF.replace("DIR", &rig.dir.display().to_string()))).unwrap();
+    fs::write(
+        rig.conf(),
+        format!(
+            "{}\nBROKEN: 1\n",
+            CONF.replace("DIR", &rig.dir.display().to_string())
+        ),
+    )
+    .unwrap();
     let (out, rc) = rig.run("mdb restart");
     assert_eq!(rc, 1, "{out}");
     assert!(out.contains("not touching the server"), "{out}");
-    assert_eq!(rig.read("mongod.pid"), pid, "a running server was restarted with a broken config");
+    assert_eq!(
+        rig.read("mongod.pid"),
+        pid,
+        "a running server was restarted with a broken config"
+    );
     let (out, rc) = rig.run("mdb stop");
     assert_eq!(rc, 0, "stop needs no valid config: {out}");
 }
@@ -487,7 +607,10 @@ fn service_commands_fire_hook_events() {
         l = log.display()
     ));
     assert_eq!(rc, 0, "{out}");
-    assert_eq!(fs::read_to_string(&log).unwrap(), "mdb:started\nmdb:restarted\nmdb:stopped\n");
+    assert_eq!(
+        fs::read_to_string(&log).unwrap(),
+        "mdb:started\nmdb:restarted\nmdb:stopped\n"
+    );
 }
 
 #[test]
@@ -496,12 +619,18 @@ fn stopping_a_replica_set_primary_asks_first() {
     if !rig.need_node() {
         return;
     }
-    rig.edit_db(|v| v["answers"]["hello"] = json!({"setName": "rs0", "isWritablePrimary": true, "hosts": ["a:1", "b:1", "c:1"]}));
+    rig.edit_db(|v| {
+        v["answers"]["hello"] =
+            json!({"setName": "rs0", "isWritablePrimary": true, "hosts": ["a:1", "b:1", "c:1"]})
+    });
     let (_, rc) = rig.run("mdb start");
     assert_eq!(rc, 0);
     let (out, rc) = rig.run("mdb stop");
     assert_eq!(rc, 1, "{out}");
-    assert!(out.contains("PRIMARY of a 3-member replica set") && out.contains("not done"), "{out}");
+    assert!(
+        out.contains("PRIMARY of a 3-member replica set") && out.contains("not done"),
+        "{out}"
+    );
     assert!(rig.dir.join("mongod.pid").exists());
     let (out, rc) = rig.run_with("mdb restart --dry-run\nmdb stop", "y\n", &[]);
     assert_eq!(rc, 0, "{out}");
@@ -521,8 +650,16 @@ fn status_shows_the_database_and_json() {
     rig.run("mdb start");
     let (out, rc) = rig.run("mdb status");
     assert_eq!(rc, 0, "{out}");
-    assert!(out.contains("version:      7.0.5 (mongod, wiredTiger)") && out.contains("role:         standalone"), "{out}");
-    assert!(out.contains("connections:  40 open, 960 available") && out.contains("cache 1.9 GB of 7.5 GB"), "{out}");
+    assert!(
+        out.contains("version:      7.0.5 (mongod, wiredTiger)")
+            && out.contains("role:         standalone"),
+        "{out}"
+    );
+    assert!(
+        out.contains("connections:  40 open, 960 available")
+            && out.contains("cache 1.9 GB of 7.5 GB"),
+        "{out}"
+    );
     let (out, rc) = rig.run("mdb status --json");
     assert_eq!(rc, 0);
     let v = parse_json(&out);
@@ -541,8 +678,15 @@ fn status_explains_an_unreachable_or_unauthenticated_database() {
     rig.edit_db(|v| v["auth"] = json!({"user": "root", "password": "p4ss-w0rd"}));
     rig.run("mdb start");
     let (out, _) = rig.run("mdb status");
-    assert!(out.contains("not reachable") && out.contains("requires authentication"), "{out}");
-    let (out, rc) = rig.run_with("mdb status", "", &[("MDB_USER", "root"), ("MDB_PASSWORD", "p4ss-w0rd")]);
+    assert!(
+        out.contains("not reachable") && out.contains("requires authentication"),
+        "{out}"
+    );
+    let (out, rc) = rig.run_with(
+        "mdb status",
+        "",
+        &[("MDB_USER", "root"), ("MDB_PASSWORD", "p4ss-w0rd")],
+    );
     assert_eq!(rc, 0, "{out}");
     assert!(out.contains("version:      7.0.5"), "{out}");
 }
@@ -556,8 +700,15 @@ fn health_reports_a_healthy_server() {
     rig.run("mdb start");
     let (out, rc) = rig.run("mdb health");
     assert_eq!(rc, 0, "{out}");
-    assert!(out.contains("MongoDB is healthy (") && out.contains("0 warnings, 0 failures"), "{out}");
-    assert!(out.contains("[ ok ] connections 40 of 1000 used (4%)") && out.contains("data disk 40% used"), "{out}");
+    assert!(
+        out.contains("MongoDB is healthy (") && out.contains("0 warnings, 0 failures"),
+        "{out}"
+    );
+    assert!(
+        out.contains("[ ok ] connections 40 of 1000 used (4%)")
+            && out.contains("data disk 40% used"),
+        "{out}"
+    );
     let (out, rc) = rig.run("mdb health --json");
     assert_eq!(rc, 0);
     let v = parse_json(&out);
@@ -579,7 +730,12 @@ fn health_flags_problems_and_sets_the_exit_status() {
     });
     let (out, rc) = rig.run("mdb health");
     assert_eq!(rc, 0, "{out}");
-    assert!(out.contains("restarted recently") && out.contains("12 operations queued for locks") && out.contains("healthy, with warnings"), "{out}");
+    assert!(
+        out.contains("restarted recently")
+            && out.contains("12 operations queued for locks")
+            && out.contains("healthy, with warnings"),
+        "{out}"
+    );
     let (_, rc) = rig.run("mdb health --strict");
     assert_eq!(rc, 1);
 
@@ -616,7 +772,10 @@ fn health_still_reports_local_findings_when_the_database_is_down() {
     rig.edit_db(|v| v["connect_error"] = json!("connect ECONNREFUSED 127.0.0.1:27017"));
     let (out, rc) = rig.run("mdb health");
     assert_eq!(rc, 2, "{out}");
-    assert!(out.contains("mongod is not running") && out.contains("cannot connect to the database"), "{out}");
+    assert!(
+        out.contains("mongod is not running") && out.contains("cannot connect to the database"),
+        "{out}"
+    );
     // and without mongosh at all
     let (out, rc) = rig.run_with("mdb health", "", &[("MDB_SHELL", "/no/such/mongosh")]);
     assert_eq!(rc, 2, "{out}");
@@ -631,9 +790,18 @@ fn perf_computes_rates_from_two_samples() {
     }
     let (out, rc) = rig.run("mdb perf");
     assert_eq!(rc, 0, "{out}");
-    assert!(out.contains("insert 10   query 50   update 0   delete 0   getmore 0   command 100"), "{out}");
-    assert!(out.contains("connections:  40 open, 960 available") && out.contains("hit ratio 99.8%"), "{out}");
-    assert!(out.contains("reads 1 ms") && out.contains("writes 2 ms"), "{out}");
+    assert!(
+        out.contains("insert 10   query 50   update 0   delete 0   getmore 0   command 100"),
+        "{out}"
+    );
+    assert!(
+        out.contains("connections:  40 open, 960 available") && out.contains("hit ratio 99.8%"),
+        "{out}"
+    );
+    assert!(
+        out.contains("reads 1 ms") && out.contains("writes 2 ms"),
+        "{out}"
+    );
     let (out, _) = rig.run("mdb perf --json");
     let v = parse_json(&out);
     assert_eq!(v["ops_per_sec"]["query"].as_f64(), Some(50.0));
@@ -649,9 +817,18 @@ fn ops_hides_internal_ops_and_never_shows_query_documents() {
     }
     let (out, rc) = rig.run("mdb ops");
     assert_eq!(rc, 0, "{out}");
-    assert!(out.contains("shop.orders") && out.contains("COLLSCAN") && out.contains("waiting-lock"), "{out}");
-    assert!(!out.contains("SECRET-VALUE-123"), "an operation's query leaked:\n{out}");
-    assert!(!out.contains("rsSync") && !out.contains("admin.$cmd"), "internal ops shown:\n{out}");
+    assert!(
+        out.contains("shop.orders") && out.contains("COLLSCAN") && out.contains("waiting-lock"),
+        "{out}"
+    );
+    assert!(
+        !out.contains("SECRET-VALUE-123"),
+        "an operation's query leaked:\n{out}"
+    );
+    assert!(
+        !out.contains("rsSync") && !out.contains("admin.$cmd"),
+        "internal ops shown:\n{out}"
+    );
     let first = out.lines().position(|l| l.contains("101")).unwrap();
     let second = out.lines().position(|l| l.contains("102")).unwrap();
     assert!(first < second, "longest running first");
@@ -670,12 +847,21 @@ fn slow_reads_the_profiler_and_hides_commands() {
     }
     let (out, rc) = rig.run("mdb slow shop --ms 150");
     assert_eq!(rc, 0, "{out}");
-    assert!(out.contains("850") && out.contains("shop.orders") && out.contains("COLLSCAN"), "{out}");
-    assert!(out.contains("never shown") && !out.contains("SECRET-VALUE-123"), "{out}");
+    assert!(
+        out.contains("850") && out.contains("shop.orders") && out.contains("COLLSCAN"),
+        "{out}"
+    );
+    assert!(
+        out.contains("never shown") && !out.contains("SECRET-VALUE-123"),
+        "{out}"
+    );
     // profiling off: says how to turn it on
     rig.edit_db(|v| v["answers"]["shop.profile"] = json!({"was": 0, "slowms": 100}));
     let (out, _) = rig.run("mdb slow shop");
-    assert!(out.contains("profiling is off for: shop") && out.contains("mdb profile DB slow 100"), "{out}");
+    assert!(
+        out.contains("profiling is off for: shop") && out.contains("mdb profile DB slow 100"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -692,8 +878,17 @@ fn slow_falls_back_to_the_log_when_the_profiler_is_off() {
         ]});
     });
     let (out, _) = rig.run("mdb slow shop");
-    assert!(out.contains("777") && out.contains("shop.orders") && out.contains("300") && out.contains("shop.carts"), "{out}");
-    assert!(out.contains("server log") && !out.contains("SECRET-VALUE-123"), "{out}");
+    assert!(
+        out.contains("777")
+            && out.contains("shop.orders")
+            && out.contains("300")
+            && out.contains("shop.carts"),
+        "{out}"
+    );
+    assert!(
+        out.contains("server log") && !out.contains("SECRET-VALUE-123"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -704,13 +899,32 @@ fn memory_connections_and_locks() {
     }
     let (out, rc) = rig.run("mdb memory");
     assert_eq!(rc, 0, "{out}");
-    assert!(out.contains("8 cores, 16000 MB RAM") && out.contains("900 MB resident") && out.contains("dirty"), "{out}");
+    assert!(
+        out.contains("8 cores, 16000 MB RAM")
+            && out.contains("900 MB resident")
+            && out.contains("dirty"),
+        "{out}"
+    );
     let (out, _) = rig.run("mdb connections");
-    assert!(out.contains("open: 40") && out.contains("10.0.0.5") && out.contains("web"), "{out}");
-    assert!(!out.contains("127.0.0.1"), "our own connection counted:\n{out}");
+    assert!(
+        out.contains("open: 40") && out.contains("10.0.0.5") && out.contains("web"),
+        "{out}"
+    );
+    assert!(
+        !out.contains("127.0.0.1"),
+        "our own connection counted:\n{out}"
+    );
     let (out, _) = rig.run("mdb locks");
-    assert!(out.contains("Global") && out.contains("5%") || out.contains("4.8%") || out.contains("WAIT%"), "{out}");
-    assert!(out.contains("operations waiting for a lock") && out.contains("shop.carts"), "{out}");
+    assert!(
+        out.contains("Global") && out.contains("5%")
+            || out.contains("4.8%")
+            || out.contains("WAIT%"),
+        "{out}"
+    );
+    assert!(
+        out.contains("operations waiting for a lock") && out.contains("shop.carts"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -730,7 +944,14 @@ fn replication_status() {
     });
     let (out, rc) = rig.run("mdb repl");
     assert_eq!(rc, 0, "{out}");
-    assert!(out.contains("replica set rs0") && out.contains("PRIMARY") && out.contains("5s") && out.contains("syncing") || out.contains("a:1"), "{out}");
+    assert!(
+        out.contains("replica set rs0")
+            && out.contains("PRIMARY")
+            && out.contains("5s")
+            && out.contains("syncing")
+            || out.contains("a:1"),
+        "{out}"
+    );
     assert!(out.contains("oplog: window"), "{out}");
     let (out, _) = rig.run("mdb repl --json");
     let v = parse_json(&out);
@@ -744,7 +965,10 @@ fn sizes_and_indexes() {
         return;
     }
     let (out, _) = rig.run("mdb dbs");
-    assert!(out.contains("shop") && out.contains("total on disk: 6.7 MB"), "{out}");
+    assert!(
+        out.contains("shop") && out.contains("total on disk: 6.7 MB"),
+        "{out}"
+    );
     let (out, _) = rig.run("mdb colls shop");
     let orders = out.lines().position(|l| l.starts_with("orders")).unwrap();
     let carts = out.lines().position(|l| l.starts_with("carts")).unwrap();
@@ -757,10 +981,28 @@ fn sizes_and_indexes() {
 
     let (out, _) = rig.run("mdb indexes shop orders");
     let c1 = out.lines().find(|l| l.contains(" c_1 ")).unwrap();
-    assert!(c1.contains("UNUSED") && c1.contains("PREFIX-OF-ANOTHER"), "{out}");
-    assert!(!out.lines().find(|l| l.contains("c_1_n_1")).unwrap().contains("UNUSED"), "{out}");
-    assert!(!out.lines().find(|l| l.contains("_id_")).unwrap().contains("UNUSED"), "{out}");
-    assert!(out.contains("1 unused, 1 index(es) that are a prefix"), "{out}");
+    assert!(
+        c1.contains("UNUSED") && c1.contains("PREFIX-OF-ANOTHER"),
+        "{out}"
+    );
+    assert!(
+        !out.lines()
+            .find(|l| l.contains("c_1_n_1"))
+            .unwrap()
+            .contains("UNUSED"),
+        "{out}"
+    );
+    assert!(
+        !out.lines()
+            .find(|l| l.contains("_id_"))
+            .unwrap()
+            .contains("UNUSED"),
+        "{out}"
+    );
+    assert!(
+        out.contains("1 unused, 1 index(es) that are a prefix"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -771,11 +1013,17 @@ fn users_roles_and_options_never_print_credentials() {
     }
     let (out, rc) = rig.run("mdb users\nmdb users --json\nmdb roles\nmdb opts\nmdb opts --json");
     assert_eq!(rc, 0, "{out}");
-    assert!(out.contains("root") && out.contains("root@admin") && out.contains("appRW"), "{out}");
+    assert!(
+        out.contains("root") && out.contains("root@admin") && out.contains("appRW"),
+        "{out}"
+    );
     for secret in ["STOREDKEY-SECRET", "SERVERKEY-SECRET", "hunter2"] {
         assert!(!out.contains(secret), "{secret} leaked:\n{out}");
     }
-    assert!(out.contains("net2.tls.certificateKeyFilePassword = <redacted>"), "{out}");
+    assert!(
+        out.contains("net2.tls.certificateKeyFilePassword = <redacted>"),
+        "{out}"
+    );
 }
 
 // ------------------------------------------------------------ the actions ----
@@ -789,16 +1037,25 @@ fn killop_and_profile_confirm_and_dry_run() {
     let (out, rc) = rig.run("mdb killop 101 --dry-run");
     assert_eq!(rc, 0);
     assert!(out.contains("would run: killOp 101"), "{out}");
-    assert!(!rig.read("mongosh.log").contains("killOp"), "dry run reached the server");
+    assert!(
+        !rig.read("mongosh.log").contains("killOp"),
+        "dry run reached the server"
+    );
 
     let (out, rc) = rig.run("mdb killop 101");
     assert_eq!(rc, 1, "no answer means no: {out}");
-    assert!(out.contains("not killed") && !rig.read("mongosh.log").contains("\"action\":\"killOp\""), "{out}");
+    assert!(
+        out.contains("not killed") && !rig.read("mongosh.log").contains("\"action\":\"killOp\""),
+        "{out}"
+    );
 
     let (out, rc) = rig.run("mdb killop 101 --yes");
     assert_eq!(rc, 0, "{out}");
     assert!(out.contains("kill operation 101"), "{out}");
-    assert!(rig.read("mongosh.log").contains("\"action\":\"killOp\""), "killOp never sent");
+    assert!(
+        rig.read("mongosh.log").contains("\"action\":\"killOp\""),
+        "killOp never sent"
+    );
     let (out, rc) = rig.run("mdb killop 'a;b' --yes");
     assert_eq!(rc, 1);
     assert!(out.contains("not an operation id"), "{out}");
@@ -812,7 +1069,9 @@ fn killop_and_profile_confirm_and_dry_run() {
     assert!(out.contains("profiling not changed"), "{out}");
     let (_, rc) = rig.run("mdb profile shop slow 50");
     assert_eq!(rc, 0);
-    assert!(rig.read("mongosh.log").contains("\"command\":{\"profile\":1,\"slowms\":50}"));
+    assert!(rig
+        .read("mongosh.log")
+        .contains("\"command\":{\"profile\":1,\"slowms\":50}"));
     let (_, rc) = rig.run("mdb profile shop bogus");
     assert_eq!(rc, 1);
 }
@@ -832,26 +1091,56 @@ fn passwords_never_reach_a_command_line_or_the_output() {
     let env = [("MDB_USER", "root"), ("MDB_PASSWORD", "Pa$$w0rd-SECRET")];
     let (out, rc) = rig.run_with("mdb dbs\nmdb users\nmdb perf\nmdb health", "", &env);
     assert!(!out.contains("Pa$$w0rd-SECRET"), "{out}");
-    assert!(out.contains("shop"), "login should have worked (rc={rc}):\n{out}");
+    assert!(
+        out.contains("shop"),
+        "login should have worked (rc={rc}):\n{out}"
+    );
     let log = rig.read("mongosh.log");
-    assert!(!log.contains("Pa$$w0rd-SECRET"), "the password reached mongosh's command line or URI:\n{log}");
+    assert!(
+        !log.contains("Pa$$w0rd-SECRET"),
+        "the password reached mongosh's command line or URI:\n{log}"
+    );
     assert!(log.contains("\"auth\":\"root\""), "{log}");
 
     // a wrong password is reported without echoing it
-    let (out, rc) = rig.run_with("mdb dbs", "", &[("MDB_USER", "root"), ("MDB_PASSWORD", "wrong-SECRET")]);
+    let (out, rc) = rig.run_with(
+        "mdb dbs",
+        "",
+        &[("MDB_USER", "root"), ("MDB_PASSWORD", "wrong-SECRET")],
+    );
     assert_eq!(rc, 3, "{out}");
-    assert!(out.contains("Authentication failed") && !out.contains("wrong-SECRET"), "{out}");
+    assert!(
+        out.contains("Authentication failed") && !out.contains("wrong-SECRET"),
+        "{out}"
+    );
 
     // MDB_PASSWORD_FILE works
     fs::write(rig.dir.join("pw"), "Pa$$w0rd-SECRET\n").unwrap();
-    let (out, _) = rig.run_with("mdb dbs", "", &[("MDB_USER", "root"), ("MDB_PASSWORD_FILE", rig.dir.join("pw").to_str().unwrap())]);
+    let (out, _) = rig.run_with(
+        "mdb dbs",
+        "",
+        &[
+            ("MDB_USER", "root"),
+            ("MDB_PASSWORD_FILE", rig.dir.join("pw").to_str().unwrap()),
+        ],
+    );
     assert!(out.contains("shop"), "{out}");
 
     // credentials inside a URI are masked in error messages
     rig.edit_db(|v| v["connect_error"] = json!("could not connect to %URI%"));
-    let (out, rc) = rig.run_with("mdb dbs", "", &[("MDB_URI", "mongodb://root:UriPW-SECRET@db.example:27017/admin")]);
+    let (out, rc) = rig.run_with(
+        "mdb dbs",
+        "",
+        &[(
+            "MDB_URI",
+            "mongodb://root:UriPW-SECRET@db.example:27017/admin",
+        )],
+    );
     assert_eq!(rc, 3, "{out}");
-    assert!(out.contains("mongodb://***@db.example") && !out.contains("UriPW-SECRET"), "{out}");
+    assert!(
+        out.contains("mongodb://***@db.example") && !out.contains("UriPW-SECRET"),
+        "{out}"
+    );
 }
 
 // ------------------------------------------------------------- logs ----
@@ -861,22 +1150,42 @@ fn logs_tail_filter_and_summarize() {
     let rig = Rig::new("logs");
     let mut log = String::new();
     log.push_str("{\"t\":{},\"s\":\"I\",\"c\":\"NETWORK\",\"msg\":\"Connection accepted\"}\n");
-    log.push_str("{\"t\":{},\"s\":\"E\",\"c\":\"STORAGE\",\"msg\":\"WiredTiger error: disk full\"}\n");
-    log.push_str("{\"t\":{},\"s\":\"E\",\"c\":\"STORAGE\",\"msg\":\"WiredTiger error: disk full\"}\n");
-    log.push_str("{\"t\":{},\"s\":\"W\",\"c\":\"CONTROL\",\"msg\":\"Access control is not enabled\"}\n");
+    log.push_str(
+        "{\"t\":{},\"s\":\"E\",\"c\":\"STORAGE\",\"msg\":\"WiredTiger error: disk full\"}\n",
+    );
+    log.push_str(
+        "{\"t\":{},\"s\":\"E\",\"c\":\"STORAGE\",\"msg\":\"WiredTiger error: disk full\"}\n",
+    );
+    log.push_str(
+        "{\"t\":{},\"s\":\"W\",\"c\":\"CONTROL\",\"msg\":\"Access control is not enabled\"}\n",
+    );
     log.push_str("{\"t\":{},\"s\":\"I\",\"c\":\"COMMAND\",\"msg\":\"Slow query\",\"attr\":{\"ns\":\"shop.orders\"}}\n");
-    log.push_str("2026-12-22T10:00:00.000+0000 I ACCESS   [conn9] Authentication failed for user x\n");
+    log.push_str(
+        "2026-12-22T10:00:00.000+0000 I ACCESS   [conn9] Authentication failed for user x\n",
+    );
     fs::write(rig.dir.join("mongod.log"), log).unwrap();
     let (out, rc) = rig.run("mdb logs -n 2");
     assert_eq!(rc, 0, "{out}");
-    assert!(out.contains("Authentication failed") && !out.contains("Connection accepted"), "{out}");
+    assert!(
+        out.contains("Authentication failed") && !out.contains("Connection accepted"),
+        "{out}"
+    );
     let (out, _) = rig.run("mdb logs --errors");
     assert_eq!(out.matches("disk full").count(), 2, "{out}");
     assert!(!out.contains("Connection accepted"), "{out}");
     let (out, _) = rig.run("mdb logs --slow");
-    assert!(out.contains("Slow query") && !out.contains("disk full"), "{out}");
+    assert!(
+        out.contains("Slow query") && !out.contains("disk full"),
+        "{out}"
+    );
     let (out, _) = rig.run("mdb logs --summary");
-    assert!(out.contains("error 2") && out.contains("warning 1") && out.contains("slow queries 1") && out.contains("failed logins 1"), "{out}");
+    assert!(
+        out.contains("error 2")
+            && out.contains("warning 1")
+            && out.contains("slow queries 1")
+            && out.contains("failed logins 1"),
+        "{out}"
+    );
     assert!(out.contains("2  WiredTiger error: disk full"), "{out}");
     let (out, rc) = rig.run("mdb logs -n abc");
     assert_eq!(rc, 1);
@@ -889,11 +1198,18 @@ fn health_notices_errors_in_the_log() {
     if !rig.need_node() {
         return;
     }
-    fs::write(rig.dir.join("mongod.log"), "{\"s\":\"E\",\"msg\":\"boom\"}\n{\"s\":\"F\",\"msg\":\"bang\"}\n").unwrap();
+    fs::write(
+        rig.dir.join("mongod.log"),
+        "{\"s\":\"E\",\"msg\":\"boom\"}\n{\"s\":\"F\",\"msg\":\"bang\"}\n",
+    )
+    .unwrap();
     rig.run("mdb start");
     let (out, rc) = rig.run("mdb health");
     assert_eq!(rc, 2, "{out}");
-    assert!(out.contains("fatal entries in the last 500 log lines"), "{out}");
+    assert!(
+        out.contains("fatal entries in the last 500 log lines"),
+        "{out}"
+    );
 }
 
 // ----------------------------------------------------------- backups ----
@@ -901,21 +1217,47 @@ fn health_notices_errors_in_the_log() {
 #[test]
 fn backup_passes_the_password_through_a_private_file() {
     let rig = Rig::new("backup");
-    let env = [("MDB_USER", "root"), ("MDB_PASSWORD", "Pa$$w0rd-SECRET\"quote")];
+    let env = [
+        ("MDB_USER", "root"),
+        ("MDB_PASSWORD", "Pa$$w0rd-SECRET\"quote"),
+    ];
     let (out, rc) = rig.run("mdb backup --dry-run --gzip");
     assert_eq!(rc, 0, "{out}");
-    assert!(out.contains("would run: mongodump of all databases --gzip") && !rig.dir.join("backups").exists(), "{out}");
+    assert!(
+        out.contains("would run: mongodump of all databases --gzip")
+            && !rig.dir.join("backups").exists(),
+        "{out}"
+    );
 
     let (out, rc) = rig.run_with("mdb backup --db shop --gzip", "", &env);
     assert_eq!(rc, 0, "{out}");
-    assert!(out.contains("backup written to") && out.contains("-shop"), "{out}");
+    assert!(
+        out.contains("backup written to") && out.contains("-shop"),
+        "{out}"
+    );
     assert!(!out.contains("Pa$$w0rd-SECRET"), "{out}");
     let calls = rig.read("dump.log");
-    assert!(!calls.contains("Pa$$w0rd-SECRET"), "the password is on mongodump's command line:\n{calls}");
-    assert!(calls.contains("--username root") && calls.contains("--db shop") && calls.contains("--gzip") && calls.contains("--config "), "{calls}");
-    assert_eq!(rig.read("dump-cfg-content").trim(), "password: \"Pa$$w0rd-SECRET\\\"quote\"", "password file content");
+    assert!(
+        !calls.contains("Pa$$w0rd-SECRET"),
+        "the password is on mongodump's command line:\n{calls}"
+    );
+    assert!(
+        calls.contains("--username root")
+            && calls.contains("--db shop")
+            && calls.contains("--gzip")
+            && calls.contains("--config "),
+        "{calls}"
+    );
+    assert_eq!(
+        rig.read("dump-cfg-content").trim(),
+        "password: \"Pa$$w0rd-SECRET\\\"quote\"",
+        "password file content"
+    );
     let cfg = rig.read("dump-cfg-path");
-    assert!(!Path::new(cfg.trim()).exists(), "the temporary password file was left behind: {cfg}");
+    assert!(
+        !Path::new(cfg.trim()).exists(),
+        "the temporary password file was left behind: {cfg}"
+    );
 
     let (out, rc) = rig.run("mdb backups");
     assert_eq!(rc, 0, "{out}");
@@ -936,7 +1278,10 @@ fn restore_asks_and_drop_needs_a_typed_word() {
     let cmd = format!("mdb restore {}", src.display());
     let (out, rc) = rig.run(&cmd);
     assert_eq!(rc, 1, "no input means no: {out}");
-    assert!(out.contains("not restored") && !rig.dir.join("dump.log").exists(), "{out}");
+    assert!(
+        out.contains("not restored") && !rig.dir.join("dump.log").exists(),
+        "{out}"
+    );
     let (out, rc) = rig.run_with(&cmd, "y\n", &[]);
     assert_eq!(rc, 0, "{out}");
     assert!(rig.read("dump.log").contains(&src.display().to_string()));
@@ -945,7 +1290,10 @@ fn restore_asks_and_drop_needs_a_typed_word() {
     let (out, rc) = rig.run_with(&format!("{cmd} --drop --db shop"), "DROP\n", &[]);
     assert_eq!(rc, 0, "{out}");
     let calls = rig.read("dump.log");
-    assert!(calls.contains("--drop") && calls.contains("--nsInclude shop.*"), "{calls}");
+    assert!(
+        calls.contains("--drop") && calls.contains("--nsInclude shop.*"),
+        "{calls}"
+    );
     let (out, rc) = rig.run(&format!("{cmd} --drop --dry-run"));
     assert_eq!(rc, 0);
     assert!(out.contains("would be DROPPED"), "{out}");
@@ -978,7 +1326,11 @@ fn info_provider() {
 // -------------------------------------------------- a real mongod/mongosh ----
 
 fn which(name: &str) -> Option<String> {
-    let out = Command::new("sh").arg("-c").arg(format!("command -v {name}")).output().ok()?;
+    let out = Command::new("sh")
+        .arg("-c")
+        .arg(format!("command -v {name}"))
+        .output()
+        .ok()?;
     let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if p.is_empty() {
         None
@@ -1008,10 +1360,21 @@ fn real_server_smoke() {
                 eprintln!("skipped: mongod is not installed and MDB_TEST_PORT is not set");
                 return;
             };
-            let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+            let port = std::net::TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port();
             child = Some(
                 Command::new(mongod)
-                    .args(["--dbpath", dir.join("data").to_str().unwrap(), "--port", &port.to_string(), "--bind_ip", "127.0.0.1"])
+                    .args([
+                        "--dbpath",
+                        dir.join("data").to_str().unwrap(),
+                        "--port",
+                        &port.to_string(),
+                        "--bind_ip",
+                        "127.0.0.1",
+                    ])
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
                     .spawn()
@@ -1033,7 +1396,14 @@ fn real_server_smoke() {
             .stdin(Stdio::null())
             .output()
             .unwrap();
-        (format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)), out.status.code().unwrap_or(-1))
+        (
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+            out.status.code().unwrap_or(-1),
+        )
     };
     // wait for the server
     let mut up = false;

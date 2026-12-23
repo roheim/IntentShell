@@ -81,7 +81,10 @@ impl Rig {
         fs::create_dir_all(dir.join("logs")).unwrap();
         fs::write(
             dir.join("nginx.conf"),
-            format!("pid {d}/nginx.pid;\nevents {{}}\nhttp {{ include {d}/sites-enabled/*; }}\n", d = dir.display()),
+            format!(
+                "pid {d}/nginx.pid;\nevents {{}}\nhttp {{ include {d}/sites-enabled/*; }}\n",
+                d = dir.display()
+            ),
         )
         .unwrap();
         write_exec(&dir.join("nginx"), STUB_NGINX);
@@ -112,7 +115,11 @@ impl Rig {
             .stdin(std::process::Stdio::null())
             .output()
             .unwrap();
-        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
         (text, out.status.code().unwrap_or(-1))
     }
 
@@ -142,7 +149,14 @@ fn module_loads_and_help_lists_commands() {
     let rig = Rig::new("help");
     let (out, st) = rig.run("ngx help");
     assert_eq!(st, 0, "{out}");
-    for word in ["ngx add", "ngx health", "ngx cert get", "ngx ratelimit", "ngx lb", "--dry-run"] {
+    for word in [
+        "ngx add",
+        "ngx health",
+        "ngx cert get",
+        "ngx ratelimit",
+        "ngx lb",
+        "--dry-run",
+    ] {
         assert!(out.contains(word), "help should mention {word}: {out}");
     }
     let (out, _) = rig.run("ngx nonsense");
@@ -168,14 +182,23 @@ fn add_list_disable_enable_and_remove() {
     assert_eq!(st, 0, "{out}");
     assert!(out.contains("add example.com applied"), "{out}");
     let conf = rig.read("sites-available/example.com.conf");
-    assert!(conf.contains("server_name example.com www.example.com;"), "{conf}");
+    assert!(
+        conf.contains("server_name example.com www.example.com;"),
+        "{conf}"
+    );
     assert!(conf.contains("root /srv/www/example;"), "{conf}");
     assert!(rig.exists("sites-enabled/example.com.conf"));
 
     let (out, _) = rig.run("ngx list");
-    assert!(out.contains("example.com") && out.contains("static") && out.contains("enabled"), "{out}");
+    assert!(
+        out.contains("example.com") && out.contains("static") && out.contains("enabled"),
+        "{out}"
+    );
     let (out, _) = rig.run("ngx list --json");
-    assert!(out.contains("\"domain\":\"example.com\"") && out.contains("\"state\":\"enabled\""), "{out}");
+    assert!(
+        out.contains("\"domain\":\"example.com\"") && out.contains("\"state\":\"enabled\""),
+        "{out}"
+    );
 
     let (_, st) = rig.run("ngx add example.com --static /x");
     assert_ne!(st, 0, "adding an existing domain must fail");
@@ -228,14 +251,20 @@ fn a_config_nginx_rejects_is_rolled_back() {
     let (out, st) = rig.run("ngx add bad.example --static /srv/BROKEN");
     assert_ne!(st, 0, "{out}");
     assert!(out.contains("rolling back"), "{out}");
-    assert!(!rig.exists("sites-available/bad.example.conf"), "failed add must be undone");
+    assert!(
+        !rig.exists("sites-available/bad.example.conf"),
+        "failed add must be undone"
+    );
     assert!(!rig.exists("sites-enabled/bad.example.conf"));
 
     // A bad hand edit of an existing domain is restored too.
     assert_eq!(rig.run("ngx add good.example --static /srv/good").1, 0);
     let before = rig.read("sites-available/good.example.conf");
     fs::write(rig.dir.join("new.conf"), "server { BROKEN; }\n").unwrap();
-    let (out, st) = rig.run(&format!("ngx edit good.example --file {}/new.conf", rig.dir.display()));
+    let (out, st) = rig.run(&format!(
+        "ngx edit good.example --file {}/new.conf",
+        rig.dir.display()
+    ));
     assert_ne!(st, 0, "{out}");
     assert_eq!(rig.read("sites-available/good.example.conf"), before);
     assert!(rig.exists("sites-enabled/good.example.conf"));
@@ -244,12 +273,22 @@ fn a_config_nginx_rejects_is_rolled_back() {
 #[test]
 fn edit_with_structured_flags_and_file() {
     let rig = Rig::new("edit");
-    assert_eq!(rig.run("ngx add app.example --proxy http://127.0.0.1:3000").1, 0);
+    assert_eq!(
+        rig.run("ngx add app.example --proxy http://127.0.0.1:3000")
+            .1,
+        0
+    );
     let (out, st) = rig.run("ngx edit app.example --proxy http://127.0.0.1:4000 --www --port 8080");
     assert_eq!(st, 0, "{out}");
     let conf = rig.read("sites-available/app.example.conf");
-    assert!(conf.contains("proxy_pass http://127.0.0.1:4000;") && conf.contains("listen 8080;"), "{conf}");
-    assert!(conf.contains("server_name app.example www.app.example;"), "{conf}");
+    assert!(
+        conf.contains("proxy_pass http://127.0.0.1:4000;") && conf.contains("listen 8080;"),
+        "{conf}"
+    );
+    assert!(
+        conf.contains("server_name app.example www.app.example;"),
+        "{conf}"
+    );
 
     // --dry-run shows a diff and changes nothing
     let (out, st) = rig.run("ngx edit app.example --redirect https://example.org --dry-run");
@@ -258,8 +297,15 @@ fn edit_with_structured_flags_and_file() {
     assert_eq!(rig.read("sites-available/app.example.conf"), conf);
 
     // a whole-file replacement marks the domain as hand edited, so it is no longer regenerated
-    fs::write(rig.dir.join("mine.conf"), "server { listen 9000; server_name app.example; return 204; }\n").unwrap();
-    let (out, st) = rig.run(&format!("ngx edit app.example --file {}/mine.conf", rig.dir.display()));
+    fs::write(
+        rig.dir.join("mine.conf"),
+        "server { listen 9000; server_name app.example; return 204; }\n",
+    )
+    .unwrap();
+    let (out, st) = rig.run(&format!(
+        "ngx edit app.example --file {}/mine.conf",
+        rig.dir.display()
+    ));
     assert_eq!(st, 0, "{out}");
     let (out, st) = rig.run("ngx edit app.example --port 9001");
     assert_ne!(st, 0, "{out}");
@@ -288,7 +334,11 @@ fn service_commands_check_config_first() {
     assert!(out.contains("not touching the running server"), "{out}");
     let (_, st) = rig.run("ngx restart");
     assert_ne!(st, 0);
-    assert_eq!(rig.read("reloads.log").lines().count(), reloads, "no reload with a bad config");
+    assert_eq!(
+        rig.read("reloads.log").lines().count(),
+        reloads,
+        "no reload with a bad config"
+    );
     let (out, st) = rig.run("ngx test");
     assert_ne!(st, 0, "{out}");
 
@@ -313,50 +363,98 @@ fn changes_reload_a_running_server() {
 #[test]
 fn ratelimit_block_harden_and_lb() {
     let rig = Rig::new("features");
-    assert_eq!(rig.run("ngx add site.example --proxy http://127.0.0.1:3000").1, 0);
+    assert_eq!(
+        rig.run("ngx add site.example --proxy http://127.0.0.1:3000")
+            .1,
+        0
+    );
 
     let (out, st) = rig.run("ngx ratelimit site.example --rate 10r/s --burst 5");
     assert_eq!(st, 0, "{out}");
-    assert!(rig.read("ish-snippets/site.example/http-ratelimit.conf").contains("rate=10r/s"));
-    assert!(rig.read("ish-snippets/site.example/server-ratelimit.conf").contains("burst=5"));
+    assert!(rig
+        .read("ish-snippets/site.example/http-ratelimit.conf")
+        .contains("rate=10r/s"));
+    assert!(rig
+        .read("ish-snippets/site.example/server-ratelimit.conf")
+        .contains("burst=5"));
     assert_ne!(rig.run("ngx ratelimit site.example --rate fast").1, 0);
     assert_eq!(rig.run("ngx ratelimit site.example off").1, 0);
     assert!(!rig.exists("ish-snippets/site.example/server-ratelimit.conf"));
 
     assert_eq!(rig.run("ngx block 203.0.113.0/24 site.example").1, 0);
     assert_eq!(rig.run("ngx block 198.51.100.7").1, 0);
-    assert_eq!(rig.run("ngx block 198.51.100.7").1, 0, "blocking twice is harmless");
-    assert!(rig.read("ish-snippets/site.example/server-block.conf").contains("deny 203.0.113.0/24;"));
-    assert_eq!(rig.read("ish-snippets/_global/server-block.conf").matches("deny 198.51.100.7;").count(), 1);
+    assert_eq!(
+        rig.run("ngx block 198.51.100.7").1,
+        0,
+        "blocking twice is harmless"
+    );
+    assert!(rig
+        .read("ish-snippets/site.example/server-block.conf")
+        .contains("deny 203.0.113.0/24;"));
+    assert_eq!(
+        rig.read("ish-snippets/_global/server-block.conf")
+            .matches("deny 198.51.100.7;")
+            .count(),
+        1
+    );
     let (out, _) = rig.run("ngx blocklist site.example");
-    assert!(out.contains("198.51.100.7") && out.contains("203.0.113.0/24"), "{out}");
+    assert!(
+        out.contains("198.51.100.7") && out.contains("203.0.113.0/24"),
+        "{out}"
+    );
     assert_eq!(rig.run("ngx unblock 198.51.100.7").1, 0);
     assert!(!rig.exists("ish-snippets/_global/server-block.conf"));
 
     // the domain file includes the snippets, so they take effect without regenerating it
     let conf = rig.read("sites-available/site.example.conf");
-    assert!(conf.contains("ish-snippets/site.example/server-*.conf") && conf.contains("ish-snippets/_global/server-*.conf"), "{conf}");
+    assert!(
+        conf.contains("ish-snippets/site.example/server-*.conf")
+            && conf.contains("ish-snippets/_global/server-*.conf"),
+        "{conf}"
+    );
 
     let (out, _) = rig.run("ngx security site.example");
-    assert!(out.contains("[warn]") && out.contains("ngx harden"), "{out}");
+    assert!(
+        out.contains("[warn]") && out.contains("ngx harden"),
+        "{out}"
+    );
     assert_eq!(rig.run("ngx harden site.example").1, 0);
     let (out, _) = rig.run("ngx security site.example");
-    assert!(out.contains("server_tokens off") && out.contains("clickjacking protection header set"), "{out}");
-    assert!(rig.read("ish-snippets/site.example/server-hardening.conf").contains("server_tokens off;"));
+    assert!(
+        out.contains("server_tokens off") && out.contains("clickjacking protection header set"),
+        "{out}"
+    );
+    assert!(rig
+        .read("ish-snippets/site.example/server-hardening.conf")
+        .contains("server_tokens off;"));
 
     // proxy -> load balanced, keeping the other snippets
-    let (out, st) = rig.run("ngx lb site.example 10.0.0.1:8080,10.0.0.2:8080=3 --method least_conn");
+    let (out, st) =
+        rig.run("ngx lb site.example 10.0.0.1:8080,10.0.0.2:8080=3 --method least_conn");
     assert_eq!(st, 0, "{out}");
     let up = rig.read("ish-snippets/site.example/http-upstream.conf");
-    assert!(up.contains("upstream ngx_site_example") && up.contains("least_conn;") && up.contains("server 10.0.0.2:8080 weight=3"), "{up}");
-    assert!(rig.read("sites-available/site.example.conf").contains("proxy_pass http://ngx_site_example;"));
+    assert!(
+        up.contains("upstream ngx_site_example")
+            && up.contains("least_conn;")
+            && up.contains("server 10.0.0.2:8080 weight=3"),
+        "{up}"
+    );
+    assert!(rig
+        .read("sites-available/site.example.conf")
+        .contains("proxy_pass http://ngx_site_example;"));
     assert!(rig.exists("ish-snippets/site.example/server-hardening.conf"));
-    assert_ne!(rig.run("ngx lb site.example 10.0.0.1").1, 0, "servers need a port");
+    assert_ne!(
+        rig.run("ngx lb site.example 10.0.0.1").1,
+        0,
+        "servers need a port"
+    );
 
     // add with --lb in one go
     let (out, st) = rig.run("ngx add api.example --lb 10.0.0.1:80,10.0.0.2:80 --method ip_hash");
     assert_eq!(st, 0, "{out}");
-    assert!(rig.read("ish-snippets/api.example/http-upstream.conf").contains("ip_hash;"));
+    assert!(rig
+        .read("ish-snippets/api.example/http-upstream.conf")
+        .contains("ip_hash;"));
 }
 
 #[test]
@@ -364,7 +462,9 @@ fn redirect_template_and_aliases() {
     let rig = Rig::new("redirect");
     let (out, st) = rig.run("ngx add old.example --template redirect --to https://new.example/");
     assert_eq!(st, 0, "{out}");
-    assert!(rig.read("sites-available/old.example.conf").contains("return 301 https://new.example$request_uri;"));
+    assert!(rig
+        .read("sites-available/old.example.conf")
+        .contains("return 301 https://new.example$request_uri;"));
     assert!(rig.run("ngx sites").0.contains("old.example"));
     assert!(rig.run("ngx templates").0.contains("reverse proxy"));
 }
@@ -394,14 +494,25 @@ fn logs_tail_and_summary() {
     for _ in 0..3 {
         log += "10.0.0.9 - - [22/Dec/2026:10:00:01 +0000] \"GET /missing HTTP/1.1\" 404 162 \"-\" \"curl\"\n";
     }
-    log += "10.0.0.9 - - [22/Dec/2026:10:00:02 +0000] \"POST /api HTTP/1.1\" 502 150 \"-\" \"curl\"\n";
+    log +=
+        "10.0.0.9 - - [22/Dec/2026:10:00:02 +0000] \"POST /api HTTP/1.1\" 502 150 \"-\" \"curl\"\n";
     fs::write(rig.dir.join("logs/l.example.access.log"), log).unwrap();
-    fs::write(rig.dir.join("logs/l.example.error.log"), "2026/12/22 [error] boom\n").unwrap();
+    fs::write(
+        rig.dir.join("logs/l.example.error.log"),
+        "2026/12/22 [error] boom\n",
+    )
+    .unwrap();
 
     let (out, st) = rig.run("ngx logs l.example --summary");
     assert_eq!(st, 0, "{out}");
-    assert!(out.contains("total 10") && out.contains("4xx 3") && out.contains("5xx 1"), "{out}");
-    assert!(out.contains("404  /missing") && out.contains("502  /api") && out.contains("10.0.0.9"), "{out}");
+    assert!(
+        out.contains("total 10") && out.contains("4xx 3") && out.contains("5xx 1"),
+        "{out}"
+    );
+    assert!(
+        out.contains("404  /missing") && out.contains("502  /api") && out.contains("10.0.0.9"),
+        "{out}"
+    );
     let (out, _) = rig.run("ngx logs l.example -n 2");
     assert!(out.contains("/api") && !out.contains("/ok"), "{out}");
     assert!(rig.run("ngx logs l.example error").0.contains("boom"));
@@ -409,7 +520,12 @@ fn logs_tail_and_summary() {
 }
 
 fn have(cmd: &str) -> bool {
-    Command::new("sh").arg("-c").arg(format!("command -v {cmd}")).output().map(|o| o.status.success()).unwrap_or(false)
+    Command::new("sh")
+        .arg("-c")
+        .arg(format!("command -v {cmd}"))
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
 }
 
 #[test]
@@ -421,25 +537,46 @@ fn certbot_flow_enables_https_and_reports_expiry() {
     let rig = Rig::new("cert");
     assert_eq!(rig.run("ngx add secure.example --static /srv/s --www").1, 0);
     // certbot needs a running nginx
-    assert_ne!(rig.run("ngx cert get secure.example --email me@example.org").1, 0);
+    assert_ne!(
+        rig.run("ngx cert get secure.example --email me@example.org")
+            .1,
+        0
+    );
     assert_eq!(rig.run("ngx start").1, 0);
 
     let (out, st) = rig.run("ngx cert get secure.example --email me@example.org --dry-run");
     assert_eq!(st, 0, "{out}");
-    assert!(out.contains("would run:") && out.contains("--nginx") && out.contains("-d www.secure.example"), "{out}");
+    assert!(
+        out.contains("would run:")
+            && out.contains("--nginx")
+            && out.contains("-d www.secure.example"),
+        "{out}"
+    );
     assert!(!rig.exists("certbot.log"), "dry run must not call certbot");
 
     let (out, st) = rig.run("ngx cert get secure.example --email me@example.org");
     assert_eq!(st, 0, "{out}");
     let calls = rig.read("certbot.log");
-    assert!(calls.contains("certonly --nginx") && calls.contains("-m me@example.org"), "{calls}");
+    assert!(
+        calls.contains("certonly --nginx") && calls.contains("-m me@example.org"),
+        "{calls}"
+    );
     let conf = rig.read("sites-available/secure.example.conf");
-    assert!(conf.contains("listen 443 ssl;") && conf.contains("ssl_certificate "), "{conf}");
-    assert!(conf.contains("return 301 https://$host$request_uri;"), "http side redirects");
+    assert!(
+        conf.contains("listen 443 ssl;") && conf.contains("ssl_certificate "),
+        "{conf}"
+    );
+    assert!(
+        conf.contains("return 301 https://$host$request_uri;"),
+        "http side redirects"
+    );
     assert!(conf.contains("ssl_protocols TLSv1.2 TLSv1.3;"));
 
     let (out, _) = rig.run("ngx cert status");
-    assert!(out.contains("secure.example") && out.contains("79 days") || out.contains("80 days"), "{out}");
+    assert!(
+        out.contains("secure.example") && out.contains("79 days") || out.contains("80 days"),
+        "{out}"
+    );
     let (out, _) = rig.run("ngx list");
     assert!(out.contains("yes"), "{out}");
     let (out, _) = rig.run("ngx security secure.example");
@@ -448,7 +585,9 @@ fn certbot_flow_enables_https_and_reports_expiry() {
 
     // turning HTTPS off regenerates the plain config
     assert_eq!(rig.run("ngx ssl secure.example off").1, 0);
-    assert!(!rig.read("sites-available/secure.example.conf").contains("ssl_certificate "));
+    assert!(!rig
+        .read("sites-available/secure.example.conf")
+        .contains("ssl_certificate "));
     // ...and on again reuses the certificate
     assert_eq!(rig.run("ngx ssl secure.example on").1, 0);
 }
@@ -463,7 +602,18 @@ fn cert_expiry_shows_in_status_with_a_short_lived_certificate() {
     let cdir = rig.dir.join("certs/soon.example");
     fs::create_dir_all(&cdir).unwrap();
     let ok = Command::new("openssl")
-        .args(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "5", "-subj", "/CN=soon.example", "-keyout"])
+        .args([
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "5",
+            "-subj",
+            "/CN=soon.example",
+            "-keyout",
+        ])
         .arg(cdir.join("privkey.pem"))
         .arg("-out")
         .arg(cdir.join("fullchain.pem"))
@@ -493,10 +643,16 @@ fn info_provider_reports_facts() {
 /// Everything against a real nginx on a high port, when one is installed.
 #[test]
 fn real_nginx_serves_a_domain_and_passes_the_health_check() {
-    let nginx = ["/usr/sbin/nginx", "/usr/local/sbin/nginx", "/opt/homebrew/bin/nginx", "/usr/local/bin/nginx", "/usr/bin/nginx"]
-        .iter()
-        .find(|p| Path::new(p).exists())
-        .map(|p| p.to_string());
+    let nginx = [
+        "/usr/sbin/nginx",
+        "/usr/local/sbin/nginx",
+        "/opt/homebrew/bin/nginx",
+        "/usr/local/bin/nginx",
+        "/usr/bin/nginx",
+    ]
+    .iter()
+    .find(|p| Path::new(p).exists())
+    .map(|p| p.to_string());
     let Some(nginx) = nginx else {
         eprintln!("skipped: nginx not installed");
         return;
@@ -537,13 +693,25 @@ fn real_nginx_serves_a_domain_and_passes_the_health_check() {
             .stdin(std::process::Stdio::null())
             .output()
             .unwrap();
-        (format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)), out.status.code().unwrap_or(-1))
+        (
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+            out.status.code().unwrap_or(-1),
+        )
     };
-    let (out, st) = script(&format!("ngx add real.example --static {d}/www --port {port}\nngx start"));
+    let (out, st) = script(&format!(
+        "ngx add real.example --static {d}/www --port {port}\nngx start"
+    ));
     assert_eq!(st, 0, "{out}");
     let (out, st) = script("ngx health");
     assert_eq!(st, 0, "{out}");
-    assert!(out.contains(&format!("real.example: port {port} (http) answers 200")), "{out}");
+    assert!(
+        out.contains(&format!("real.example: port {port} (http) answers 200")),
+        "{out}"
+    );
     assert!(out.contains("nginx is healthy"), "{out}");
 
     // a real rejected config is rolled back and nginx keeps serving
