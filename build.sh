@@ -67,7 +67,7 @@ can_run() {
                 command -v lipo >/dev/null 2>&1 || { echo "lipo not found (install Xcode command line tools)"; return 1; }
             fi ;;
         modules-*)
-            [ -n "$(ls "$ROOT"/modules/*/module.ish 2>/dev/null)" ] || { echo "no modules under modules/"; return 1; }
+            [ -n "$(ls "$ROOT"/modules/*/module.ish "$ROOT"/modules/*/main.rs 2>/dev/null)" ] || { echo "no modules under modules/"; return 1; }
             case $1 in modules-macos) ;; *)
                 command -v docker >/dev/null 2>&1 || { echo "needs docker"; return 1; } ;;
             esac ;;
@@ -159,6 +159,8 @@ build_arch() {
 }
 
 build_modules() {
+    # native modules are Rust binaries: build them first (the packager reads their manifests)
+    (cd "$ROOT" && cargo build --release --bins) || return 1
     OUT=$DIST/modules/${1#modules-} "$ROOT/packaging/modules/build-modules.sh" --format "${1#modules-}" || return 1
     ARTIFACT="$DIST/modules/${1#modules-}/"
 }

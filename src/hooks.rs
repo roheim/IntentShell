@@ -54,6 +54,14 @@ fn quote(arg: &str) -> String {
 
 /// Fire `event`. Returns how many hooks exited non-zero.
 pub fn run(shell: &mut Shell, event: &str, args: &[String]) -> usize {
+    if let Some(sink) = &shell.event_sink {
+        if !is_core_event(event) {
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(sink) {
+                let _ = writeln!(f, "{}", std::iter::once(event).chain(args.iter().map(String::as_str)).collect::<Vec<_>>().join("\t"));
+            }
+        }
+    }
     if shell.in_hook {
         return 0;
     }
