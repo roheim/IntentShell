@@ -10,6 +10,8 @@
 //! (default `$INTENTSHELL_HOME/math.vars`).
 //!
 //! Standard library only, so it builds with the rest of the crate.
+// The big-number loops index two arrays with one counter; iterators read worse here.
+#![allow(clippy::needless_range_loop)]
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
