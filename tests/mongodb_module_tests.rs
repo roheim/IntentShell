@@ -76,10 +76,6 @@ struct Rig {
     have_node: bool,
 }
 
-fn module_dir() -> String {
-    format!("{}/modules/mongodb", env!("CARGO_MANIFEST_DIR"))
-}
-
 fn write_exec(path: &Path, body: &str) {
     fs::write(path, body).unwrap();
     use std::os::unix::fs::PermissionsExt;
@@ -229,7 +225,10 @@ impl Rig {
         let d = &self.dir;
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_ish"));
         cmd.arg("-c")
-            .arg(format!("module load {}\n{script}", env!("CARGO_BIN_EXE_ish-module-mongodb")))
+            .arg(format!(
+                "module load {}\n{script}",
+                env!("CARGO_BIN_EXE_ish-module-mongodb")
+            ))
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("HOME", d)
@@ -1386,7 +1385,10 @@ fn real_server_smoke() {
     let run = |script: &str| -> (String, i32) {
         let out = Command::new(env!("CARGO_BIN_EXE_ish"))
             .arg("-c")
-            .arg(format!("module load {}\n{script}", env!("CARGO_BIN_EXE_ish-module-mongodb")))
+            .arg(format!(
+                "module load {}\n{script}",
+                env!("CARGO_BIN_EXE_ish-module-mongodb")
+            ))
             .env("INTENTSHELL_HOME", dir.join("home"))
             .env("NO_COLOR", "1")
             .env("MDB_PORT", &port)

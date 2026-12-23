@@ -12,8 +12,7 @@ fn main() {
         commands: &["ngx"],
         info: &[("nginx", "_ngx_info")],
         env_prefix: "NGX_",
-        files: &[
-        ],
+        files: &[],
     });
     std::process::exit(code);
 }

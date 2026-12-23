@@ -36,18 +36,24 @@ fn pg_bin_dirs() -> Vec<PathBuf> {
         v.push(d.join("bin"));
     }
     for d in children_desc("/usr") {
-        if d.file_name().is_some_and(|n| n.to_string_lossy().starts_with("pgsql-")) {
+        if d.file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("pgsql-"))
+        {
             v.push(d.join("bin"));
         }
     }
     for base in ["/opt/homebrew/opt", "/usr/local/opt"] {
         for d in children_desc(base) {
-            if d.file_name().is_some_and(|n| n.to_string_lossy().starts_with("postgresql")) {
+            if d.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("postgresql"))
+            {
                 v.push(d.join("bin"));
             }
         }
     }
-    v.push(PathBuf::from("/Applications/Postgres.app/Contents/Versions/latest/bin"));
+    v.push(PathBuf::from(
+        "/Applications/Postgres.app/Contents/Versions/latest/bin",
+    ));
     v.push(PathBuf::from("/opt/homebrew/bin"));
     v.push(PathBuf::from("/usr/local/bin"));
     v
@@ -60,7 +66,9 @@ fn find_pg_tool(name: &str, over: &str) -> Option<PathBuf> {
 impl Cfg {
     fn load() -> Result<Cfg, String> {
         let mut env: Env = vec![("PGAPPNAME".into(), "ish-pgdb".into())];
-        let timeout: u64 = env_or("PGDB_TIMEOUT", "4").parse().map_err(|_| "PGDB_TIMEOUT must be a number of seconds".to_string())?;
+        let timeout: u64 = env_or("PGDB_TIMEOUT", "4")
+            .parse()
+            .map_err(|_| "PGDB_TIMEOUT must be a number of seconds".to_string())?;
         env.push(("PGCONNECT_TIMEOUT".into(), timeout.to_string()));
         for (ours, theirs) in [
             ("PGDB_HOST", "PGHOST"),
@@ -78,7 +86,10 @@ impl Cfg {
             env.push(("PGPASSWORD".into(), p));
         } else if let Some(f) = env_opt("PGDB_PASSWORD_FILE") {
             let t = fs::read_to_string(&f).map_err(|e| format!("PGDB_PASSWORD_FILE {f}: {e}"))?;
-            env.push(("PGPASSWORD".into(), t.trim_end_matches(['\n', '\r']).to_string()));
+            env.push((
+                "PGPASSWORD".into(),
+                t.trim_end_matches(['\n', '\r']).to_string(),
+            ));
         }
         if !env.iter().any(|(k, _)| k == "PGDATABASE") && std::env::var("PGDATABASE").is_err() {
             env.push(("PGDATABASE".into(), "postgres".into()));
@@ -106,12 +117,23 @@ impl Cfg {
             env.push(("PGDATABASE".into(), d.to_string()));
         }
         if ro {
-            env.push(("PGOPTIONS".into(), format!("-c default_transaction_read_only=on -c statement_timeout={}", secs.min(60) * 1000)));
+            env.push((
+                "PGOPTIONS".into(),
+                format!(
+                    "-c default_transaction_read_only=on -c statement_timeout={}",
+                    secs.min(60) * 1000
+                ),
+            ));
         }
         match &self.as_user {
             Some(u) => {
                 env.retain(|(k, _)| k != "PGPASSWORD");
-                let mut a = vec!["-n".to_string(), "-u".to_string(), u.clone(), "env".to_string()];
+                let mut a = vec![
+                    "-n".to_string(),
+                    "-u".to_string(),
+                    u.clone(),
+                    "env".to_string(),
+                ];
                 for (k, v) in &env {
                     a.push(format!("{k}={v}"));
                 }
@@ -119,24 +141,50 @@ impl Cfg {
                 a.extend(args);
                 run("sudo", &a, &[], Duration::from_secs(secs), None)
             }
-            None => run(&prog.display().to_string(), &args, &env, Duration::from_secs(secs), None),
+            None => run(
+                &prog.display().to_string(),
+                &args,
+                &env,
+                Duration::from_secs(secs),
+                None,
+            ),
         }
     }
 
     fn psql(&self) -> Result<&PathBuf, String> {
-        self.psql.as_ref().ok_or_else(|| "psql not found (install the PostgreSQL client, or set PGDB_PSQL)".to_string())
+        self.psql.as_ref().ok_or_else(|| {
+            "psql not found (install the PostgreSQL client, or set PGDB_PSQL)".to_string()
+        })
     }
 
     /// Run SQL; rows of tab-separated fields. `ro` makes the session read-only.
     fn query_db(&self, sql: &str, ro: bool, db: Option<&str>) -> Result<Vec<Vec<String>>, String> {
         let psql = self.psql()?;
-        let args = strs(&["-X", "-q", "-A", "-t", "-F", "\t", "-v", "ON_ERROR_STOP=1", "-c", sql]);
+        let args = strs(&[
+            "-X",
+            "-q",
+            "-A",
+            "-t",
+            "-F",
+            "\t",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-c",
+            sql,
+        ]);
         let o = self.client(psql, args, ro, db, 30);
         if !o.ok() {
             let m = o.msg();
-            return Err(m.lines().find(|l| !l.trim().is_empty()).unwrap_or("psql failed").to_string());
+            return Err(m
+                .lines()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("psql failed")
+                .to_string());
         }
-        Ok(o.stdout.lines().map(|l| l.split('\t').map(|s| s.to_string()).collect()).collect())
+        Ok(o.stdout
+            .lines()
+            .map(|l| l.split('\t').map(|s| s.to_string()).collect())
+            .collect())
     }
 
     fn query(&self, sql: &str) -> Result<Vec<Vec<String>>, String> {
@@ -144,7 +192,12 @@ impl Cfg {
     }
 
     fn scalar(&self, sql: &str) -> Result<String, String> {
-        Ok(self.query(sql)?.into_iter().next().and_then(|r| r.into_iter().next()).unwrap_or_default())
+        Ok(self
+            .query(sql)?
+            .into_iter()
+            .next()
+            .and_then(|r| r.into_iter().next())
+            .unwrap_or_default())
     }
 
     fn reachable(&self) -> Result<(), String> {
@@ -169,7 +222,18 @@ fn detect_service() -> Result<Service, String> {
     if unit.is_empty() && kind == Kind::Systemd {
         unit = "postgresql".into();
         if !systemd_has_unit("postgresql") {
-            let o = run("systemctl", &strs(&["list-unit-files", "postgresql*.service", "--no-legend", "--no-pager"]), &[], Duration::from_secs(10), None);
+            let o = run(
+                "systemctl",
+                &strs(&[
+                    "list-unit-files",
+                    "postgresql*.service",
+                    "--no-legend",
+                    "--no-pager",
+                ]),
+                &[],
+                Duration::from_secs(10),
+                None,
+            );
             let mut names: Vec<String> = o
                 .stdout
                 .lines()
@@ -190,8 +254,19 @@ fn detect_service() -> Result<Service, String> {
     if brew.is_empty() {
         brew = "postgresql".into();
         if kind == Kind::Brew {
-            let o = run("brew", &strs(&["services", "list"]), &[], Duration::from_secs(20), None);
-            if let Some(n) = o.stdout.lines().filter_map(|l| l.split_whitespace().next()).find(|n| n.starts_with("postgresql")) {
+            let o = run(
+                "brew",
+                &strs(&["services", "list"]),
+                &[],
+                Duration::from_secs(20),
+                None,
+            );
+            if let Some(n) = o
+                .stdout
+                .lines()
+                .filter_map(|l| l.split_whitespace().next())
+                .find(|n| n.starts_with("postgresql"))
+            {
                 brew = n.to_string();
             }
         }
@@ -215,7 +290,9 @@ fn conf_candidates() -> Vec<PathBuf> {
     v.push("/var/lib/postgresql/data/postgresql.conf".into());
     for base in ["/opt/homebrew/var", "/usr/local/var"] {
         for d in children_desc(base) {
-            if d.file_name().is_some_and(|n| n.to_string_lossy().starts_with("postgres")) {
+            if d.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("postgres"))
+            {
                 v.push(d.join("postgresql.conf"));
             }
         }
@@ -239,17 +316,42 @@ fn conf_path(cfg: &Cfg) -> Result<PathBuf, String> {
 }
 
 const RESTART_PARAMS: &[&str] = &[
-    "shared_buffers", "max_connections", "port", "listen_addresses", "unix_socket_directories", "wal_level", "max_wal_senders", "max_replication_slots",
-    "max_worker_processes", "shared_preload_libraries", "archive_mode", "huge_pages", "max_prepared_transactions", "track_commit_timestamp", "wal_buffers",
-    "max_locks_per_transaction", "hot_standby", "data_directory", "hba_file", "ident_file", "logging_collector", "ssl_ciphers",
+    "shared_buffers",
+    "max_connections",
+    "port",
+    "listen_addresses",
+    "unix_socket_directories",
+    "wal_level",
+    "max_wal_senders",
+    "max_replication_slots",
+    "max_worker_processes",
+    "shared_preload_libraries",
+    "archive_mode",
+    "huge_pages",
+    "max_prepared_transactions",
+    "track_commit_timestamp",
+    "wal_buffers",
+    "max_locks_per_transaction",
+    "hot_standby",
+    "data_directory",
+    "hba_file",
+    "ident_file",
+    "logging_collector",
+    "ssl_ciphers",
 ];
 
 fn render_value(v: &str) -> String {
     let bare = {
         let t = v.trim_end_matches(|c: char| c.is_ascii_alphabetic());
         let unit = &v[t.len()..];
-        let num = !t.is_empty() && t.chars().all(|c| c.is_ascii_digit() || c == '.') && t.matches('.').count() <= 1;
-        (num && ["", "B", "kB", "MB", "GB", "TB", "us", "ms", "s", "min", "h", "d"].contains(&unit)) || ["on", "off", "true", "false", "yes", "no"].contains(&v.to_lowercase().as_str())
+        let num = !t.is_empty()
+            && t.chars().all(|c| c.is_ascii_digit() || c == '.')
+            && t.matches('.').count() <= 1;
+        (num && [
+            "", "B", "kB", "MB", "GB", "TB", "us", "ms", "s", "min", "h", "d",
+        ]
+        .contains(&unit))
+            || ["on", "off", "true", "false", "yes", "no"].contains(&v.to_lowercase().as_str())
     };
     if bare {
         v.to_string()
@@ -267,16 +369,27 @@ fn conf_lint(text: &str) -> Vec<(Level, String)> {
             continue;
         }
         if t.matches('\'').count() % 2 == 1 && !t.contains("''") {
-            out.push((Level::Fail, format!("line {}: unterminated quote: {}", n + 1, truncate(t, 60))));
+            out.push((
+                Level::Fail,
+                format!("line {}: unterminated quote: {}", n + 1, truncate(t, 60)),
+            ));
             continue;
         }
         match parse_assignment(l, false) {
-            None => out.push((Level::Fail, format!("line {}: cannot read: {}", n + 1, truncate(t, 60)))),
+            None => out.push((
+                Level::Fail,
+                format!("line {}: cannot read: {}", n + 1, truncate(t, 60)),
+            )),
             Some((k, v)) => {
-                let mut bad = |msg: &str| out.push((Level::Fail, format!("line {}: {k}: {msg}", n + 1)));
+                let mut bad =
+                    |msg: &str| out.push((Level::Fail, format!("line {}: {k}: {msg}", n + 1)));
                 match k.as_str() {
-                    "port" if v.parse::<u32>().map_or(true, |p| p == 0 || p > 65535) => bad("must be a port number (1-65535)"),
-                    "max_connections" if v.parse::<u32>().map_or(true, |p| p == 0) => bad("must be a positive number"),
+                    "port" if v.parse::<u32>().map_or(true, |p| p == 0 || p > 65535) => {
+                        bad("must be a port number (1-65535)")
+                    }
+                    "max_connections" if v.parse::<u32>().map_or(true, |p| p == 0) => {
+                        bad("must be a positive number")
+                    }
                     _ => {}
                 }
             }
@@ -296,9 +409,17 @@ fn conf_check(cfg: &Cfg, path: &Path) -> Vec<(Level, String)> {
         return out;
     }
     match find_pg_tool("postgres", "PGDB_POSTGRES") {
-        None => out.push((Level::Warn, "postgres binary not found: syntax checked by this module only".into())),
+        None => out.push((
+            Level::Warn,
+            "postgres binary not found: syntax checked by this module only".into(),
+        )),
         Some(bin) => {
-            let mut a = strs(&["-C", "max_connections", "-c", &format!("config_file={}", path.display())]);
+            let mut a = strs(&[
+                "-C",
+                "max_connections",
+                "-c",
+                &format!("config_file={}", path.display()),
+            ]);
             if let Some(d) = conf_get(&text, None, "data_directory", false) {
                 a.insert(0, "-D".into());
                 a.insert(1, d);
@@ -309,16 +430,40 @@ fn conf_check(cfg: &Cfg, path: &Path) -> Vec<(Level, String)> {
                     v.extend(a);
                     run("sudo", &v, &[], Duration::from_secs(20), None)
                 }
-                None => run(&bin.display().to_string(), &a, &[], Duration::from_secs(20), None),
+                None => run(
+                    &bin.display().to_string(),
+                    &a,
+                    &[],
+                    Duration::from_secs(20),
+                    None,
+                ),
             };
             let m = o.msg();
-            let hard = ["syntax error", "invalid value", "unrecognized configuration parameter", "invalid unit", "parameter \""];
+            let hard = [
+                "syntax error",
+                "invalid value",
+                "unrecognized configuration parameter",
+                "invalid unit",
+                "parameter \"",
+            ];
             if o.ok() {
                 out.push((Level::Ok, "postgres accepts the configuration".into()));
             } else if hard.iter().any(|h| m.contains(h)) {
-                out.push((Level::Fail, format!("postgres rejects the configuration: {}", m.lines().next().unwrap_or(""))));
+                out.push((
+                    Level::Fail,
+                    format!(
+                        "postgres rejects the configuration: {}",
+                        m.lines().next().unwrap_or("")
+                    ),
+                ));
             } else {
-                out.push((Level::Warn, format!("could not validate with postgres: {}", m.lines().next().unwrap_or(""))));
+                out.push((
+                    Level::Warn,
+                    format!(
+                        "could not validate with postgres: {}",
+                        m.lines().next().unwrap_or("")
+                    ),
+                ));
             }
         }
     }
@@ -344,15 +489,29 @@ fn cmd_config(cfg: &Cfg, a: &Args) -> R {
             Ok(0)
         }
         "get" => {
-            let key = a.pos(2).ok_or("usage: pgdb config get KEY")?.to_ascii_lowercase();
+            let key = a
+                .pos(2)
+                .ok_or("usage: pgdb config get KEY")?
+                .to_ascii_lowercase();
             if !valid_ident(&key) {
                 return Err("not a valid setting name".into());
             }
             let t = read_file(&path, cfg.sudo)?;
             let file = conf_get(&t, None, &key, false);
             let secret = is_secret_key(&key);
-            let show = |v: &str| if secret { "***".to_string() } else { v.to_string() };
-            println!("file:    {}", file.as_deref().map(show).unwrap_or_else(|| "(not set, default)".into()));
+            let show = |v: &str| {
+                if secret {
+                    "***".to_string()
+                } else {
+                    v.to_string()
+                }
+            };
+            println!(
+                "file:    {}",
+                file.as_deref()
+                    .map(show)
+                    .unwrap_or_else(|| "(not set, default)".into())
+            );
             if !secret {
                 if let Ok(rows) = cfg.query(&format!("SELECT setting, coalesce(unit,''), context, pending_restart FROM pg_settings WHERE name = {}", sql_str(&key))) {
                     if let Some(r) = rows.first() {
@@ -363,20 +522,34 @@ fn cmd_config(cfg: &Cfg, a: &Args) -> R {
             Ok(0)
         }
         "set" | "unset" => {
-            let key = a.pos(2).ok_or(format!("usage: pgdb config {sub} KEY{}", if sub == "set" { " VALUE" } else { "" }))?.to_ascii_lowercase();
+            let key = a
+                .pos(2)
+                .ok_or(format!(
+                    "usage: pgdb config {sub} KEY{}",
+                    if sub == "set" { " VALUE" } else { "" }
+                ))?
+                .to_ascii_lowercase();
             if !valid_ident(&key) || key.contains('-') {
                 return Err("not a valid setting name".into());
             }
             if is_secret_key(&key) {
-                return Err("refusing to handle a setting that looks like a secret: edit the file yourself".into());
+                return Err(
+                    "refusing to handle a setting that looks like a secret: edit the file yourself"
+                        .into(),
+                );
             }
             let old = read_file(&path, cfg.sudo)?;
             let (new, what) = if sub == "set" {
                 let v = a.pos(3).ok_or("usage: pgdb config set KEY VALUE")?;
                 if !valid_conf_value(v) {
-                    return Err("value must be a plain word (no quotes, #, $ or control characters)".into());
+                    return Err(
+                        "value must be a plain word (no quotes, #, $ or control characters)".into(),
+                    );
                 }
-                (conf_set(&old, None, &key, &render_value(v), false), format!("{key} = {}", render_value(v)))
+                (
+                    conf_set(&old, None, &key, &render_value(v), false),
+                    format!("{key} = {}", render_value(v)),
+                )
             } else {
                 let (t, n) = conf_unset(&old, None, &key, false);
                 if n == 0 {
@@ -387,7 +560,10 @@ fn cmd_config(cfg: &Cfg, a: &Args) -> R {
             };
             println!("{}: {what}", path.display());
             if let Some(auto) = path.parent().map(|p| p.join("postgresql.auto.conf")) {
-                if read_file(&auto, cfg.sudo).ok().is_some_and(|t| conf_get(&t, None, &key, false).is_some()) {
+                if read_file(&auto, cfg.sudo)
+                    .ok()
+                    .is_some_and(|t| conf_get(&t, None, &key, false).is_some())
+                {
                     println!("warning: postgresql.auto.conf (ALTER SYSTEM) also sets {key} and takes precedence");
                 }
             }
@@ -400,12 +576,28 @@ fn cmd_config(cfg: &Cfg, a: &Args) -> R {
             let findings = conf_check(cfg, &path);
             if let Some((_, m)) = findings.iter().find(|(l, _)| *l == Level::Fail) {
                 write_file(&path, &old, cfg.sudo)?;
-                return Err(format!("{m}\nthe previous file was put back (checkpoint {id})"));
+                return Err(format!(
+                    "{m}\nthe previous file was put back (checkpoint {id})"
+                ));
             }
             println!("checkpoint {id}; configuration check passed");
             let restart = RESTART_PARAMS.contains(&key.as_str())
-                || cfg.query(&format!("SELECT context FROM pg_settings WHERE name = {}", sql_str(&key))).ok().and_then(|r| r.first().map(|x| x[0] == "postmaster")).unwrap_or(false);
-            println!("{}", if restart { "this setting needs `pgdb restart`" } else { "apply it with `pgdb reload`" });
+                || cfg
+                    .query(&format!(
+                        "SELECT context FROM pg_settings WHERE name = {}",
+                        sql_str(&key)
+                    ))
+                    .ok()
+                    .and_then(|r| r.first().map(|x| x[0] == "postmaster"))
+                    .unwrap_or(false);
+            println!(
+                "{}",
+                if restart {
+                    "this setting needs `pgdb restart`"
+                } else {
+                    "apply it with `pgdb reload`"
+                }
+            );
             Ok(0)
         }
         "backups" => {
@@ -423,7 +615,10 @@ fn cmd_config(cfg: &Cfg, a: &Args) -> R {
                 println!("dry run: nothing changed");
                 return Ok(0);
             }
-            if !confirm("Replace the configuration with this checkpoint?", a.flag("yes")) {
+            if !confirm(
+                "Replace the configuration with this checkpoint?",
+                a.flag("yes"),
+            ) {
                 return Ok(1);
             }
             let cur = checkpoint(&path, "before-restore", cfg.sudo)?;
@@ -431,23 +626,54 @@ fn cmd_config(cfg: &Cfg, a: &Args) -> R {
             println!("restored (the replaced file is checkpoint {cur})");
             Ok(0)
         }
-        _ => Err("usage: pgdb config show|get KEY|set KEY VALUE|unset KEY|backups|restore ID".into()),
+        _ => {
+            Err("usage: pgdb config show|get KEY|set KEY VALUE|unset KEY|backups|restore ID".into())
+        }
     }
 }
 
 fn cmd_check(cfg: &Cfg, a: &Args) -> R {
     let mut r = Report::default();
-    for (n, over) in [("psql", "PGDB_PSQL"), ("postgres", "PGDB_POSTGRES"), ("pg_dump", "PGDB_PGDUMP"), ("pg_restore", "PGDB_PGRESTORE")] {
+    for (n, over) in [
+        ("psql", "PGDB_PSQL"),
+        ("postgres", "PGDB_POSTGRES"),
+        ("pg_dump", "PGDB_PGDUMP"),
+        ("pg_restore", "PGDB_PGRESTORE"),
+    ] {
         match find_pg_tool(n, over) {
             Some(p) => r.add(Level::Ok, n, format!("{n}: {}", p.display())),
-            None => r.add(if n == "psql" { Level::Fail } else { Level::Warn }, n, format!("{n} not found")),
+            None => r.add(
+                if n == "psql" {
+                    Level::Fail
+                } else {
+                    Level::Warn
+                },
+                n,
+                format!("{n} not found"),
+            ),
         }
     }
     let svc = detect_service()?;
-    r.add(Level::Ok, "service", format!("service control: {} ({})", svc.kind.name(), match svc.kind { Kind::Systemd => svc.unit.clone(), Kind::Brew => svc.brew.clone(), Kind::Direct => "pg_ctl".into() }));
+    r.add(
+        Level::Ok,
+        "service",
+        format!(
+            "service control: {} ({})",
+            svc.kind.name(),
+            match svc.kind {
+                Kind::Systemd => svc.unit.clone(),
+                Kind::Brew => svc.brew.clone(),
+                Kind::Direct => "pg_ctl".into(),
+            }
+        ),
+    );
     match conf_path(cfg) {
         Ok(p) => {
-            r.add(Level::Ok, "conf", format!("configuration file {}", p.display()));
+            r.add(
+                Level::Ok,
+                "conf",
+                format!("configuration file {}", p.display()),
+            );
             for (l, m) in conf_check(cfg, &p) {
                 r.add(l, "conf-check", m);
             }
@@ -480,12 +706,18 @@ fn cmd_status(cfg: &Cfg, a: &Args) -> R {
     match cfg.query(q) {
         Ok(rows) => {
             let r = rows.into_iter().next().ok_or("empty answer")?;
-            let ver = r[0].split_whitespace().take(2).collect::<Vec<_>>().join(" ");
+            let ver = r[0]
+                .split_whitespace()
+                .take(2)
+                .collect::<Vec<_>>()
+                .join(" ");
             let up: u64 = r[1].parse().unwrap_or(0);
             let role = if r[2] == "t" { "standby" } else { "primary" };
             if json {
-                print_json(&json!({"running": true, "version": ver, "role": role, "uptime_s": up, "connections": json_scalar(&r[3]), "max_connections": json_scalar(&r[4]),
-                    "data_directory": r[5], "config_file": r[6], "databases": json_scalar(&r[7]), "service": svc.kind.name()}));
+                print_json(
+                    &json!({"running": true, "version": ver, "role": role, "uptime_s": up, "connections": json_scalar(&r[3]), "max_connections": json_scalar(&r[4]),
+                    "data_directory": r[5], "config_file": r[6], "databases": json_scalar(&r[7]), "service": svc.kind.name()}),
+                );
             } else {
                 println!("PostgreSQL is running");
                 println!("  version:      {ver}");
@@ -512,7 +744,15 @@ fn cmd_status(cfg: &Cfg, a: &Args) -> R {
             } else {
                 println!("PostgreSQL is not reachable: {e}");
                 if let Some(act) = active {
-                    println!("  systemd unit {} is {}", svc.unit, if act { "active (check the connection settings)" } else { "not active" });
+                    println!(
+                        "  systemd unit {} is {}",
+                        svc.unit,
+                        if act {
+                            "active (check the connection settings)"
+                        } else {
+                            "not active"
+                        }
+                    );
                 }
             }
             Ok(1)
@@ -525,14 +765,26 @@ fn cmd_status(cfg: &Cfg, a: &Args) -> R {
 fn svc_command(cfg: &Cfg, svc: &Service, act: &str) -> Result<(String, Vec<String>), String> {
     Ok(match svc.kind {
         Kind::Systemd => priv_cmd(cfg.sudo, "systemctl", &strs(&[act, &svc.unit])),
-        Kind::Brew => ("brew".into(), strs(&["services", if act == "reload" { "restart" } else { act }, &svc.brew])),
+        Kind::Brew => (
+            "brew".into(),
+            strs(&[
+                "services",
+                if act == "reload" { "restart" } else { act },
+                &svc.brew,
+            ]),
+        ),
         Kind::Direct => {
-            let pgctl = find_pg_tool("pg_ctl", "PGDB_PGCTL").ok_or("pg_ctl not found (set PGDB_PGCTL)")?;
+            let pgctl =
+                find_pg_tool("pg_ctl", "PGDB_PGCTL").ok_or("pg_ctl not found (set PGDB_PGCTL)")?;
             let conf = conf_path(cfg)?;
             let text = read_file(&conf, cfg.sudo).unwrap_or_default();
             let data = env_opt("PGDB_DATA")
                 .or_else(|| conf_get(&text, None, "data_directory", false))
-                .unwrap_or_else(|| conf.parent().map(|p| p.display().to_string()).unwrap_or_default());
+                .unwrap_or_else(|| {
+                    conf.parent()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default()
+                });
             let mut a = strs(&["-D", &data, "-w"]);
             if Path::new(&data) != conf.parent().unwrap_or(Path::new("")) {
                 a.extend(strs(&["-o", &format!("-c config_file={}", conf.display())]));
@@ -564,7 +816,10 @@ fn cmd_service(cfg: &Cfg, act: &str, a: &Args) -> R {
     }
     if act == "start" || act == "restart" || act == "reload" {
         if let Ok(p) = conf_path(cfg) {
-            let bad: Vec<_> = conf_check(cfg, &p).into_iter().filter(|(l, _)| *l == Level::Fail).collect();
+            let bad: Vec<_> = conf_check(cfg, &p)
+                .into_iter()
+                .filter(|(l, _)| *l == Level::Fail)
+                .collect();
             if let Some((_, m)) = bad.first() {
                 return Err(format!("refusing to {act}: {m}"));
             }
@@ -581,7 +836,9 @@ fn cmd_service(cfg: &Cfg, act: &str, a: &Args) -> R {
     }
     if (act == "stop" || act == "restart") && was_up {
         let n = cfg.scalar("SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid()").unwrap_or_default();
-        let standbys = cfg.scalar("SELECT count(*) FROM pg_stat_replication").unwrap_or_default();
+        let standbys = cfg
+            .scalar("SELECT count(*) FROM pg_stat_replication")
+            .unwrap_or_default();
         if (n != "0" && !n.is_empty()) || (standbys != "0" && !standbys.is_empty()) {
             let q = format!("{act}: {n} client session(s) and {} standby server(s) will be disconnected. Go ahead?", if standbys.is_empty() { "0" } else { &standbys });
             if !dry && !confirm(&q, a.flag("yes")) {
@@ -611,10 +868,25 @@ fn cmd_service(cfg: &Cfg, act: &str, a: &Args) -> R {
             std::thread::sleep(Duration::from_secs(1));
         }
         if !ok {
-            return Err(format!("{act}: the command ran but the server is {} after {tries}s (see `pgdb logs`)", if want_up { "not answering" } else { "still answering" }));
+            return Err(format!(
+                "{act}: the command ran but the server is {} after {tries}s (see `pgdb logs`)",
+                if want_up {
+                    "not answering"
+                } else {
+                    "still answering"
+                }
+            ));
         }
     }
-    println!("PostgreSQL {}", match act { "start" => "started", "stop" => "stopped", "restart" => "restarted", _ => "reloaded" });
+    println!(
+        "PostgreSQL {}",
+        match act {
+            "start" => "started",
+            "stop" => "stopped",
+            "restart" => "restarted",
+            _ => "reloaded",
+        }
+    );
     Ok(0)
 }
 
@@ -625,13 +897,24 @@ fn cmd_health(cfg: &Cfg, a: &Args) -> R {
     let svc = detect_service()?;
     if svc.kind == Kind::Systemd {
         if systemd_active(&svc.unit) {
-            r.add(Level::Ok, "service", format!("systemd unit {} is active", svc.unit));
+            r.add(
+                Level::Ok,
+                "service",
+                format!("systemd unit {} is active", svc.unit),
+            );
         } else {
-            r.add(Level::Warn, "service", format!("systemd unit {} is not active", svc.unit));
+            r.add(
+                Level::Warn,
+                "service",
+                format!("systemd unit {} is not active", svc.unit),
+            );
         }
     }
     if let Ok(p) = conf_path(cfg) {
-        match conf_check(cfg, &p).into_iter().find(|(l, _)| *l != Level::Ok) {
+        match conf_check(cfg, &p)
+            .into_iter()
+            .find(|(l, _)| *l != Level::Ok)
+        {
             Some((l, m)) => r.add(l, "config", m),
             None => r.add(Level::Ok, "config", "configuration check passes".into()),
         }
@@ -646,13 +929,29 @@ fn cmd_health(cfg: &Cfg, a: &Args) -> R {
         }
     };
     let recovery = info[2] == "t";
-    r.add(Level::Ok, "server", format!("{} answers ({}, up {})", info[0].split_whitespace().take(2).collect::<Vec<_>>().join(" "), if recovery { "standby" } else { "primary" }, human_secs(info[1].parse().unwrap_or(0))));
+    r.add(
+        Level::Ok,
+        "server",
+        format!(
+            "{} answers ({}, up {})",
+            info[0]
+                .split_whitespace()
+                .take(2)
+                .collect::<Vec<_>>()
+                .join(" "),
+            if recovery { "standby" } else { "primary" },
+            human_secs(info[1].parse().unwrap_or(0))
+        ),
+    );
 
-    let sql = |r: &mut Report, name: &str, q: &str, f: &dyn Fn(&mut Report, &[Vec<String>])| match cfg.query(q) {
-        Ok(rows) if rows.is_empty() => {}
-        Ok(rows) => f(r, &rows),
-        Err(e) => r.add(Level::Warn, name, format!("{name}: could not check ({e})")),
-    };
+    let sql =
+        |r: &mut Report, name: &str, q: &str, f: &dyn Fn(&mut Report, &[Vec<String>])| match cfg
+            .query(q)
+        {
+            Ok(rows) if rows.is_empty() => {}
+            Ok(rows) => f(r, &rows),
+            Err(e) => r.add(Level::Warn, name, format!("{name}: could not check ({e})")),
+        };
     sql(&mut r, "connections", "SELECT (SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend'), current_setting('max_connections')::int, current_setting('superuser_reserved_connections')::int", &|r, rows| {
         let (used, max, res) = (num(&rows[0][0]), num(&rows[0][1]), num(&rows[0][2]));
         let pct = 100.0 * used / (max - res).max(1.0);
@@ -676,14 +975,23 @@ fn cmd_health(cfg: &Cfg, a: &Args) -> R {
             r.add(Level::Ok, "long-queries", "no queries running for over 5 minutes".into());
         }
     });
-    sql(&mut r, "blocked", "SELECT count(*) FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0", &|r, rows| {
-        let n = num(&rows[0][0]);
-        if n > 0.0 {
-            r.add(Level::Warn, "blocked", format!("{n} session(s) waiting for a lock (see `pgdb locks`)"));
-        } else {
-            r.add(Level::Ok, "blocked", "no sessions waiting for locks".into());
-        }
-    });
+    sql(
+        &mut r,
+        "blocked",
+        "SELECT count(*) FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0",
+        &|r, rows| {
+            let n = num(&rows[0][0]);
+            if n > 0.0 {
+                r.add(
+                    Level::Warn,
+                    "blocked",
+                    format!("{n} session(s) waiting for a lock (see `pgdb locks`)"),
+                );
+            } else {
+                r.add(Level::Ok, "blocked", "no sessions waiting for locks".into());
+            }
+        },
+    );
     sql(&mut r, "cache", "SELECT coalesce(sum(blks_hit),0), coalesce(sum(blks_read),0), coalesce(sum(deadlocks),0) FROM pg_stat_database", &|r, rows| {
         let (hit, read, dl) = (num(&rows[0][0]), num(&rows[0][1]), num(&rows[0][2]));
         if hit + read > 100_000.0 {
@@ -703,11 +1011,26 @@ fn cmd_health(cfg: &Cfg, a: &Args) -> R {
         }
     });
     if recovery {
-        sql(&mut r, "replay-lag", "SELECT coalesce(extract(epoch from now()-pg_last_xact_replay_timestamp()),0)::bigint", &|r, rows| {
-            let lag = num(&rows[0][0]) as u64;
-            let l = if lag > 300 { Level::Fail } else if lag > 30 { Level::Warn } else { Level::Ok };
-            r.add(l, "replay-lag", format!("standby replay delay {lag}s (grows on an idle primary)"));
-        });
+        sql(
+            &mut r,
+            "replay-lag",
+            "SELECT coalesce(extract(epoch from now()-pg_last_xact_replay_timestamp()),0)::bigint",
+            &|r, rows| {
+                let lag = num(&rows[0][0]) as u64;
+                let l = if lag > 300 {
+                    Level::Fail
+                } else if lag > 30 {
+                    Level::Warn
+                } else {
+                    Level::Ok
+                };
+                r.add(
+                    l,
+                    "replay-lag",
+                    format!("standby replay delay {lag}s (grows on an idle primary)"),
+                );
+            },
+        );
     } else {
         sql(&mut r, "replication", "SELECT count(*), coalesce(max(pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn)),0)::bigint FROM pg_stat_replication", &|r, rows| {
             let (n, lag) = (num(&rows[0][0]), num(&rows[0][1]));
@@ -716,12 +1039,17 @@ fn cmd_health(cfg: &Cfg, a: &Args) -> R {
                 r.add(l, "replication", format!("{n} standby server(s) attached, worst replay lag {}", human_bytes(lag)));
             }
         });
-        sql(&mut r, "slots", "SELECT count(*) FROM pg_replication_slots WHERE NOT active", &|r, rows| {
-            let n = num(&rows[0][0]);
-            if n > 0.0 {
-                r.add(Level::Warn, "slots", format!("{n} inactive replication slot(s): they hold back WAL and fill the disk"));
-            }
-        });
+        sql(
+            &mut r,
+            "slots",
+            "SELECT count(*) FROM pg_replication_slots WHERE NOT active",
+            &|r, rows| {
+                let n = num(&rows[0][0]);
+                if n > 0.0 {
+                    r.add(Level::Warn, "slots", format!("{n} inactive replication slot(s): they hold back WAL and fill the disk"));
+                }
+            },
+        );
     }
     sql(&mut r, "bloat", "SELECT schemaname||'.'||relname, n_dead_tup, round(100.0*n_dead_tup/greatest(n_live_tup+n_dead_tup,1)) FROM pg_stat_user_tables WHERE n_dead_tup > 10000 ORDER BY n_dead_tup DESC LIMIT 1", &|r, rows| {
         if let Some(x) = rows.first() {
@@ -733,8 +1061,22 @@ fn cmd_health(cfg: &Cfg, a: &Args) -> R {
         match disk_free(Path::new(&info[3])) {
             Some((total, avail)) if total > 0 => {
                 let free = 100.0 * avail as f64 / total as f64;
-                let l = if free < 5.0 { Level::Fail } else if free < 15.0 { Level::Warn } else { Level::Ok };
-                r.add(l, "disk", format!("data disk {free:.0}% free ({} of {})", human_bytes(avail as f64), human_bytes(total as f64)));
+                let l = if free < 5.0 {
+                    Level::Fail
+                } else if free < 15.0 {
+                    Level::Warn
+                } else {
+                    Level::Ok
+                };
+                r.add(
+                    l,
+                    "disk",
+                    format!(
+                        "data disk {free:.0}% free ({} of {})",
+                        human_bytes(avail as f64),
+                        human_bytes(total as f64)
+                    ),
+                );
             }
             _ => {}
         }
@@ -756,7 +1098,10 @@ fn finish_health(r: &Report, a: &Args) -> R {
 fn counters(cfg: &Cfg) -> Result<Vec<f64>, String> {
     let rows = cfg.query("SELECT coalesce(sum(xact_commit),0), coalesce(sum(xact_rollback),0), coalesce(sum(tup_returned),0), coalesce(sum(tup_fetched),0), coalesce(sum(tup_inserted),0), \
         coalesce(sum(tup_updated),0), coalesce(sum(tup_deleted),0), coalesce(sum(blks_read),0), coalesce(sum(blks_hit),0), coalesce(sum(temp_files),0), coalesce(sum(temp_bytes),0) FROM pg_stat_database")?;
-    Ok(rows.first().map(|r| r.iter().map(|x| num(x)).collect()).unwrap_or_default())
+    Ok(rows
+        .first()
+        .map(|r| r.iter().map(|x| num(x)).collect())
+        .unwrap_or_default())
 }
 
 fn cmd_perf(cfg: &Cfg, a: &Args) -> R {
@@ -770,7 +1115,11 @@ fn cmd_perf(cfg: &Cfg, a: &Args) -> R {
     }
     let d = |i: usize| (c2[i] - c1[i]).max(0.0) / secs as f64;
     let (reads, hits) = (c2[7], c2[8]);
-    let hit = if reads + hits > 0.0 { 100.0 * hits / (reads + hits) } else { 100.0 };
+    let hit = if reads + hits > 0.0 {
+        100.0 * hits / (reads + hits)
+    } else {
+        100.0
+    };
     let act = cfg.query("SELECT coalesce(sum((state='active')::int),0), coalesce(sum((state='idle')::int),0), coalesce(sum((state LIKE 'idle in transaction%')::int),0), coalesce(sum((wait_event_type='Lock')::int),0) FROM pg_stat_activity WHERE backend_type='client backend'")?;
     let act = act.first().cloned().unwrap_or_default();
     let stmts = top_statements(cfg, top);
@@ -787,10 +1136,24 @@ fn cmd_perf(cfg: &Cfg, a: &Args) -> R {
     }
     println!("per second (sampled over {secs}s)");
     println!("  transactions {:.0}   rollbacks {:.0}", d(0) + d(1), d(1));
-    println!("  rows returned {:.0}   fetched {:.0}   inserted {:.0}   updated {:.0}   deleted {:.0}", d(2), d(3), d(4), d(5), d(6));
-    println!("buffer cache hit ratio {hit:.2}%   temp files {} ({})", c2[9], human_bytes(c2[10]));
+    println!(
+        "  rows returned {:.0}   fetched {:.0}   inserted {:.0}   updated {:.0}   deleted {:.0}",
+        d(2),
+        d(3),
+        d(4),
+        d(5),
+        d(6)
+    );
+    println!(
+        "buffer cache hit ratio {hit:.2}%   temp files {} ({})",
+        c2[9],
+        human_bytes(c2[10])
+    );
     if act.len() >= 4 {
-        println!("sessions: {} active, {} idle, {} idle in transaction, {} waiting for a lock", act[0], act[1], act[2], act[3]);
+        println!(
+            "sessions: {} active, {} idle, {} idle in transaction, {} waiting for a lock",
+            act[0], act[1], act[2], act[3]
+        );
     }
     match stmts {
         Some((_, rows)) => {
@@ -801,17 +1164,27 @@ fn cmd_perf(cfg: &Cfg, a: &Args) -> R {
     }
     if !seq.is_empty() {
         println!("\ntables read mostly by sequential scan");
-        print!("{}", table(&["TABLE", "SEQ SCANS", "ROWS READ", "LIVE ROWS"], &seq));
+        print!(
+            "{}",
+            table(&["TABLE", "SEQ SCANS", "ROWS READ", "LIVE ROWS"], &seq)
+        );
     }
     Ok(0)
 }
 
 /// `Some` rows when pg_stat_statements is usable.
 fn top_statements(cfg: &Cfg, n: u64) -> Option<(bool, Vec<Vec<String>>)> {
-    if cfg.scalar("SELECT count(*) FROM pg_extension WHERE extname='pg_stat_statements'").ok()? == "0" {
+    if cfg
+        .scalar("SELECT count(*) FROM pg_extension WHERE extname='pg_stat_statements'")
+        .ok()?
+        == "0"
+    {
         return None;
     }
-    for (t, m) in [("total_exec_time", "mean_exec_time"), ("total_time", "mean_time")] {
+    for (t, m) in [
+        ("total_exec_time", "mean_exec_time"),
+        ("total_time", "mean_time"),
+    ] {
         let q = format!("SELECT calls, round({t}::numeric,1), round({m}::numeric,2), rows, left(regexp_replace(query, '\\s+', ' ', 'g'), 100) FROM pg_stat_statements ORDER BY {t} DESC LIMIT {n}");
         if let Ok(rows) = cfg.query(&q) {
             return Some((true, rows));
@@ -825,12 +1198,24 @@ fn top_statements(cfg: &Cfg, n: u64) -> Option<(bool, Vec<Vec<String>>)> {
 fn cmd_queries(cfg: &Cfg, a: &Args) -> R {
     let min = a.num("min-secs", 0)?;
     let n = a.num("n", 20)?;
-    let text = if a.flag("no-text") { "''" } else { "left(regexp_replace(query, '\\s+', ' ', 'g'), 80)" };
-    let idle = if a.flag("all") { "" } else { "AND state <> 'idle'" };
+    let text = if a.flag("no-text") {
+        "''"
+    } else {
+        "left(regexp_replace(query, '\\s+', ' ', 'g'), 80)"
+    };
+    let idle = if a.flag("all") {
+        ""
+    } else {
+        "AND state <> 'idle'"
+    };
     let q = format!("SELECT pid, coalesce(usename,''), coalesce(datname,''), coalesce(state,''), coalesce(wait_event_type||':'||wait_event,''), coalesce(extract(epoch from now()-query_start)::bigint,0), {text} \
         FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() {idle} AND coalesce(extract(epoch from now()-query_start),0) >= {min} ORDER BY query_start NULLS LAST LIMIT {n}");
     let rows = cfg.query(&q)?;
-    emit_rows(&["PID", "USER", "DATABASE", "STATE", "WAIT", "SECS", "QUERY"], &rows, a.flag("json"));
+    emit_rows(
+        &["PID", "USER", "DATABASE", "STATE", "WAIT", "SECS", "QUERY"],
+        &rows,
+        a.flag("json"),
+    );
     Ok(0)
 }
 
@@ -843,22 +1228,49 @@ fn cmd_locks(cfg: &Cfg, a: &Args) -> R {
         println!("no session is waiting for a lock");
         return Ok(0);
     }
-    emit_rows(&["WAITING PID", "USER", "WAITED S", "BLOCKER PID", "BLOCKER USER", "BLOCKER STATE", "WAITING QUERY", "BLOCKER QUERY"], &rows, a.flag("json"));
+    emit_rows(
+        &[
+            "WAITING PID",
+            "USER",
+            "WAITED S",
+            "BLOCKER PID",
+            "BLOCKER USER",
+            "BLOCKER STATE",
+            "WAITING QUERY",
+            "BLOCKER QUERY",
+        ],
+        &rows,
+        a.flag("json"),
+    );
     Ok(0)
 }
 
 fn cmd_kill(cfg: &Cfg, a: &Args) -> R {
-    let pid = a.pos(1).ok_or("usage: pgdb kill PID [--terminate] [--yes] [--dry-run]")?;
+    let pid = a
+        .pos(1)
+        .ok_or("usage: pgdb kill PID [--terminate] [--yes] [--dry-run]")?;
     if pid.parse::<u32>().is_err() {
         return Err("PID must be a number".into());
     }
     let rows = cfg.query(&format!("SELECT pid, coalesce(usename,''), coalesce(datname,''), coalesce(state,''), pid = pg_backend_pid() FROM pg_stat_activity WHERE pid = {pid}"))?;
-    let Some(r) = rows.first() else { return Err(format!("no session with pid {pid}")) };
+    let Some(r) = rows.first() else {
+        return Err(format!("no session with pid {pid}"));
+    };
     if r[4] == "t" {
         return Err("that is this very session".into());
     }
-    let (func, what) = if a.flag("terminate") { ("pg_terminate_backend", "terminate the session (it disconnects)") } else { ("pg_cancel_backend", "cancel the running query") };
-    println!("{what}: pid {} user {} database {} state {}", r[0], r[1], r[2], r[3]);
+    let (func, what) = if a.flag("terminate") {
+        (
+            "pg_terminate_backend",
+            "terminate the session (it disconnects)",
+        )
+    } else {
+        ("pg_cancel_backend", "cancel the running query")
+    };
+    println!(
+        "{what}: pid {} user {} database {} state {}",
+        r[0], r[1], r[2], r[3]
+    );
     if a.flag("dry-run") {
         println!("dry run: nothing changed");
         return Ok(0);
@@ -884,11 +1296,16 @@ fn cmd_replication(cfg: &Cfg, a: &Args) -> R {
         let rows = cfg.query("SELECT coalesce(status,''), coalesce(sender_host,''), coalesce(sender_port::text,''), coalesce(slot_name,''), \
             coalesce(extract(epoch from now()-pg_last_xact_replay_timestamp())::bigint,0) FROM pg_stat_wal_receiver")?;
         if json {
-            print_json(&json!({"role": "standby", "receiver": rows.first().map(|r| json!({"status": r[0], "sender": format!("{}:{}", r[1], r[2]), "slot": r[3], "replay_delay_s": json_scalar(&r[4])}))}));
+            print_json(
+                &json!({"role": "standby", "receiver": rows.first().map(|r| json!({"status": r[0], "sender": format!("{}:{}", r[1], r[2]), "slot": r[3], "replay_delay_s": json_scalar(&r[4])}))}),
+            );
         } else {
             println!("role: standby");
             match rows.first() {
-                Some(r) => println!("receiver: {} from {}:{} slot '{}', replay delay {}s", r[0], r[1], r[2], r[3], r[4]),
+                Some(r) => println!(
+                    "receiver: {} from {}:{} slot '{}', replay delay {}s",
+                    r[0], r[1], r[2], r[3], r[4]
+                ),
                 None => println!("receiver: none (not streaming)"),
             }
         }
@@ -907,12 +1324,53 @@ fn cmd_replication(cfg: &Cfg, a: &Args) -> R {
     if rows.is_empty() {
         println!("no standby servers are attached");
     } else {
-        let t: Vec<Vec<String>> = rows.iter().map(|r| vec![r[0].clone(), r[1].clone(), r[2].clone(), r[3].clone(), human_bytes(num(&r[4])), human_bytes(num(&r[5])), r[6].clone()]).collect();
-        print!("{}", table(&["NAME", "ADDRESS", "STATE", "SYNC", "SENT LAG", "REPLAY LAG", "REPLAY S"], &t));
+        let t: Vec<Vec<String>> = rows
+            .iter()
+            .map(|r| {
+                vec![
+                    r[0].clone(),
+                    r[1].clone(),
+                    r[2].clone(),
+                    r[3].clone(),
+                    human_bytes(num(&r[4])),
+                    human_bytes(num(&r[5])),
+                    r[6].clone(),
+                ]
+            })
+            .collect();
+        print!(
+            "{}",
+            table(
+                &[
+                    "NAME",
+                    "ADDRESS",
+                    "STATE",
+                    "SYNC",
+                    "SENT LAG",
+                    "REPLAY LAG",
+                    "REPLAY S"
+                ],
+                &t
+            )
+        );
     }
     if !slots.is_empty() {
         println!("\nreplication slots");
-        let t: Vec<Vec<String>> = slots.iter().map(|r| vec![r[0].clone(), r[1].clone(), if r[2] == "t" { "yes".into() } else { "NO".into() }, human_bytes(num(&r[3]))]).collect();
+        let t: Vec<Vec<String>> = slots
+            .iter()
+            .map(|r| {
+                vec![
+                    r[0].clone(),
+                    r[1].clone(),
+                    if r[2] == "t" {
+                        "yes".into()
+                    } else {
+                        "NO".into()
+                    },
+                    human_bytes(num(&r[3])),
+                ]
+            })
+            .collect();
         print!("{}", table(&["SLOT", "TYPE", "ACTIVE", "WAL RETAINED"], &t));
     }
     Ok(0)
@@ -933,11 +1391,31 @@ fn cmd_sizes(cfg: &Cfg, a: &Args) -> R {
             FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind IN ('r','m','p') AND n.nspname NOT IN ('pg_catalog','information_schema','pg_toast') ORDER BY 2 DESC LIMIT {n}");
         let rows = cfg.query_db(&q, true, db)?;
         if a.flag("json") {
-            let h = ["table", "total_bytes", "table_bytes", "index_bytes", "estimated_rows"];
+            let h = [
+                "table",
+                "total_bytes",
+                "table_bytes",
+                "index_bytes",
+                "estimated_rows",
+            ];
             emit_rows(&h, &rows, true);
         } else {
-            let t: Vec<Vec<String>> = rows.iter().map(|r| vec![r[0].clone(), human_bytes(num(&r[1])), human_bytes(num(&r[2])), human_bytes(num(&r[3])), r[4].clone()]).collect();
-            print!("{}", table(&["TABLE", "TOTAL", "TABLE", "INDEXES", "ROWS (EST)"], &t));
+            let t: Vec<Vec<String>> = rows
+                .iter()
+                .map(|r| {
+                    vec![
+                        r[0].clone(),
+                        human_bytes(num(&r[1])),
+                        human_bytes(num(&r[2])),
+                        human_bytes(num(&r[3])),
+                        r[4].clone(),
+                    ]
+                })
+                .collect();
+            print!(
+                "{}",
+                table(&["TABLE", "TOTAL", "TABLE", "INDEXES", "ROWS (EST)"], &t)
+            );
         }
         return Ok(0);
     }
@@ -945,7 +1423,10 @@ fn cmd_sizes(cfg: &Cfg, a: &Args) -> R {
     if a.flag("json") {
         emit_rows(&["database", "bytes"], &rows, true);
     } else {
-        let t: Vec<Vec<String>> = rows.iter().map(|r| vec![r[0].clone(), human_bytes(num(&r[1]))]).collect();
+        let t: Vec<Vec<String>> = rows
+            .iter()
+            .map(|r| vec![r[0].clone(), human_bytes(num(&r[1]))])
+            .collect();
         print!("{}", table(&["DATABASE", "SIZE"], &t));
     }
     Ok(0)
@@ -971,18 +1452,26 @@ fn cmd_indexes(cfg: &Cfg, a: &Args) -> R {
             "duplicates": dup.iter().map(|r| json!({"table": r[0], "indexes": r[1], "bytes": json_scalar(&r[2])})).collect::<Vec<_>>()}));
         return Ok(0);
     }
-    println!("indexes never used since the statistics were reset (judge over a representative period):");
+    println!(
+        "indexes never used since the statistics were reset (judge over a representative period):"
+    );
     if unused.is_empty() {
         println!("  none");
     } else {
-        let t: Vec<Vec<String>> = unused.iter().map(|r| vec![r[0].clone(), r[1].clone(), human_bytes(num(&r[3]))]).collect();
+        let t: Vec<Vec<String>> = unused
+            .iter()
+            .map(|r| vec![r[0].clone(), r[1].clone(), human_bytes(num(&r[3]))])
+            .collect();
         print!("{}", table(&["TABLE", "INDEX", "SIZE"], &t));
     }
     println!("\nduplicate indexes (same columns, same table):");
     if dup.is_empty() {
         println!("  none");
     } else {
-        let t: Vec<Vec<String>> = dup.iter().map(|r| vec![r[0].clone(), r[1].clone(), human_bytes(num(&r[2]))]).collect();
+        let t: Vec<Vec<String>> = dup
+            .iter()
+            .map(|r| vec![r[0].clone(), r[1].clone(), human_bytes(num(&r[2]))])
+            .collect();
         print!("{}", table(&["TABLE", "INDEXES", "SIZE"], &t));
     }
     Ok(0)
@@ -1000,15 +1489,42 @@ fn cmd_users(cfg: &Cfg, a: &Args) -> R {
     let t: Vec<Vec<String>> = rows
         .iter()
         .map(|r| {
-            let flags: String = [(1, 'S'), (2, 'D'), (3, 'R'), (4, 'L'), (5, 'r'), (6, 'B')].iter().map(|(i, c)| if r[*i] == "t" { *c } else { '-' }).collect();
-            vec![r[0].clone(), flags, r[7].clone(), if r[8] == "-1" { "".into() } else { r[8].clone() }, r[9].clone()]
+            let flags: String = [(1, 'S'), (2, 'D'), (3, 'R'), (4, 'L'), (5, 'r'), (6, 'B')]
+                .iter()
+                .map(|(i, c)| if r[*i] == "t" { *c } else { '-' })
+                .collect();
+            vec![
+                r[0].clone(),
+                flags,
+                r[7].clone(),
+                if r[8] == "-1" {
+                    "".into()
+                } else {
+                    r[8].clone()
+                },
+                r[9].clone(),
+            ]
         })
         .collect();
-    print!("{}", table(&["ROLE", "FLAGS", "VALID UNTIL", "CONN LIMIT", "MEMBER OF"], &t));
+    print!(
+        "{}",
+        table(
+            &["ROLE", "FLAGS", "VALID UNTIL", "CONN LIMIT", "MEMBER OF"],
+            &t
+        )
+    );
     println!("\nflags: S superuser, D create databases, R create roles, L can log in, r replication, B bypass row security");
-    let sup: Vec<&str> = rows.iter().filter(|r| r[1] == "t" && r[4] == "t").map(|r| r[0].as_str()).collect();
+    let sup: Vec<&str> = rows
+        .iter()
+        .filter(|r| r[1] == "t" && r[4] == "t")
+        .map(|r| r[0].as_str())
+        .collect();
     if sup.len() > 1 {
-        println!("note: {} superusers can log in: {}", sup.len(), sup.join(", "));
+        println!(
+            "note: {} superusers can log in: {}",
+            sup.len(),
+            sup.join(", ")
+        );
     }
     Ok(0)
 }
@@ -1032,7 +1548,13 @@ fn log_file(cfg: &Cfg) -> Option<PathBuf> {
         }
     }
     let mut cands: Vec<PathBuf> = Vec::new();
-    for dir in ["/var/log/postgresql", "/var/lib/pgsql/data/log", "/var/lib/pgsql/log", "/opt/homebrew/var/log", "/usr/local/var/log"] {
+    for dir in [
+        "/var/log/postgresql",
+        "/var/lib/pgsql/data/log",
+        "/var/lib/pgsql/log",
+        "/opt/homebrew/var/log",
+        "/usr/local/var/log",
+    ] {
         if let Ok(rd) = fs::read_dir(dir) {
             for e in rd.flatten() {
                 let n = e.file_name().to_string_lossy().to_string();
@@ -1047,19 +1569,36 @@ fn log_file(cfg: &Cfg) -> Option<PathBuf> {
 }
 
 fn is_error_line(l: &str) -> bool {
-    ["ERROR:", "FATAL:", "PANIC:", "ERROR  ", "FATAL  "].iter().any(|k| l.contains(k))
+    ["ERROR:", "FATAL:", "PANIC:", "ERROR  ", "FATAL  "]
+        .iter()
+        .any(|k| l.contains(k))
 }
 
 fn cmd_logs(cfg: &Cfg, a: &Args) -> R {
     let n = a.num("n", 50)? as usize;
     let lines: Vec<String> = match log_file(cfg) {
-        Some(p) => tail_file(&p, if a.flag("errors") || a.val("grep").is_some() || a.flag("summary") { 20000 } else { n })?,
+        Some(p) => tail_file(
+            &p,
+            if a.flag("errors") || a.val("grep").is_some() || a.flag("summary") {
+                20000
+            } else {
+                n
+            },
+        )?,
         None => {
             let svc = detect_service()?;
             if svc.kind != Kind::Systemd {
-                return Err("no log file found (the server may log to stderr): set PGDB_LOG".into());
+                return Err(
+                    "no log file found (the server may log to stderr): set PGDB_LOG".into(),
+                );
             }
-            let o = run("journalctl", &strs(&["-u", &svc.unit, "-n", "5000", "--no-pager", "-o", "cat"]), &[], Duration::from_secs(20), None);
+            let o = run(
+                "journalctl",
+                &strs(&["-u", &svc.unit, "-n", "5000", "--no-pager", "-o", "cat"]),
+                &[],
+                Duration::from_secs(20),
+                None,
+            );
             if !o.ok() {
                 return Err(format!("journalctl: {}", o.msg()));
             }
@@ -1093,14 +1632,22 @@ fn cmd_logs(cfg: &Cfg, a: &Args) -> R {
         }
         println!("last {} log lines: {panic} PANIC, {fatal} FATAL, {err} ERROR, {warn} WARNING; {slow} slow statements logged; {login_fail} failed logins", lines.len());
         let mut top: Vec<_> = msgs.into_iter().collect();
-        top.sort_by(|x, y| y.1.cmp(&x.1));
+        top.sort_by_key(|y| std::cmp::Reverse(y.1));
         for (m, c) in top.into_iter().take(5) {
             println!("  {c:>5}  {m}");
         }
         return Ok(0);
     }
     let pat = a.val("grep").map(|s| s.to_lowercase());
-    let sel: Vec<&String> = lines.iter().filter(|l| (!a.flag("errors") || is_error_line(l)) && pat.as_ref().map_or(true, |p| l.to_lowercase().contains(p.as_str()))).collect();
+    let sel: Vec<&String> = lines
+        .iter()
+        .filter(|l| {
+            (!a.flag("errors") || is_error_line(l))
+                && pat
+                    .as_ref()
+                    .is_none_or(|p| l.to_lowercase().contains(p.as_str()))
+        })
+        .collect();
     let skip = sel.len().saturating_sub(n);
     for l in &sel[skip..] {
         println!("{l}");
@@ -1145,9 +1692,18 @@ fn cmd_backup(cfg: &Cfg, a: &Args) -> R {
             return Err("--format must be custom or plain".into());
         }
     }
-    let name = format!("{}-{}.{}", db.unwrap_or("all"), stamp(now_secs()), if plain { "sql" } else { "dump" });
+    let name = format!(
+        "{}-{}.{}",
+        db.unwrap_or("all"),
+        stamp(now_secs()),
+        if plain { "sql" } else { "dump" }
+    );
     let file = dir.join(&name);
-    let (tool, over) = if all { ("pg_dumpall", "PGDB_PGDUMPALL") } else { ("pg_dump", "PGDB_PGDUMP") };
+    let (tool, over) = if all {
+        ("pg_dumpall", "PGDB_PGDUMPALL")
+    } else {
+        ("pg_dump", "PGDB_PGDUMP")
+    };
     let bin = find_pg_tool(tool, over).ok_or(format!("{tool} not found (set {over})"))?;
     let mut args = strs(&["-f", &file.display().to_string()]);
     if !all && !plain {
@@ -1186,8 +1742,17 @@ fn cmd_backups(a: &Args) -> R {
         v.sort_by_key(|e| e.file_name());
         for e in v {
             let m = e.metadata().ok();
-            let secs = m.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
-            rows.push(vec![e.file_name().to_string_lossy().to_string(), m.map(|m| m.len().to_string()).unwrap_or_default(), stamp(secs)]);
+            let secs = m
+                .as_ref()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            rows.push(vec![
+                e.file_name().to_string_lossy().to_string(),
+                m.map(|m| m.len().to_string()).unwrap_or_default(),
+                stamp(secs),
+            ]);
         }
     }
     if rows.is_empty() && !a.flag("json") {
@@ -1198,14 +1763,19 @@ fn cmd_backups(a: &Args) -> R {
         emit_rows(&["file", "bytes", "modified"], &rows, true);
     } else {
         println!("{}", dir.display());
-        let t: Vec<Vec<String>> = rows.iter().map(|r| vec![r[0].clone(), human_bytes(num(&r[1])), r[2].clone()]).collect();
+        let t: Vec<Vec<String>> = rows
+            .iter()
+            .map(|r| vec![r[0].clone(), human_bytes(num(&r[1])), r[2].clone()])
+            .collect();
         print!("{}", table(&["FILE", "SIZE", "WHEN (UTC)"], &t));
     }
     Ok(0)
 }
 
 fn cmd_restore(cfg: &Cfg, a: &Args) -> R {
-    let file = a.pos(1).ok_or("usage: pgdb restore FILE [--db NAME] [--create] [--clean] [--yes] [--dry-run]")?;
+    let file = a
+        .pos(1)
+        .ok_or("usage: pgdb restore FILE [--db NAME] [--create] [--clean] [--yes] [--dry-run]")?;
     if !valid_path(file) || !Path::new(file).is_file() {
         return Err(format!("{file}: no such backup file"));
     }
@@ -1217,13 +1787,21 @@ fn cmd_restore(cfg: &Cfg, a: &Args) -> R {
         }
     }
     if db.is_none() && !a.flag("create") && !sql {
-        return Err("name the target with --db NAME (or --create to recreate the database from the dump)".into());
+        return Err(
+            "name the target with --db NAME (or --create to recreate the database from the dump)"
+                .into(),
+        );
     }
     let (bin, args, target) = if sql {
         let psql = cfg.psql()?.clone();
-        (psql, strs(&["-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", file]), db.clone())
+        (
+            psql,
+            strs(&["-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", file]),
+            db.clone(),
+        )
     } else {
-        let bin = find_pg_tool("pg_restore", "PGDB_PGRESTORE").ok_or("pg_restore not found (set PGDB_PGRESTORE)")?;
+        let bin = find_pg_tool("pg_restore", "PGDB_PGRESTORE")
+            .ok_or("pg_restore not found (set PGDB_PGRESTORE)")?;
         let mut v = strs(&["-d", db.as_deref().unwrap_or("postgres")]);
         if a.flag("create") {
             v.push("--create".into());
@@ -1239,10 +1817,21 @@ fn cmd_restore(cfg: &Cfg, a: &Args) -> R {
         println!("dry run: nothing restored");
         return Ok(0);
     }
-    if !confirm(&format!("Restore {file} into {}?", db.as_deref().unwrap_or("the database named in the dump")), a.flag("yes")) {
+    if !confirm(
+        &format!(
+            "Restore {file} into {}?",
+            db.as_deref().unwrap_or("the database named in the dump")
+        ),
+        a.flag("yes"),
+    ) {
         return Ok(1);
     }
-    if a.flag("clean") && !confirm_typed("--clean drops existing objects before recreating them.", "DROP") {
+    if a.flag("clean")
+        && !confirm_typed(
+            "--clean drops existing objects before recreating them.",
+            "DROP",
+        )
+    {
         return Err("not confirmed".into());
     }
     let o = cfg.client(&bin, args, false, target.as_deref(), 6 * 3600);
@@ -1284,8 +1873,17 @@ fn real_main() -> R {
         return Ok(0);
     }
     // The shell runs `BIN pgdb ARGS...`; a direct call may leave the name out.
-    let args = if raw.first().map(|s| s.as_str()) == Some("pgdb") { &raw[1..] } else { &raw[..] };
-    let a = Args::parse(args, &["sample", "top", "n", "min-secs", "db", "dir", "format", "grep"])?;
+    let args = if raw.first().map(|s| s.as_str()) == Some("pgdb") {
+        &raw[1..]
+    } else {
+        &raw[..]
+    };
+    let a = Args::parse(
+        args,
+        &[
+            "sample", "top", "n", "min-secs", "db", "dir", "format", "grep",
+        ],
+    )?;
     let cmd = a.pos(0).unwrap_or("help");
     if matches!(cmd, "help" | "-h" | "--help") || a.flag("help") {
         print!("{}", help());

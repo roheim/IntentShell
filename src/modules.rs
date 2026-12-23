@@ -337,7 +337,13 @@ pub fn native_manifest_full(path: &Path) -> Result<Manifest, String> {
             "command" if valid_name(v) => cmds.push(v.to_string()),
             "hook" if crate::hooks::valid_event(v) => hooks.push(v.to_string()),
             "info" if crate::info::valid_name(v) => infos.push(v.to_string()),
-            "env" if !v.is_empty() && v.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') => envs.push(v.to_string()),
+            "env"
+                if !v.is_empty()
+                    && v.chars()
+                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') =>
+            {
+                envs.push(v.to_string())
+            }
             _ => {}
         }
     }
@@ -510,7 +516,15 @@ pub fn load(shell: &mut Shell, spec: &str, auto: bool) -> Result<Loaded, String>
             let _ = crate::info::register(shell, n, &format!("{q} --ish-info {n}"));
         }
         shell.current_module = prev_owner;
-        shell.modules.push(ModuleState { name, path, status: 0, functions: vec![], aliases: vec![], commands: cmds, env_prefixes: envs });
+        shell.modules.push(ModuleState {
+            name,
+            path,
+            status: 0,
+            functions: vec![],
+            aliases: vec![],
+            commands: cmds,
+            env_prefixes: envs,
+        });
         return Ok(Loaded::Fresh(0));
     }
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -552,7 +566,15 @@ pub fn load(shell: &mut Shell, spec: &str, auto: bool) -> Result<Loaded, String>
         .collect();
     functions.sort();
     aliases.sort();
-    shell.modules.push(ModuleState { name, path, status, functions, aliases, commands: vec![], env_prefixes: vec![] });
+    shell.modules.push(ModuleState {
+        name,
+        path,
+        status,
+        functions,
+        aliases,
+        commands: vec![],
+        env_prefixes: vec![],
+    });
     Ok(Loaded::Fresh(status))
 }
 

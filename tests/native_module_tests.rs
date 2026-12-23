@@ -112,7 +112,10 @@ fn embedded_module_manifest_and_info() {
     let bin = env!("CARGO_BIN_EXE_ish-module-nginx");
     let m = Command::new(bin).arg("--ish-manifest").output().unwrap();
     let text = String::from_utf8_lossy(&m.stdout);
-    assert!(text.contains("command: ngx") && text.contains("info: nginx") && text.contains("env: NGX_"), "{text}");
+    assert!(
+        text.contains("command: ngx") && text.contains("info: nginx") && text.contains("env: NGX_"),
+        "{text}"
+    );
     let home = std::env::temp_dir().join(format!("ish-native-info-{}", std::process::id()));
     let out = ish(&home, &format!("module load {bin}\ninfo nginx"));
     let _ = std::fs::remove_dir_all(&home);

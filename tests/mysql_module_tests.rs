@@ -107,7 +107,11 @@ const VARS: &str = "SHOW GLOBAL STATUS=>Uptime\\t3661\\nThreads_connected\\t12\\
 fn manifest_names_the_command() {
     let r = run(BIN, &["--ish-manifest"], &[], None);
     assert_eq!(r.code, 0);
-    assert!(r.out.contains("command: mydb\n") && r.out.contains("description: Manage MySQL"), "{}", r.out);
+    assert!(
+        r.out.contains("command: mydb\n") && r.out.contains("description: Manage MySQL"),
+        "{}",
+        r.out
+    );
 }
 
 #[test]
@@ -115,7 +119,14 @@ fn status_reports_and_exit_code_follows_reachability() {
     let e = Env::new("status", &format!("{STATUS}\n{VARS}\n"));
     let r = e.mydb(&["status"]);
     assert_eq!(r.code, 0, "{}", r.all());
-    assert!(r.out.contains("8.0.36") && r.out.contains("12 of 151") && r.out.contains("01:01:01") && r.out.contains("5000 total, 3 slow"), "{}", r.out);
+    assert!(
+        r.out.contains("8.0.36")
+            && r.out.contains("12 of 151")
+            && r.out.contains("01:01:01")
+            && r.out.contains("5000 total, 3 slow"),
+        "{}",
+        r.out
+    );
     let j = e.mydb(&["status", "--json"]);
     let v: serde_json::Value = serde_json::from_str(&j.out).unwrap();
     assert_eq!(v["running"], true);
@@ -123,20 +134,44 @@ fn status_reports_and_exit_code_follows_reachability() {
     e.s.write("down", "");
     let r = e.mydb(&["status"]);
     assert_eq!(r.code, 1);
-    assert!(r.out.contains("not reachable") && r.out.contains("ERROR 2002"), "{}", r.out);
+    assert!(
+        r.out.contains("not reachable") && r.out.contains("ERROR 2002"),
+        "{}",
+        r.out
+    );
 }
 
 #[test]
 fn password_goes_through_a_private_option_file_that_is_deleted() {
     let e = Env::new("secret", &format!("{STATUS}\n{VARS}\n"));
     e.s.write("pw", "s3cret\"pw\n");
-    let r = e.mydb_with(&["status"], &[("MYDB_PASSWORD_FILE", e.s.path("pw").display().to_string()), ("MYDB_USER", "monitor".into()), ("MYDB_HOST", "db1".into())], None);
+    let r = e.mydb_with(
+        &["status"],
+        &[
+            ("MYDB_PASSWORD_FILE", e.s.path("pw").display().to_string()),
+            ("MYDB_USER", "monitor".into()),
+            ("MYDB_HOST", "db1".into()),
+        ],
+        None,
+    );
     assert_eq!(r.code, 0, "{}", r.all());
     let cnf = e.s.read("cnf.log");
-    assert!(cnf.contains("(mode 600)") && cnf.contains("user=monitor") && cnf.contains("host=db1") && cnf.contains(r#"password="s3cret\"pw""#), "{cnf}");
-    assert!(!e.s.read("mysql.log").contains("s3cret"), "password on a command line");
+    assert!(
+        cnf.contains("(mode 600)")
+            && cnf.contains("user=monitor")
+            && cnf.contains("host=db1")
+            && cnf.contains(r#"password="s3cret\"pw""#),
+        "{cnf}"
+    );
+    assert!(
+        !e.s.read("mysql.log").contains("s3cret"),
+        "password on a command line"
+    );
     for p in e.s.read("cnf.paths").lines() {
-        assert!(!std::path::Path::new(p).exists(), "option file {p} was left behind");
+        assert!(
+            !std::path::Path::new(p).exists(),
+            "option file {p} was left behind"
+        );
     }
     assert!(!r.all().contains("s3cret"));
 }
@@ -145,7 +180,13 @@ fn password_goes_through_a_private_option_file_that_is_deleted() {
 fn reads_are_read_only_sessions_and_kill_is_not() {
     let e = Env::new("ro", &format!("{STATUS}\n{VARS}\nFROM information_schema.processlist WHERE ID = 42=>42\\troot\\tshop\\tQuery\\t0\n"));
     e.mydb(&["status"]);
-    assert!(e.s.read("sql.log").lines().all(|l| l.starts_with("SET SESSION TRANSACTION READ ONLY; ") || l.starts_with("SHOW")), "{}", e.s.read("sql.log"));
+    assert!(
+        e.s.read("sql.log")
+            .lines()
+            .all(|l| l.starts_with("SET SESSION TRANSACTION READ ONLY; ") || l.starts_with("SHOW")),
+        "{}",
+        e.s.read("sql.log")
+    );
     let r = e.mydb(&["kill", "42", "--yes"]);
     assert_eq!(r.code, 0, "{}", r.all());
     let last = e.s.read("sql.log").lines().last().unwrap().to_string();
@@ -157,14 +198,27 @@ fn reads_are_read_only_sessions_and_kill_is_not() {
 
 #[test]
 fn kill_asks_first_and_checks_the_id() {
-    let e = Env::new("kill", "ID = 42=>42\\troot\\tshop\\tQuery\\t0\nID = 43=>43\\troot\\tshop\\tQuery\\t1\n");
+    let e = Env::new(
+        "kill",
+        "ID = 42=>42\\troot\\tshop\\tQuery\\t0\nID = 43=>43\\troot\\tshop\\tQuery\\t1\n",
+    );
     assert_eq!(e.mydb(&["kill", "42"]).code, 1);
     assert!(!e.s.read("sql.log").contains("KILL QUERY"));
-    assert!(e.mydb(&["kill", "43", "--yes"]).err.contains("this very connection"));
+    assert!(e
+        .mydb(&["kill", "43", "--yes"])
+        .err
+        .contains("this very connection"));
     assert!(e.mydb(&["kill", "1 OR 1"]).err.contains("must be a number"));
-    assert!(e.mydb(&["kill", "99", "--yes"]).err.contains("no connection with id 99"));
+    assert!(e
+        .mydb(&["kill", "99", "--yes"])
+        .err
+        .contains("no connection with id 99"));
     let d = e.mydb(&["kill", "42", "--dry-run"]);
-    assert!(d.out.contains("dry run") && !e.s.read("sql.log").contains("KILL QUERY"), "{}", d.out);
+    assert!(
+        d.out.contains("dry run") && !e.s.read("sql.log").contains("KILL QUERY"),
+        "{}",
+        d.out
+    );
 }
 
 #[test]
@@ -177,11 +231,28 @@ fn health_grades_findings() {
     let e = Env::new("health", &answers);
     let r = e.mydb(&["health"]);
     assert_eq!(r.code, 2, "{}", r.all());
-    assert!(r.out.contains("[FAIL] connections 96 of 100 used (96%)"), "{}", r.out);
-    assert!(r.out.contains("60 thread(s) running") && r.out.contains("[warn]"), "{}", r.out);
-    assert!(r.out.contains("200 of 1000 connection attempts failed"), "{}", r.out);
+    assert!(
+        r.out.contains("[FAIL] connections 96 of 100 used (96%)"),
+        "{}",
+        r.out
+    );
+    assert!(
+        r.out.contains("60 thread(s) running") && r.out.contains("[warn]"),
+        "{}",
+        r.out
+    );
+    assert!(
+        r.out.contains("200 of 1000 connection attempts failed"),
+        "{}",
+        r.out
+    );
     assert!(r.out.contains("hit ratio 75.00%"), "{}", r.out);
-    assert!(r.out.contains("waiting for a row lock") && r.out.contains("3 query(ies) running for over 5 minutes"), "{}", r.out);
+    assert!(
+        r.out.contains("waiting for a row lock")
+            && r.out.contains("3 query(ies) running for over 5 minutes"),
+        "{}",
+        r.out
+    );
     let j: serde_json::Value = serde_json::from_str(&e.mydb(&["health", "--json"]).out).unwrap();
     assert_eq!(j["status"], "fail");
 }
@@ -192,7 +263,11 @@ fn health_with_the_server_down_fails_with_status_2() {
     e.s.write("down", "");
     let r = e.mydb(&["health"]);
     assert_eq!(r.code, 2, "{}", r.all());
-    assert!(r.out.contains("cannot connect") && r.out.contains("NOT healthy"), "{}", r.out);
+    assert!(
+        r.out.contains("cannot connect") && r.out.contains("NOT healthy"),
+        "{}",
+        r.out
+    );
 }
 
 #[test]
@@ -203,9 +278,19 @@ fn health_reports_broken_replication() {
     let e = Env::new("repl", &answers);
     let r = e.mydb(&["health"]);
     assert_eq!(r.code, 2, "{}", r.all());
-    assert!(r.out.contains("replication is broken: IO thread Yes, SQL thread No") && r.out.contains("Duplicate entry"), "{}", r.out);
+    assert!(
+        r.out
+            .contains("replication is broken: IO thread Yes, SQL thread No")
+            && r.out.contains("Duplicate entry"),
+        "{}",
+        r.out
+    );
     let r = e.mydb(&["replication"]);
-    assert!(r.out.contains("role: replica") && r.out.contains("SQL thread No"), "{}", r.out);
+    assert!(
+        r.out.contains("role: replica") && r.out.contains("SQL thread No"),
+        "{}",
+        r.out
+    );
 }
 
 #[test]
@@ -217,30 +302,60 @@ fn sessions_locks_and_sizes_render_rows() {
          GROUP BY table_schema ORDER BY 2 DESC=>shop\\t1073741824\\t12\n",
     );
     let r = e.mydb(&["queries"]);
-    assert!(r.out.contains("125") && r.out.contains("statistics") && r.out.contains("SELECT * FROM orders"), "{}", r.out);
+    assert!(
+        r.out.contains("125")
+            && r.out.contains("statistics")
+            && r.out.contains("SELECT * FROM orders"),
+        "{}",
+        r.out
+    );
     let v: serde_json::Value = serde_json::from_str(&e.mydb(&["queries", "--json"]).out).unwrap();
     assert_eq!(v[0]["id"], 7);
     assert_eq!(v[0]["secs"], 125);
     let r = e.mydb(&["locks"]);
-    assert!(r.out.contains("BLOCKER ID") && r.out.contains("UPDATE orders"), "{}", r.out);
+    assert!(
+        r.out.contains("BLOCKER ID") && r.out.contains("UPDATE orders"),
+        "{}",
+        r.out
+    );
     let r = e.mydb(&["sizes"]);
-    assert!(r.out.contains("shop") && r.out.contains("1.0 GB"), "{}", r.out);
+    assert!(
+        r.out.contains("shop") && r.out.contains("1.0 GB"),
+        "{}",
+        r.out
+    );
 }
 
 #[test]
 fn redundant_indexes_are_found() {
     let e = Env::new("idx", "FROM information_schema.statistics=>shop\\torders\\tPRIMARY\\t0\\tid\\nshop\\torders\\ta\\t1\\tcust\\nshop\\torders\\tab\\t1\\tcust,day\\nshop\\torders\\tcust_dup\\t1\\tcust\\nshop\\tusers\\tPRIMARY\\t0\\tid\\nshop\\tusers\\temail\\t0\\temail\n");
     let r = e.mydb(&["indexes"]);
-    assert!(r.out.contains("shop.orders") && r.out.contains("a ") && r.out.contains("ab"), "{}", r.out);
+    assert!(
+        r.out.contains("shop.orders") && r.out.contains("a ") && r.out.contains("ab"),
+        "{}",
+        r.out
+    );
     assert!(!r.out.contains("shop.users"), "{}", r.out);
     let v: serde_json::Value = serde_json::from_str(&e.mydb(&["indexes", "--json"]).out).unwrap();
-    assert!(v["redundant"].as_array().unwrap().iter().any(|x| x["index"] == "a" && x["covered_by"] == "ab"), "{v}");
+    assert!(
+        v["redundant"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["index"] == "a" && x["covered_by"] == "ab"),
+        "{v}"
+    );
 }
 
 #[test]
 fn identifier_arguments_are_validated() {
     let e = Env::new("valid", "");
-    for args in [&["backup", "a;b"][..], &["sizes", "--db", "x y"], &["indexes", "--db", "-rf"], &["config", "get", "a;b"]] {
+    for args in [
+        &["backup", "a;b"][..],
+        &["sizes", "--db", "x y"],
+        &["indexes", "--db", "-rf"],
+        &["config", "get", "a;b"],
+    ] {
         let r = e.mydb(args);
         assert_eq!(r.code, 1, "{args:?}: {}", r.all());
         assert!(r.err.contains("not a valid"), "{args:?}: {}", r.all());
@@ -254,11 +369,21 @@ fn config_set_edits_the_mysqld_section_checks_and_rolls_back() {
     let conf = || e.s.read("my.cnf");
     let r = e.mydb(&["config", "set", "max_connections", "250"]);
     assert_eq!(r.code, 0, "{}", r.all());
-    assert!(conf().contains("max_connections = 250") && !conf().contains("= 100") && r.out.contains("checkpoint "), "{}", conf());
+    assert!(
+        conf().contains("max_connections = 250")
+            && !conf().contains("= 100")
+            && r.out.contains("checkpoint "),
+        "{}",
+        conf()
+    );
     // a new option lands inside [mysqld], not at the end of the file
     e.mydb(&["config", "set", "slow-query-log", "1"]);
     let c = conf();
-    assert!(c.find("slow-query-log").unwrap() < c.find("[mysqldump]").unwrap() && c.find("slow-query-log").unwrap() > c.find("[mysqld]").unwrap(), "{c}");
+    assert!(
+        c.find("slow-query-log").unwrap() < c.find("[mysqldump]").unwrap()
+            && c.find("slow-query-log").unwrap() > c.find("[mysqld]").unwrap(),
+        "{c}"
+    );
     // dash and underscore spellings are the same option
     e.mydb(&["config", "set", "slow_query_log", "0"]);
     assert_eq!(conf().matches("slow").count(), 1, "{}", conf());
@@ -269,14 +394,33 @@ fn config_set_edits_the_mysqld_section_checks_and_rolls_back() {
     let r = e.mydb(&["config", "set", "max_connections", "BROKEN"]);
     assert_eq!(r.code, 1, "{}", r.all());
     assert_eq!(conf(), before);
-    for bad in [&["config", "set", "max_connections", "1'; DROP"][..], &["config", "set", "ssl_password", "x"], &["config", "set", "a.b", "1"]] {
+    for bad in [
+        &["config", "set", "max_connections", "1'; DROP"][..],
+        &["config", "set", "ssl_password", "x"],
+        &["config", "set", "a.b", "1"],
+    ] {
         assert_eq!(e.mydb(bad).code, 1, "{bad:?}");
     }
     assert_eq!(conf(), before);
-    assert!(e.mydb(&["config", "set", "max_connections", "9", "--dry-run"]).out.contains("dry run") && conf() == before);
-    let first = e.mydb(&["config", "backups"]).out.lines().next().unwrap().to_string();
+    assert!(
+        e.mydb(&["config", "set", "max_connections", "9", "--dry-run"])
+            .out
+            .contains("dry run")
+            && conf() == before
+    );
+    let first = e
+        .mydb(&["config", "backups"])
+        .out
+        .lines()
+        .next()
+        .unwrap()
+        .to_string();
     assert_eq!(e.mydb(&["config", "restore", &first, "--yes"]).code, 0);
-    assert!(conf().contains("max_connections = 100") && !conf().contains("slow"), "{}", conf());
+    assert!(
+        conf().contains("max_connections = 100") && !conf().contains("slow"),
+        "{}",
+        conf()
+    );
     let r = e.mydb(&["config", "unset", "bind-address"]);
     assert_eq!(r.code, 0, "{}", r.all());
     assert!(!conf().contains("bind"));
@@ -289,8 +433,15 @@ fn config_never_prints_secrets() {
     c.push_str("[client]\npassword = hunter2\n");
     e.s.write("my.cnf", &c);
     let r = e.mydb(&["config", "show"]);
-    assert!(!r.out.contains("hunter2") && r.out.contains("max_connections = 100"), "{}", r.out);
-    assert!(!e.mydb(&["config", "get", "password"]).all().contains("hunter2"));
+    assert!(
+        !r.out.contains("hunter2") && r.out.contains("max_connections = 100"),
+        "{}",
+        r.out
+    );
+    assert!(!e
+        .mydb(&["config", "get", "password"])
+        .all()
+        .contains("hunter2"));
 }
 
 #[test]
@@ -298,14 +449,28 @@ fn start_stop_restart_wait_for_the_server() {
     let e = Env::new("svc", &format!("{STATUS}\n{VARS}\n"));
     e.s.write("down", "");
     let r = e.mydb(&["start", "--dry-run"]);
-    assert!(r.out.contains("mysqld_safe") && r.out.contains("dry run") && e.s.read("admin.log").is_empty(), "{}", r.all());
+    assert!(
+        r.out.contains("mysqld_safe")
+            && r.out.contains("dry run")
+            && e.s.read("admin.log").is_empty(),
+        "{}",
+        r.all()
+    );
     let r = e.mydb(&["start"]);
     assert_eq!(r.code, 0, "{}", r.all());
-    assert!(r.out.contains("started") && !exists(&e.s.path("down")), "{}", r.all());
+    assert!(
+        r.out.contains("started") && !exists(&e.s.path("down")),
+        "{}",
+        r.all()
+    );
     assert!(e.mydb(&["start"]).out.contains("already running"));
     let r = e.mydb(&["restart", "--yes"]);
     assert_eq!(r.code, 0, "{}", r.all());
-    assert!(r.out.contains("restarted") && e.s.read("admin.log").contains("shutdown"), "{}", r.all());
+    assert!(
+        r.out.contains("restarted") && e.s.read("admin.log").contains("shutdown"),
+        "{}",
+        r.all()
+    );
     let r = e.mydb(&["stop"]);
     assert_eq!(r.code, 0, "{}", r.all());
     assert!(r.out.contains("stopped") && exists(&e.s.path("down")));
@@ -313,10 +478,17 @@ fn start_stop_restart_wait_for_the_server() {
 
 #[test]
 fn stop_asks_first_when_clients_are_connected() {
-    let e = Env::new("ask", &format!("{STATUS}\nSELECT COUNT(*) FROM information_schema.processlist=>5\n"));
+    let e = Env::new(
+        "ask",
+        &format!("{STATUS}\nSELECT COUNT(*) FROM information_schema.processlist=>5\n"),
+    );
     let r = e.mydb(&["stop"]);
     assert_eq!(r.code, 1, "{}", r.all());
-    assert!(r.err.contains("5 client connection") && e.s.read("admin.log").is_empty(), "{}", r.err);
+    assert!(
+        r.err.contains("5 client connection") && e.s.read("admin.log").is_empty(),
+        "{}",
+        r.err
+    );
     assert_eq!(e.mydb(&["stop", "--yes"]).code, 0);
 }
 
@@ -327,7 +499,11 @@ fn start_refuses_a_broken_configuration() {
     e.s.write("my.cnf", "[mysqld]\nport = 99999\n");
     let r = e.mydb(&["start"]);
     assert_eq!(r.code, 1, "{}", r.all());
-    assert!(r.err.contains("refusing to start") && e.s.read("admin.log").is_empty(), "{}", r.err);
+    assert!(
+        r.err.contains("refusing to start") && e.s.read("admin.log").is_empty(),
+        "{}",
+        r.err
+    );
 }
 
 #[test]
@@ -335,11 +511,23 @@ fn backup_uses_mysqldump_with_the_password_in_an_option_file() {
     let e = Env::new("backup", "");
     let pw = [("MYDB_PASSWORD", "topsecret".to_string())];
     let r = e.mydb_with(&["backup", "shop", "--dry-run"], &pw, None);
-    assert!(r.out.contains("--single-transaction") && r.out.contains("dry run") && !exists(&e.s.path("backups")), "{}", r.all());
+    assert!(
+        r.out.contains("--single-transaction")
+            && r.out.contains("dry run")
+            && !exists(&e.s.path("backups")),
+        "{}",
+        r.all()
+    );
     let r = e.mydb_with(&["backup", "shop"], &pw, None);
     assert_eq!(r.code, 0, "{}", r.all());
-    assert!(r.out.contains("shop-") && r.out.contains(".sql"), "{}", r.out);
-    assert!(!e.s.read("dump.log").contains("topsecret") && e.s.read("dump.cnf").contains("topsecret"));
+    assert!(
+        r.out.contains("shop-") && r.out.contains(".sql"),
+        "{}",
+        r.out
+    );
+    assert!(
+        !e.s.read("dump.log").contains("topsecret") && e.s.read("dump.cnf").contains("topsecret")
+    );
     assert!(!r.all().contains("topsecret"));
     assert!(e.mydb(&["backups"]).out.contains("shop-"));
     let r = e.mydb(&["backup", "--all", "--dry-run"]);
@@ -351,19 +539,33 @@ fn backup_uses_mysqldump_with_the_password_in_an_option_file() {
 fn restore_asks_and_wants_drop_typed_for_a_destructive_dump() {
     let e = Env::new("restore", "");
     let plain = e.s.write("plain.sql", "CREATE TABLE t (id int);\n");
-    let drops = e.s.write("drops.sql", "DROP TABLE IF EXISTS `t`;\nCREATE TABLE t (id int);\n");
+    let drops = e.s.write(
+        "drops.sql",
+        "DROP TABLE IF EXISTS `t`;\nCREATE TABLE t (id int);\n",
+    );
     let (p, d) = (plain.display().to_string(), drops.display().to_string());
     assert_eq!(e.mydb(&["restore", &p, "--db", "shop"]).code, 1);
     assert!(e.s.read("stdin.log").is_empty());
     let r = e.mydb(&["restore", &p, "--db", "shop", "--yes"]);
     assert_eq!(r.code, 0, "{}", r.all());
-    assert!(e.s.read("stdin.log").contains("CREATE TABLE") && e.s.read("mysql.log").contains("-D shop"), "{}", e.s.read("mysql.log"));
+    assert!(
+        e.s.read("stdin.log").contains("CREATE TABLE") && e.s.read("mysql.log").contains("-D shop"),
+        "{}",
+        e.s.read("mysql.log")
+    );
     let r = e.mydb_with(&["restore", &d, "--db", "shop", "--yes"], &[], Some("no\n"));
     assert_eq!(r.code, 1, "{}", r.all());
     assert!(r.err.contains("not confirmed"));
-    let r = e.mydb_with(&["restore", &d, "--db", "shop", "--yes", "--create"], &[], Some("DROP\n"));
+    let r = e.mydb_with(
+        &["restore", &d, "--db", "shop", "--yes", "--create"],
+        &[],
+        Some("DROP\n"),
+    );
     assert_eq!(r.code, 0, "{}", r.all());
-    assert!(e.s.read("sql.log").contains("CREATE DATABASE IF NOT EXISTS `shop`"));
+    assert!(e
+        .s
+        .read("sql.log")
+        .contains("CREATE DATABASE IF NOT EXISTS `shop`"));
     let r = e.mydb(&["restore", &d, "--dry-run"]);
     assert!(r.out.contains("drops and recreates"), "{}", r.out);
 }
@@ -372,10 +574,22 @@ fn restore_asks_and_wants_drop_typed_for_a_destructive_dump() {
 fn users_flag_risky_accounts_and_hide_hashes() {
     let e = Env::new("users", "FROM mysql.user ORDER BY=>root\\tlocalhost\\tmysql_native_password\\tN\\tN\\tY\\nadmin\\t%\\tcaching_sha2_password\\tY\\tN\\tY\\n\\t%\\tmysql_native_password\\tN\\tN\\tN\n");
     let r = e.mydb(&["users"]);
-    assert!(r.out.contains("root") && r.out.contains("locked") && r.out.contains("SUPER"), "{}", r.out);
-    assert!(r.out.contains("1 anonymous account") && r.out.contains("SUPER account(s) can connect from any host"), "{}", r.out);
+    assert!(
+        r.out.contains("root") && r.out.contains("locked") && r.out.contains("SUPER"),
+        "{}",
+        r.out
+    );
+    assert!(
+        r.out.contains("1 anonymous account")
+            && r.out.contains("SUPER account(s) can connect from any host"),
+        "{}",
+        r.out
+    );
     let sql = e.s.read("sql.log");
-    assert!(!sql.contains("authentication_string") && !sql.contains("Password,"), "{sql}");
+    assert!(
+        !sql.contains("authentication_string") && !sql.contains("Password,"),
+        "{sql}"
+    );
 }
 
 #[test]
@@ -384,10 +598,25 @@ fn logs_filter_and_summarise_a_file() {
     e.s.write("err.log", "2026-01-01 0 [Note] ready\n2026-01-01 0 [ERROR] Table './x' is marked as crashed\n2026-01-01 0 [ERROR] Table './x' is marked as crashed\n2026-01-01 0 [Warning] Access denied for user 'bob'\n");
     let env = [("MYDB_LOG", e.s.path("err.log").display().to_string())];
     let r = e.mydb_with(&["logs", "--errors"], &env, None);
-    assert!(r.out.contains("marked as crashed") && !r.out.contains("ready"), "{}", r.out);
+    assert!(
+        r.out.contains("marked as crashed") && !r.out.contains("ready"),
+        "{}",
+        r.out
+    );
     let r = e.mydb_with(&["logs", "--summary"], &env, None);
-    assert!(r.out.contains("2 errors, 1 warnings, 1 access denied, 2 crash signs"), "{}", r.out);
-    assert_eq!(e.mydb_with(&["logs", "-n", "1"], &env, None).out.lines().count(), 1);
+    assert!(
+        r.out
+            .contains("2 errors, 1 warnings, 1 access denied, 2 crash signs"),
+        "{}",
+        r.out
+    );
+    assert_eq!(
+        e.mydb_with(&["logs", "-n", "1"], &env, None)
+            .out
+            .lines()
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -403,7 +632,19 @@ fn loads_as_a_native_module_in_ish() {
         ("MYDB_CONF", e.s.path("my.cnf").display().to_string()),
         ("MYDB_SERVICE", "direct".into()),
     ];
-    let r = run(env!("CARGO_BIN_EXE_ish"), &["-c", "module load mysql\nmydb status | head -3\nmodule info mysql\nmodule unload mysql"], &env, None);
-    assert!(r.out.contains("MySQL is running") && r.out.contains("version:      8.0.36"), "{}", r.all());
+    let r = run(
+        env!("CARGO_BIN_EXE_ish"),
+        &[
+            "-c",
+            "module load mysql\nmydb status | head -3\nmodule info mysql\nmodule unload mysql",
+        ],
+        &env,
+        None,
+    );
+    assert!(
+        r.out.contains("MySQL is running") && r.out.contains("version:      8.0.36"),
+        "{}",
+        r.all()
+    );
     assert!(r.out.contains("commands:  mydb"), "{}", r.all());
 }

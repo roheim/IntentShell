@@ -68,7 +68,10 @@ impl Args {
                 let v = match inline {
                     Some(v) => v,
                     None => {
-                        let v = raw.get(i).cloned().ok_or(format!("--{name} needs a value"))?;
+                        let v = raw
+                            .get(i)
+                            .cloned()
+                            .ok_or(format!("--{name} needs a value"))?;
                         i += 1;
                         v
                     }
@@ -91,7 +94,9 @@ impl Args {
     pub fn num(&self, n: &str, default: u64) -> Result<u64, String> {
         match self.val(n) {
             None => Ok(default),
-            Some(v) => v.parse::<u64>().map_err(|_| format!("--{n} needs a number, got '{v}'")),
+            Some(v) => v
+                .parse::<u64>()
+                .map_err(|_| format!("--{n} needs a number, got '{v}'")),
         }
     }
     pub fn pos(&self, i: usize) -> Option<&str> {
@@ -103,7 +108,11 @@ impl Args {
 
 /// Names of databases, roles, tables and settings: letters, digits, `_ . - $`.
 pub fn valid_ident(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 128 && s.chars().all(|c| c.is_ascii_alphanumeric() || "_.-$".contains(c)) && !s.starts_with('-')
+    !s.is_empty()
+        && s.len() <= 128
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_.-$".contains(c))
+        && !s.starts_with('-')
 }
 
 pub fn valid_path(s: &str) -> bool {
@@ -147,7 +156,13 @@ impl Out {
 pub type Env = Vec<(String, String)>;
 
 /// Run a program, capturing output. Code 127 if it cannot start, 124 on timeout.
-pub fn run(prog: &str, args: &[String], env: &[(String, String)], timeout: Duration, stdin: Option<&Path>) -> Out {
+pub fn run(
+    prog: &str,
+    args: &[String],
+    env: &[(String, String)],
+    timeout: Duration,
+    stdin: Option<&Path>,
+) -> Out {
     let mut c = Command::new(prog);
     c.args(args);
     for (k, v) in env {
@@ -156,14 +171,26 @@ pub fn run(prog: &str, args: &[String], env: &[(String, String)], timeout: Durat
     match stdin {
         Some(p) => match fs::File::open(p) {
             Ok(f) => c.stdin(Stdio::from(f)),
-            Err(e) => return Out { code: 1, stdout: String::new(), stderr: format!("{}: {e}", p.display()) },
+            Err(e) => {
+                return Out {
+                    code: 1,
+                    stdout: String::new(),
+                    stderr: format!("{}: {e}", p.display()),
+                }
+            }
         },
         None => c.stdin(Stdio::null()),
     };
     c.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = match c.spawn() {
         Ok(ch) => ch,
-        Err(e) => return Out { code: 127, stdout: String::new(), stderr: format!("{prog}: {e}") },
+        Err(e) => {
+            return Out {
+                code: 127,
+                stdout: String::new(),
+                stderr: format!("{prog}: {e}"),
+            }
+        }
     };
     let mut so = child.stdout.take().unwrap();
     let mut se = child.stderr.take().unwrap();
@@ -228,7 +255,11 @@ pub fn run(prog: &str, args: &[String], env: &[(String, String)], timeout: Durat
     if code == 124 {
         stderr.push_str(&format!("timed out after {}s\n", timeout.as_secs()));
     }
-    Out { code, stdout, stderr }
+    Out {
+        code,
+        stdout,
+        stderr,
+    }
 }
 
 pub fn strs(a: &[&str]) -> Vec<String> {
@@ -268,13 +299,18 @@ pub fn find_tool(name: &str, override_env: &str, extra_dirs: &[PathBuf]) -> Opti
 
 /// Children of `dir` whose names sort highest first (newest version first).
 pub fn children_desc(dir: &str) -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = fs::read_dir(dir).map(|r| r.flatten().map(|e| e.path()).collect()).unwrap_or_default();
-    v.sort_by(|a, b| version_key(b).cmp(&version_key(a)));
+    let mut v: Vec<PathBuf> = fs::read_dir(dir)
+        .map(|r| r.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    v.sort_by_key(|b| std::cmp::Reverse(version_key(b)));
     v
 }
 
 fn version_key(p: &Path) -> Vec<u64> {
-    let n = p.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+    let n = p
+        .file_name()
+        .map(|f| f.to_string_lossy().to_string())
+        .unwrap_or_default();
     let mut key = Vec::new();
     let mut cur = String::new();
     for c in n.chars().chain(std::iter::once(' ')) {
@@ -330,7 +366,12 @@ pub fn read_file(path: &Path, sudo: bool) -> Result<String, String> {
     match fs::read_to_string(path) {
         Ok(t) => Ok(t),
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && sudo => {
-            let o = run_priv(true, "cat", &[path.display().to_string()], Duration::from_secs(10));
+            let o = run_priv(
+                true,
+                "cat",
+                &[path.display().to_string()],
+                Duration::from_secs(10),
+            );
             if o.ok() {
                 Ok(o.stdout)
             } else {
@@ -347,9 +388,15 @@ pub fn write_file(path: &Path, content: &str, sudo: bool) -> Result<(), String> 
     match fs::write(path, content) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && sudo => {
-            let tmp = std::env::temp_dir().join(format!("ish-db-{}-{}", std::process::id(), now_secs()));
+            let tmp =
+                std::env::temp_dir().join(format!("ish-db-{}-{}", std::process::id(), now_secs()));
             fs::write(&tmp, content).map_err(|e| format!("{}: {e}", tmp.display()))?;
-            let o = run_priv(true, "cp", &[tmp.display().to_string(), path.display().to_string()], Duration::from_secs(10));
+            let o = run_priv(
+                true,
+                "cp",
+                &[tmp.display().to_string(), path.display().to_string()],
+                Duration::from_secs(10),
+            );
             let _ = fs::remove_file(&tmp);
             if o.ok() {
                 Ok(())
@@ -365,7 +412,12 @@ pub fn make_dir(path: &Path, sudo: bool) -> Result<(), String> {
     match fs::create_dir_all(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && sudo => {
-            let o = run_priv(true, "mkdir", &strs(&["-p", &path.display().to_string()]), Duration::from_secs(10));
+            let o = run_priv(
+                true,
+                "mkdir",
+                &strs(&["-p", &path.display().to_string()]),
+                Duration::from_secs(10),
+            );
             if o.ok() {
                 Ok(())
             } else {
@@ -385,19 +437,30 @@ pub fn create_private(path: &Path, content: &str) -> Result<(), String> {
         use std::os::unix::fs::OpenOptionsExt;
         o.mode(0o600);
     }
-    let mut f = o.open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    f.write_all(content.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))
+    let mut f = o
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    f.write_all(content.as_bytes())
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 pub fn now_secs() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// `YYYYMMDD-HHMMSS` in UTC.
 pub fn stamp(secs: u64) -> String {
     let (y, m, d) = civil(secs / 86400);
     let r = secs % 86400;
-    format!("{y:04}{m:02}{d:02}-{:02}{:02}{:02}", r / 3600, r % 3600 / 60, r % 60)
+    format!(
+        "{y:04}{m:02}{d:02}-{:02}{:02}{:02}",
+        r / 3600,
+        r % 3600 / 60,
+        r % 60
+    )
 }
 
 /// Days since 1970-01-01 to (year, month, day).
@@ -485,7 +548,9 @@ fn section_of(line: &str) -> Option<String> {
 /// Line index ranges `(start, end)` of the lines belonging to `section` (`None` =
 /// the whole file).
 fn section_ranges(lines: &[&str], section: Option<&str>) -> Vec<(usize, usize)> {
-    let Some(sec) = section else { return vec![(0, lines.len())] };
+    let Some(sec) = section else {
+        return vec![(0, lines.len())];
+    };
     let mut out = Vec::new();
     let mut cur: Option<usize> = None;
     for (i, l) in lines.iter().enumerate() {
@@ -523,7 +588,13 @@ pub fn conf_get(text: &str, section: Option<&str>, key: &str, dash_eq: bool) -> 
 
 /// Set `key` to the already rendered `value`: replace the last assignment in
 /// place, else append (creating `[section]` when needed).
-pub fn conf_set(text: &str, section: Option<&str>, key: &str, value: &str, dash_eq: bool) -> String {
+pub fn conf_set(
+    text: &str,
+    section: Option<&str>,
+    key: &str,
+    value: &str,
+    dash_eq: bool,
+) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let want = norm_key(key, dash_eq);
     let mut last: Option<usize> = None;
@@ -575,7 +646,12 @@ pub fn conf_unset(text: &str, section: Option<&str>, key: &str, dash_eq: bool) -
             }
         }
     }
-    let kept: Vec<&str> = lines.iter().enumerate().filter(|(i, _)| !drop.contains(i)).map(|(_, l)| *l).collect();
+    let kept: Vec<&str> = lines
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !drop.contains(i))
+        .map(|(_, l)| *l)
+        .collect();
     let mut s = kept.join("\n");
     if !s.is_empty() {
         s.push('\n');
@@ -586,7 +662,9 @@ pub fn conf_unset(text: &str, section: Option<&str>, key: &str, dash_eq: bool) -
 /// Keys that must never be printed.
 pub fn is_secret_key(k: &str) -> bool {
     let k = k.to_ascii_lowercase();
-    ["password", "secret", "token", "passwd"].iter().any(|w| k.contains(w))
+    ["password", "secret", "token", "passwd"]
+        .iter()
+        .any(|w| k.contains(w))
 }
 
 /// `text` with the value of every secret-looking assignment replaced by `***`.
@@ -639,7 +717,11 @@ fn write_new(path: &Path, content: &str, sudo: bool) -> Result<(), String> {
 
 pub fn list_backups(conf: &Path) -> Vec<String> {
     let mut v: Vec<String> = fs::read_dir(backup_dir(conf))
-        .map(|r| r.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect())
+        .map(|r| {
+            r.flatten()
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .collect()
+        })
         .unwrap_or_default();
     v.sort();
     v
@@ -651,7 +733,12 @@ fn prune_backups(conf: &Path, sudo: bool) {
         for old in &all[..all.len() - KEEP_BACKUPS] {
             let p = backup_dir(conf).join(old);
             if fs::remove_file(&p).is_err() && sudo {
-                let _ = run_priv(true, "rm", &strs(&["-f", &p.display().to_string()]), Duration::from_secs(5));
+                let _ = run_priv(
+                    true,
+                    "rm",
+                    &strs(&["-f", &p.display().to_string()]),
+                    Duration::from_secs(5),
+                );
             }
         }
     }
@@ -661,7 +748,10 @@ fn prune_backups(conf: &Path, sudo: bool) {
 pub fn find_backup(conf: &Path, id: &str) -> Result<PathBuf, String> {
     let all = list_backups(conf);
     if id == "latest" {
-        return all.last().map(|n| backup_dir(conf).join(n)).ok_or_else(|| "there are no checkpoints".to_string());
+        return all
+            .last()
+            .map(|n| backup_dir(conf).join(n))
+            .ok_or_else(|| "there are no checkpoints".to_string());
     }
     if all.iter().any(|n| n == id) {
         return Ok(backup_dir(conf).join(id));
@@ -670,7 +760,10 @@ pub fn find_backup(conf: &Path, id: &str) -> Result<PathBuf, String> {
     match hits.len() {
         1 => Ok(backup_dir(conf).join(hits[0])),
         0 => Err(format!("no checkpoint '{id}' (see `config backups`)")),
-        _ => Err(format!("'{id}' matches {} checkpoints, be more specific", hits.len())),
+        _ => Err(format!(
+            "'{id}' matches {} checkpoints, be more specific",
+            hits.len()
+        )),
     }
 }
 
@@ -712,12 +805,24 @@ impl Kind {
 }
 
 pub fn systemd_has_unit(unit: &str) -> bool {
-    let o = run("systemctl", &strs(&["cat", &format!("{unit}.service")]), &[], Duration::from_secs(10), None);
+    let o = run(
+        "systemctl",
+        &strs(&["cat", &format!("{unit}.service")]),
+        &[],
+        Duration::from_secs(10),
+        None,
+    );
     o.ok()
 }
 
 pub fn systemd_active(unit: &str) -> bool {
-    let o = run("systemctl", &strs(&["is-active", unit]), &[], Duration::from_secs(10), None);
+    let o = run(
+        "systemctl",
+        &strs(&["is-active", unit]),
+        &[],
+        Duration::from_secs(10),
+        None,
+    );
     o.stdout.trim() == "active"
 }
 
@@ -829,13 +934,19 @@ impl Report {
         for (l, _, m) in &self.items {
             s.push_str(&format!("  [{:^4}] {m}\n", l.tag()));
         }
-        let (o, w, f) = (self.count(Level::Ok), self.count(Level::Warn), self.count(Level::Fail));
+        let (o, w, f) = (
+            self.count(Level::Ok),
+            self.count(Level::Warn),
+            self.count(Level::Fail),
+        );
         let verdict = match self.worst() {
             Level::Ok => "healthy",
             Level::Warn => "healthy, with warnings",
             Level::Fail => "NOT healthy",
         };
-        s.push_str(&format!("\n{what} is {verdict} ({o} ok, {w} warnings, {f} failures)\n"));
+        s.push_str(&format!(
+            "\n{what} is {verdict} ({o} ok, {w} warnings, {f} failures)\n"
+        ));
         s
     }
     pub fn json(&self) -> Value {
@@ -914,7 +1025,13 @@ pub fn tail_file(path: &Path, n: usize) -> Result<Vec<String>, String> {
 
 /// Free kilobytes on the filesystem holding `path` (`df -Pk`).
 pub fn disk_free(path: &Path) -> Option<(u64, u64)> {
-    let o = run("df", &strs(&["-Pk", &path.display().to_string()]), &[], Duration::from_secs(5), None);
+    let o = run(
+        "df",
+        &strs(&["-Pk", &path.display().to_string()]),
+        &[],
+        Duration::from_secs(5),
+        None,
+    );
     if !o.ok() {
         return None;
     }
@@ -924,7 +1041,6 @@ pub fn disk_free(path: &Path) -> Option<(u64, u64)> {
     let avail: u64 = f.get(3)?.parse().ok()?;
     Some((total * 1024, avail * 1024))
 }
-
 
 /// Print rows as a table, or as a JSON array of objects (numbers stay numbers).
 pub fn emit_rows(headers: &[&str], rows: &[Vec<String>], json: bool) {
@@ -948,13 +1064,18 @@ pub fn emit_rows(headers: &[&str], rows: &[Vec<String>], json: bool) {
 
 /// A number when the text is one (no leading zeros), else the string.
 pub fn json_scalar(v: &str) -> Value {
-    let plain = !v.is_empty() && !(v.len() > 1 && v.starts_with('0') && !v.starts_with("0.")) && !v.starts_with('+');
+    let plain = !v.is_empty()
+        && !(v.len() > 1 && v.starts_with('0') && !v.starts_with("0."))
+        && !v.starts_with('+');
     if plain {
         if let Ok(i) = v.parse::<i64>() {
             return Value::from(i);
         }
         if let Ok(f) = v.parse::<f64>() {
-            if f.is_finite() && v.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '-') {
+            if f.is_finite()
+                && v.chars()
+                    .all(|c| c.is_ascii_digit() || c == '.' || c == '-')
+            {
                 return Value::from(f);
             }
         }
@@ -985,8 +1106,14 @@ mod tests {
     #[test]
     fn pg_style_conf() {
         let t = "# c\nmax_connections = 100  # comment\nshared_buffers '128MB'\nlisten_addresses = 'localhost'\n";
-        assert_eq!(conf_get(t, None, "max_connections", false).as_deref(), Some("100"));
-        assert_eq!(conf_get(t, None, "shared_buffers", false).as_deref(), Some("128MB"));
+        assert_eq!(
+            conf_get(t, None, "max_connections", false).as_deref(),
+            Some("100")
+        );
+        assert_eq!(
+            conf_get(t, None, "shared_buffers", false).as_deref(),
+            Some("128MB")
+        );
         let s = conf_set(t, None, "max_connections", "200", false);
         assert!(s.contains("max_connections = 200\n") && !s.contains("100"));
         let s = conf_set(t, None, "work_mem", "8MB", false);
@@ -999,7 +1126,10 @@ mod tests {
     #[test]
     fn mysql_style_conf_sections() {
         let t = "[client]\nport=3306\n\n[mysqld]\nbind-address = 127.0.0.1\nmax_connections=50\n\n[mysqldump]\nquick\n";
-        assert_eq!(conf_get(t, Some("mysqld"), "bind_address", true).as_deref(), Some("127.0.0.1"));
+        assert_eq!(
+            conf_get(t, Some("mysqld"), "bind_address", true).as_deref(),
+            Some("127.0.0.1")
+        );
         assert_eq!(conf_get(t, Some("mysqld"), "port", true), None);
         let s = conf_set(t, Some("mysqld"), "max_connections", "200", true);
         assert!(s.contains("max_connections = 200"));
@@ -1012,8 +1142,16 @@ mod tests {
 
     #[test]
     fn redaction_and_validation() {
-        assert_eq!(redact_conf("a = 1\nssl_key_password = hunter2", false), "a = 1\nssl_key_password = ***");
-        assert!(valid_ident("my-db_1") && !valid_ident("a b") && !valid_ident("-x") && !valid_ident("a;b"));
+        assert_eq!(
+            redact_conf("a = 1\nssl_key_password = hunter2", false),
+            "a = 1\nssl_key_password = ***"
+        );
+        assert!(
+            valid_ident("my-db_1")
+                && !valid_ident("a b")
+                && !valid_ident("-x")
+                && !valid_ident("a;b")
+        );
         assert!(!valid_conf_value("a'b") && !valid_conf_value("") && valid_conf_value("128MB"));
         assert_eq!(sql_str("o'k"), "'o''k'");
     }

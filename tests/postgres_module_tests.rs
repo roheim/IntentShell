@@ -70,10 +70,19 @@ impl Env {
         vec![
             ("PGDB_PSQL", self.s.path("psql").display().to_string()),
             ("PGDB_PGCTL", self.s.path("pg_ctl").display().to_string()),
-            ("PGDB_POSTGRES", self.s.path("postgres").display().to_string()),
+            (
+                "PGDB_POSTGRES",
+                self.s.path("postgres").display().to_string(),
+            ),
             ("PGDB_PGDUMP", self.s.path("pg_dump").display().to_string()),
-            ("PGDB_CONF", self.s.path("postgresql.conf").display().to_string()),
-            ("PGDB_BACKUP_DIR", self.s.path("backups").display().to_string()),
+            (
+                "PGDB_CONF",
+                self.s.path("postgresql.conf").display().to_string(),
+            ),
+            (
+                "PGDB_BACKUP_DIR",
+                self.s.path("backups").display().to_string(),
+            ),
             ("PGDB_SERVICE", "direct".into()),
             ("PGDB_SUDO", "0".into()),
             ("PGDB_READY_TRIES", "3".into()),
@@ -100,7 +109,13 @@ const STATUS: &str = "pg_postmaster_start_time=>PostgreSQL 16.2 on x86_64-pc-lin
 fn manifest_names_the_command() {
     let r = run(BIN, &["--ish-manifest"], &[], None);
     assert_eq!(r.code, 0);
-    assert!(r.out.contains("command: pgdb\n") && r.out.contains("version: ") && r.out.contains("description: Manage PostgreSQL"), "{}", r.out);
+    assert!(
+        r.out.contains("command: pgdb\n")
+            && r.out.contains("version: ")
+            && r.out.contains("description: Manage PostgreSQL"),
+        "{}",
+        r.out
+    );
 }
 
 #[test]
@@ -108,7 +123,14 @@ fn status_reports_and_exit_code_follows_reachability() {
     let e = Env::new("status", &format!("{STATUS}\n"));
     let r = e.pgdb(&["status"]);
     assert_eq!(r.code, 0, "{}", r.all());
-    assert!(r.out.contains("PostgreSQL 16.2") && r.out.contains("primary") && r.out.contains("01:01:01") && r.out.contains("7 of 100"), "{}", r.out);
+    assert!(
+        r.out.contains("PostgreSQL 16.2")
+            && r.out.contains("primary")
+            && r.out.contains("01:01:01")
+            && r.out.contains("7 of 100"),
+        "{}",
+        r.out
+    );
     let j = e.pgdb(&["status", "--json"]);
     let v: serde_json::Value = serde_json::from_str(&j.out).unwrap();
     assert_eq!(v["running"], true);
@@ -117,19 +139,33 @@ fn status_reports_and_exit_code_follows_reachability() {
     e.s.write("down", "");
     let r = e.pgdb(&["status"]);
     assert_eq!(r.code, 1);
-    assert!(r.out.contains("not reachable") && r.out.contains("No such file"), "{}", r.out);
+    assert!(
+        r.out.contains("not reachable") && r.out.contains("No such file"),
+        "{}",
+        r.out
+    );
 }
 
 #[test]
 fn password_goes_through_the_environment_never_the_command_line() {
     let e = Env::new("secret", &format!("{STATUS}\n"));
     e.s.write("pw", "s3cret-pw\n");
-    let r = e.pgdb_with(&["status"], &[("PGDB_PASSWORD_FILE", e.s.path("pw").display().to_string()), ("PGDB_HOST", "db1".into())], None);
+    let r = e.pgdb_with(
+        &["status"],
+        &[
+            ("PGDB_PASSWORD_FILE", e.s.path("pw").display().to_string()),
+            ("PGDB_HOST", "db1".into()),
+        ],
+        None,
+    );
     assert_eq!(r.code, 0, "{}", r.all());
     let log = e.s.read("psql.log");
     assert!(log.contains("PW=s3cret-pw|"), "{log}");
     assert!(log.contains("HOST=db1"), "{log}");
-    assert!(!log.split('|').next().unwrap().contains("s3cret"), "password on the command line: {log}");
+    assert!(
+        !log.split('|').next().unwrap().contains("s3cret"),
+        "password on the command line: {log}"
+    );
     assert!(!r.all().contains("s3cret"));
 }
 
@@ -137,7 +173,10 @@ fn password_goes_through_the_environment_never_the_command_line() {
 fn reads_are_read_only_sessions_and_writes_are_not() {
     let e = Env::new("ro", &format!("{STATUS}\nFROM pg_stat_activity WHERE pid = 42=>42\\talice\\tshop\\tactive\\tf\npg_cancel_backend=>t\n"));
     e.pgdb(&["status"]);
-    assert!(e.s.read("psql.log").contains("default_transaction_read_only=on"));
+    assert!(e
+        .s
+        .read("psql.log")
+        .contains("default_transaction_read_only=on"));
     let r = e.pgdb_with(&["kill", "42", "--yes"], &[], None);
     assert_eq!(r.code, 0, "{}", r.all());
     let sql = e.s.read("sql.log");
@@ -153,11 +192,24 @@ fn kill_asks_first_and_checks_the_pid() {
     let r = e.pgdb(&["kill", "42"]);
     assert_eq!(r.code, 1, "{}", r.all());
     assert!(!e.s.read("sql.log").contains("pg_cancel_backend"));
-    assert!(e.pgdb(&["kill", "43", "--yes"]).err.contains("this very session"));
-    assert!(e.pgdb(&["kill", "1; DROP"]).err.contains("PID must be a number"));
-    assert!(e.pgdb(&["kill", "99", "--yes"]).err.contains("no session with pid 99"));
+    assert!(e
+        .pgdb(&["kill", "43", "--yes"])
+        .err
+        .contains("this very session"));
+    assert!(e
+        .pgdb(&["kill", "1; DROP"])
+        .err
+        .contains("PID must be a number"));
+    assert!(e
+        .pgdb(&["kill", "99", "--yes"])
+        .err
+        .contains("no session with pid 99"));
     let d = e.pgdb(&["kill", "42", "--terminate", "--dry-run"]);
-    assert!(d.out.contains("terminate the session") && d.out.contains("dry run"), "{}", d.out);
+    assert!(
+        d.out.contains("terminate the session") && d.out.contains("dry run"),
+        "{}",
+        d.out
+    );
     assert!(!e.s.read("sql.log").contains("pg_terminate_backend"));
 }
 
@@ -177,9 +229,21 @@ fn health_grades_findings_and_sets_the_exit_code() {
     let e = Env::new("health", &answers);
     let r = e.pgdb(&["health"]);
     assert_eq!(r.code, 2, "{}", r.all());
-    assert!(r.out.contains("[FAIL] connections 97 of 97 usable (100%)"), "{}", r.out);
-    assert!(r.out.contains("oldest transaction age 1700000000") && r.out.contains("[warn]"), "{}", r.out);
-    assert!(r.out.contains("2 inactive replication slot") && r.out.contains("NOT healthy"), "{}", r.out);
+    assert!(
+        r.out.contains("[FAIL] connections 97 of 97 usable (100%)"),
+        "{}",
+        r.out
+    );
+    assert!(
+        r.out.contains("oldest transaction age 1700000000") && r.out.contains("[warn]"),
+        "{}",
+        r.out
+    );
+    assert!(
+        r.out.contains("2 inactive replication slot") && r.out.contains("NOT healthy"),
+        "{}",
+        r.out
+    );
 }
 
 #[test]
@@ -188,7 +252,11 @@ fn health_fails_with_status_2_when_the_server_is_down() {
     e.s.write("down", "");
     let r = e.pgdb(&["health"]);
     assert_eq!(r.code, 2, "{}", r.all());
-    assert!(r.out.contains("cannot connect") && r.out.contains("NOT healthy"), "{}", r.out);
+    assert!(
+        r.out.contains("cannot connect") && r.out.contains("NOT healthy"),
+        "{}",
+        r.out
+    );
     let j = e.pgdb(&["health", "--json"]);
     let v: serde_json::Value = serde_json::from_str(&j.out).unwrap();
     assert_eq!(v["status"], "fail");
@@ -200,7 +268,11 @@ fn health_warns_on_a_busy_server_and_strict_exits_1() {
     let e = Env::new("warn", &answers);
     let r = e.pgdb(&["health", "--strict"]);
     assert_eq!(r.code, 1, "{}", r.all());
-    assert!(r.out.contains("connections 90 of 97") && r.out.contains("warnings"), "{}", r.out);
+    assert!(
+        r.out.contains("connections 90 of 97") && r.out.contains("warnings"),
+        "{}",
+        r.out
+    );
     assert_eq!(e.pgdb(&["health"]).code, 0);
 }
 
@@ -213,11 +285,28 @@ fn queries_locks_and_sizes_render_rows() {
          pg_database_size=>shop\\t5368709120\\npostgres\\t8000000\n",
     );
     let r = e.pgdb(&["queries"]);
-    assert!(r.out.contains("101") && r.out.contains("Lock:relation") && r.out.contains("UPDATE orders SET x = 1"), "{}", r.out);
+    assert!(
+        r.out.contains("101")
+            && r.out.contains("Lock:relation")
+            && r.out.contains("UPDATE orders SET x = 1"),
+        "{}",
+        r.out
+    );
     let r = e.pgdb(&["queries", "--no-text"]);
-    assert!(e.s.read("sql.log").contains("'' FROM pg_stat_activity") || e.s.read("sql.log").contains(", '' "), "{}", r.out);
+    assert!(
+        e.s.read("sql.log").contains("'' FROM pg_stat_activity")
+            || e.s.read("sql.log").contains(", '' "),
+        "{}",
+        r.out
+    );
     let r = e.pgdb(&["locks"]);
-    assert!(r.out.contains("BLOCKER PID") && r.out.contains("55") && r.out.contains("idle in transaction"), "{}", r.out);
+    assert!(
+        r.out.contains("BLOCKER PID")
+            && r.out.contains("55")
+            && r.out.contains("idle in transaction"),
+        "{}",
+        r.out
+    );
     let r = e.pgdb(&["queries", "--json"]);
     let v: serde_json::Value = serde_json::from_str(&r.out).unwrap();
     assert_eq!(v[0]["pid"], 101);
@@ -229,7 +318,12 @@ fn queries_locks_and_sizes_render_rows() {
 #[test]
 fn database_and_identifier_arguments_are_validated() {
     let e = Env::new("valid", "");
-    for args in [&["backup", "a;b"][..], &["sizes", "--db", "x y"], &["indexes", "--db", "-rf"], &["config", "get", "a;b"]] {
+    for args in [
+        &["backup", "a;b"][..],
+        &["sizes", "--db", "x y"],
+        &["indexes", "--db", "-rf"],
+        &["config", "get", "a;b"],
+    ] {
         let r = e.pgdb(args);
         assert_eq!(r.code, 1, "{args:?}: {}", r.all());
         assert!(r.err.contains("not a valid"), "{args:?}: {}", r.all());
@@ -244,24 +338,49 @@ fn config_set_checks_rolls_back_and_restores() {
     // plain set: checkpoint, in-place edit, restart hint
     let r = e.pgdb(&["config", "set", "max_connections", "200"]);
     assert_eq!(r.code, 0, "{}", r.all());
-    assert!(conf().contains("max_connections = 200\n") && !conf().contains("= 100"), "{}", conf());
-    assert!(r.out.contains("pgdb restart") && r.out.contains("checkpoint "), "{}", r.out);
+    assert!(
+        conf().contains("max_connections = 200\n") && !conf().contains("= 100"),
+        "{}",
+        conf()
+    );
+    assert!(
+        r.out.contains("pgdb restart") && r.out.contains("checkpoint "),
+        "{}",
+        r.out
+    );
     // strings are quoted, units are not
     e.pgdb(&["config", "set", "work_mem", "8MB"]);
     e.pgdb(&["config", "set", "log_line_prefix", "%t"]);
-    assert!(conf().contains("work_mem = 8MB\n") && conf().contains("log_line_prefix = '%t'\n"), "{}", conf());
+    assert!(
+        conf().contains("work_mem = 8MB\n") && conf().contains("log_line_prefix = '%t'\n"),
+        "{}",
+        conf()
+    );
     // a value the checks reject puts the old file back
     let before = conf();
     let r = e.pgdb(&["config", "set", "port", "99999"]);
     assert_eq!(r.code, 1, "{}", r.all());
-    assert!(r.err.contains("port") && r.err.contains("put back"), "{}", r.err);
+    assert!(
+        r.err.contains("port") && r.err.contains("put back"),
+        "{}",
+        r.err
+    );
     assert_eq!(conf(), before);
     // the stub postgres rejects BROKEN
     let r = e.pgdb(&["config", "set", "wal_level", "BROKEN"]);
     assert_eq!(r.code, 1, "{}", r.all());
-    assert!(r.err.contains("rejects") && conf() == before, "{}{}", r.err, conf());
+    assert!(
+        r.err.contains("rejects") && conf() == before,
+        "{}{}",
+        r.err,
+        conf()
+    );
     // bad input never reaches the file
-    for bad in [&["config", "set", "max_connections", "1'; DROP"][..], &["config", "set", "ssl_key_password", "x"], &["config", "set", "Bad Key", "1"]] {
+    for bad in [
+        &["config", "set", "max_connections", "1'; DROP"][..],
+        &["config", "set", "ssl_key_password", "x"],
+        &["config", "set", "Bad Key", "1"],
+    ] {
         assert_eq!(e.pgdb(bad).code, 1, "{bad:?}");
     }
     assert_eq!(conf(), before);
@@ -273,7 +392,11 @@ fn config_set_checks_rolls_back_and_restores() {
     let first = backups.lines().next().unwrap().to_string();
     let r = e.pgdb(&["config", "restore", &first, "--yes"]);
     assert_eq!(r.code, 0, "{}", r.all());
-    assert!(conf().contains("max_connections = 100") && !conf().contains("work_mem"), "{}", conf());
+    assert!(
+        conf().contains("max_connections = 100") && !conf().contains("work_mem"),
+        "{}",
+        conf()
+    );
     // unset
     let r = e.pgdb(&["config", "unset", "shared_buffers"]);
     assert_eq!(r.code, 0, "{}", r.all());
@@ -287,11 +410,21 @@ fn config_show_and_get_never_print_secrets() {
     c.push_str("ssl_passphrase_command_password = hunter2\n");
     e.s.write("postgresql.conf", &c);
     let r = e.pgdb(&["config", "show"]);
-    assert!(!r.out.contains("hunter2") && r.out.contains("max_connections = 100") && r.out.contains("***"), "{}", r.out);
+    assert!(
+        !r.out.contains("hunter2")
+            && r.out.contains("max_connections = 100")
+            && r.out.contains("***"),
+        "{}",
+        r.out
+    );
     let r = e.pgdb(&["config", "get", "ssl_passphrase_command_password"]);
     assert!(!r.all().contains("hunter2"), "{}", r.all());
     let r = e.pgdb(&["config", "get", "max_connections"]);
-    assert!(r.out.contains("file:    100") && r.out.contains("running: 100"), "{}", r.out);
+    assert!(
+        r.out.contains("file:    100") && r.out.contains("running: 100"),
+        "{}",
+        r.out
+    );
 }
 
 #[test]
@@ -299,10 +432,18 @@ fn start_stop_restart_drive_the_service_and_wait() {
     let e = Env::new("svc", &format!("{STATUS}\n"));
     e.s.write("down", "");
     let r = e.pgdb(&["start", "--dry-run"]);
-    assert!(r.out.contains("pg_ctl") && r.out.contains("dry run") && e.s.read("pgctl.log").is_empty(), "{}", r.all());
+    assert!(
+        r.out.contains("pg_ctl") && r.out.contains("dry run") && e.s.read("pgctl.log").is_empty(),
+        "{}",
+        r.all()
+    );
     let r = e.pgdb(&["start"]);
     assert_eq!(r.code, 0, "{}", r.all());
-    assert!(r.out.contains("started") && e.s.read("pgctl.log").contains("start"), "{}", r.all());
+    assert!(
+        r.out.contains("started") && e.s.read("pgctl.log").contains("start"),
+        "{}",
+        r.all()
+    );
     assert!(!exists(&e.s.path("down")));
     assert!(e.pgdb(&["start"]).out.contains("already running"));
     // stop asks first when sessions are connected (and there is no terminal)
@@ -313,7 +454,11 @@ fn start_stop_restart_drive_the_service_and_wait() {
     assert!(e2.s.read("pgctl.log").is_empty());
     let r = e2.pgdb(&["stop", "--yes"]);
     assert_eq!(r.code, 0, "{}", r.all());
-    assert!(r.out.contains("stopped") && exists(&e2.s.path("down")), "{}", r.all());
+    assert!(
+        r.out.contains("stopped") && exists(&e2.s.path("down")),
+        "{}",
+        r.all()
+    );
 }
 
 #[test]
@@ -323,43 +468,84 @@ fn start_refuses_a_broken_configuration() {
     e.s.write("postgresql.conf", "max_connections = 100\nport = 99999\n");
     let r = e.pgdb(&["start"]);
     assert_eq!(r.code, 1, "{}", r.all());
-    assert!(r.err.contains("refusing to start") && e.s.read("pgctl.log").is_empty(), "{}", r.err);
+    assert!(
+        r.err.contains("refusing to start") && e.s.read("pgctl.log").is_empty(),
+        "{}",
+        r.err
+    );
 }
 
 #[test]
 fn backup_uses_pg_dump_and_never_overwrites() {
     let e = Env::new("backup", "");
     let r = e.pgdb(&["backup", "shop", "--dry-run"]);
-    assert!(r.out.contains("-Fc") && r.out.contains("dry run") && !exists(&e.s.path("backups")), "{}", r.all());
+    assert!(
+        r.out.contains("-Fc") && r.out.contains("dry run") && !exists(&e.s.path("backups")),
+        "{}",
+        r.all()
+    );
     let r = e.pgdb(&["backup", "shop"]);
     assert_eq!(r.code, 0, "{}", r.all());
-    assert!(r.out.contains("shop-") && r.out.contains(".dump"), "{}", r.out);
+    assert!(
+        r.out.contains("shop-") && r.out.contains(".dump"),
+        "{}",
+        r.out
+    );
     let r = e.pgdb(&["backups"]);
-    assert!(r.out.contains("shop-") && r.out.contains("FILE"), "{}", r.out);
+    assert!(
+        r.out.contains("shop-") && r.out.contains("FILE"),
+        "{}",
+        r.out
+    );
     assert!(e.pgdb(&["backup"]).err.contains("usage"));
     assert!(e.pgdb(&["backup", "shop", "--all"]).err.contains("usage"));
     let r = e.pgdb(&["backup", "shop", "--format", "plain", "--schema-only"]);
-    assert!(r.out.contains(".sql") && e.s.read("dump.log").contains("--schema-only"), "{}", r.all());
+    assert!(
+        r.out.contains(".sql") && e.s.read("dump.log").contains("--schema-only"),
+        "{}",
+        r.all()
+    );
 }
 
 #[test]
 fn restore_needs_confirmation_and_a_target() {
     let e = Env::new("restore", "");
-    e.s.script("pg_restore", "#!/bin/sh\necho \"$*\" >> \"$(dirname \"$0\")/restore.log\"\n");
+    e.s.script(
+        "pg_restore",
+        "#!/bin/sh\necho \"$*\" >> \"$(dirname \"$0\")/restore.log\"\n",
+    );
     let dump = e.s.write("a.dump", "x");
     let d = dump.display().to_string();
-    let env = [("PGDB_PGRESTORE", e.s.path("pg_restore").display().to_string())];
-    assert!(e.pgdb_with(&["restore", &d], &env, None).err.contains("--db"));
+    let env = [(
+        "PGDB_PGRESTORE",
+        e.s.path("pg_restore").display().to_string(),
+    )];
+    assert!(e
+        .pgdb_with(&["restore", &d], &env, None)
+        .err
+        .contains("--db"));
     let r = e.pgdb_with(&["restore", &d, "--db", "shop"], &env, None);
     assert_eq!(r.code, 1, "{}", r.all());
     assert!(e.s.read("restore.log").is_empty());
     let r = e.pgdb_with(&["restore", &d, "--db", "shop", "--yes"], &env, None);
     assert_eq!(r.code, 0, "{}", r.all());
-    assert!(e.s.read("restore.log").contains("-d shop"), "{}", e.s.read("restore.log"));
+    assert!(
+        e.s.read("restore.log").contains("-d shop"),
+        "{}",
+        e.s.read("restore.log")
+    );
     // --clean needs the word DROP typed
-    let r = e.pgdb_with(&["restore", &d, "--db", "shop", "--yes", "--clean"], &env, Some("no\n"));
+    let r = e.pgdb_with(
+        &["restore", &d, "--db", "shop", "--yes", "--clean"],
+        &env,
+        Some("no\n"),
+    );
     assert_eq!(r.code, 1, "{}", r.all());
-    let r = e.pgdb_with(&["restore", &d, "--db", "shop", "--yes", "--clean"], &env, Some("DROP\n"));
+    let r = e.pgdb_with(
+        &["restore", &d, "--db", "shop", "--yes", "--clean"],
+        &env,
+        Some("DROP\n"),
+    );
     assert_eq!(r.code, 0, "{}", r.all());
     assert!(e.s.read("restore.log").contains("--clean --if-exists"));
 }
@@ -368,7 +554,11 @@ fn restore_needs_confirmation_and_a_target() {
 fn users_show_flags_and_never_a_password() {
     let e = Env::new("users", "FROM pg_roles r=>alice\\tt\\tf\\tf\\tt\\tf\\tf\\t\\t-1\\t\\ndbadmin\\tt\\tt\\tt\\tt\\tf\\tf\\t2027-01-01\\t5\\talice\n");
     let r = e.pgdb(&["users"]);
-    assert!(r.out.contains("alice") && r.out.contains("S--L--") && r.out.contains("flags:"), "{}", r.out);
+    assert!(
+        r.out.contains("alice") && r.out.contains("S--L--") && r.out.contains("flags:"),
+        "{}",
+        r.out
+    );
     assert!(!e.s.read("sql.log").contains("rolpassword"));
 }
 
@@ -381,9 +571,20 @@ fn logs_filter_and_summarise_a_file() {
     );
     let env = [("PGDB_LOG", e.s.path("pg.log").display().to_string())];
     let r = e.pgdb_with(&["logs", "--errors"], &env, None);
-    assert!(r.out.contains("does not exist") && !r.out.contains("ready"), "{}", r.out);
+    assert!(
+        r.out.contains("does not exist") && !r.out.contains("ready"),
+        "{}",
+        r.out
+    );
     let r = e.pgdb_with(&["logs", "--summary"], &env, None);
-    assert!(r.out.contains("1 FATAL, 2 ERROR") && r.out.contains("1 slow") && r.out.contains("1 failed logins") && r.out.contains("    2  "), "{}", r.out);
+    assert!(
+        r.out.contains("1 FATAL, 2 ERROR")
+            && r.out.contains("1 slow")
+            && r.out.contains("1 failed logins")
+            && r.out.contains("    2  "),
+        "{}",
+        r.out
+    );
     let r = e.pgdb_with(&["logs", "-n", "1"], &env, None);
     assert_eq!(r.out.lines().count(), 1);
     let r = e.pgdb_with(&["logs", "--grep", "READY"], &env, None);
@@ -401,6 +602,10 @@ fn loads_as_a_native_module_in_ish() {
     env.push(("INTENTSHELL_HOME", home.display().to_string()));
     let ish = env!("CARGO_BIN_EXE_ish");
     let r = run(ish, &["-c", "module load postgres\npgdb status | head -2\nmodule info postgres\nmodule unload postgres"], &env, None);
-    assert!(r.out.contains("PostgreSQL is running") && r.out.contains("version:      PostgreSQL 16.2"), "{}", r.all());
+    assert!(
+        r.out.contains("PostgreSQL is running") && r.out.contains("version:      PostgreSQL 16.2"),
+        "{}",
+        r.all()
+    );
     assert!(r.out.contains("commands:  pgdb"), "{}", r.all());
 }

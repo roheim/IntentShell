@@ -37,13 +37,23 @@ fn my_bin_dirs() -> Vec<PathBuf> {
     let mut v = vec![PathBuf::from("/usr/sbin"), PathBuf::from("/usr/libexec")];
     for base in ["/opt/homebrew/opt", "/usr/local/opt"] {
         for d in children_desc(base) {
-            let n = d.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let n = d
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
             if n.starts_with("mysql") || n.starts_with("mariadb") {
                 v.push(d.join("bin"));
             }
         }
     }
-    v.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/local/mysql/bin"].map(PathBuf::from));
+    v.extend(
+        [
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "/usr/local/mysql/bin",
+        ]
+        .map(PathBuf::from),
+    );
     v
 }
 
@@ -58,9 +68,17 @@ fn find_my_tool(names: &[&str], over: &str) -> Option<PathBuf> {
 
 impl Cfg {
     fn load() -> Result<Cfg, String> {
-        let timeout: u64 = env_or("MYDB_TIMEOUT", "4").parse().map_err(|_| "MYDB_TIMEOUT must be a number of seconds".to_string())?;
+        let timeout: u64 = env_or("MYDB_TIMEOUT", "4")
+            .parse()
+            .map_err(|_| "MYDB_TIMEOUT must be a number of seconds".to_string())?;
         let mut opts = Vec::new();
-        for (var, key) in [("MYDB_HOST", "host"), ("MYDB_PORT", "port"), ("MYDB_USER", "user"), ("MYDB_SOCKET", "socket"), ("MYDB_SSL_CA", "ssl-ca")] {
+        for (var, key) in [
+            ("MYDB_HOST", "host"),
+            ("MYDB_PORT", "port"),
+            ("MYDB_USER", "user"),
+            ("MYDB_SOCKET", "socket"),
+            ("MYDB_SSL_CA", "ssl-ca"),
+        ] {
             if let Some(v) = env_opt(var) {
                 if v.chars().any(|c| c.is_control()) {
                     return Err(format!("{var} has a control character"));
@@ -70,10 +88,18 @@ impl Cfg {
         }
         let password = match (env_opt("MYDB_PASSWORD"), env_opt("MYDB_PASSWORD_FILE")) {
             (Some(p), _) => Some(p),
-            (None, Some(f)) => Some(fs::read_to_string(&f).map_err(|e| format!("MYDB_PASSWORD_FILE {f}: {e}"))?.trim_end_matches(['\n', '\r']).to_string()),
+            (None, Some(f)) => Some(
+                fs::read_to_string(&f)
+                    .map_err(|e| format!("MYDB_PASSWORD_FILE {f}: {e}"))?
+                    .trim_end_matches(['\n', '\r'])
+                    .to_string(),
+            ),
             _ => None,
         };
-        if password.as_ref().is_some_and(|p| p.chars().any(|c| c.is_control())) {
+        if password
+            .as_ref()
+            .is_some_and(|p| p.chars().any(|c| c.is_control()))
+        {
             return Err("the password has a control character".into());
         }
         let as_user = env_opt("MYDB_AS");
@@ -83,7 +109,13 @@ impl Cfg {
             }
         }
         let kind = Kind::detect();
-        Ok(Cfg { as_user, sudo: use_sudo(&env_or("MYDB_SUDO", ""), kind == Kind::Brew), timeout, client_opts: opts, password })
+        Ok(Cfg {
+            as_user,
+            sudo: use_sudo(&env_or("MYDB_SUDO", ""), kind == Kind::Brew),
+            timeout,
+            client_opts: opts,
+            password,
+        })
     }
 
     /// Run a MySQL client program (`mysql`, `mysqladmin`, `mysqldump`) with the
@@ -91,19 +123,37 @@ impl Cfg {
     fn client(&self, prog: &Path, args: Vec<String>, secs: u64, stdin: Option<&Path>) -> Out {
         let mut file: Option<PathBuf> = None;
         let mut all = Vec::new();
-        let pw = if self.as_user.is_some() { None } else { self.password.as_ref() };
+        let pw = if self.as_user.is_some() {
+            None
+        } else {
+            self.password.as_ref()
+        };
         if !self.client_opts.is_empty() || pw.is_some() {
-            let p = std::env::temp_dir().join(format!("ish-mydb-{}-{}.cnf", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0)));
+            let p = std::env::temp_dir().join(format!(
+                "ish-mydb-{}-{}.cnf",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.subsec_nanos())
+                    .unwrap_or(0)
+            ));
             let mut text = String::from("[client]\n");
             for o in &self.client_opts {
                 text.push_str(o);
                 text.push('\n');
             }
             if let Some(pw) = pw {
-                text.push_str(&format!("password=\"{}\"\n", pw.replace('\\', "\\\\").replace('"', "\\\"")));
+                text.push_str(&format!(
+                    "password=\"{}\"\n",
+                    pw.replace('\\', "\\\\").replace('"', "\\\"")
+                ));
             }
             if let Err(e) = create_private(&p, &text) {
-                return Out { code: 1, stdout: String::new(), stderr: e };
+                return Out {
+                    code: 1,
+                    stdout: String::new(),
+                    stderr: e,
+                };
             }
             all.push(format!("--defaults-extra-file={}", p.display()));
             file = Some(p);
@@ -111,11 +161,22 @@ impl Cfg {
         all.extend(args);
         let o = match &self.as_user {
             Some(u) => {
-                let mut a = vec!["-n".to_string(), "-u".to_string(), u.clone(), prog.display().to_string()];
+                let mut a = vec![
+                    "-n".to_string(),
+                    "-u".to_string(),
+                    u.clone(),
+                    prog.display().to_string(),
+                ];
                 a.extend(all);
                 run("sudo", &a, &[], Duration::from_secs(secs), stdin)
             }
-            None => run(&prog.display().to_string(), &all, &[], Duration::from_secs(secs), stdin),
+            None => run(
+                &prog.display().to_string(),
+                &all,
+                &[],
+                Duration::from_secs(secs),
+                stdin,
+            ),
         };
         if let Some(f) = file {
             let _ = fs::remove_file(f);
@@ -124,7 +185,8 @@ impl Cfg {
     }
 
     fn mysql(&self) -> Result<PathBuf, String> {
-        find_my_tool(&["mysql", "mariadb"], "MYDB_MYSQL").ok_or_else(|| "mysql client not found (install it, or set MYDB_MYSQL)".to_string())
+        find_my_tool(&["mysql", "mariadb"], "MYDB_MYSQL")
+            .ok_or_else(|| "mysql client not found (install it, or set MYDB_MYSQL)".to_string())
     }
 
     fn query_db(&self, sql: &str, ro: bool, db: Option<&str>) -> Result<Vec<Vec<String>>, String> {
@@ -133,14 +195,35 @@ impl Cfg {
         if let Some(d) = db {
             args.extend(strs(&["-D", d]));
         }
-        let stmt = if ro { format!("SET SESSION TRANSACTION READ ONLY; {sql}") } else { sql.to_string() };
+        let stmt = if ro {
+            format!("SET SESSION TRANSACTION READ ONLY; {sql}")
+        } else {
+            sql.to_string()
+        };
         args.extend(strs(&["-e", &stmt]));
         let o = self.client(&bin, args, 30, None);
         if !o.ok() {
             let m = o.msg();
-            return Err(m.lines().find(|l| !l.trim().is_empty()).unwrap_or("mysql failed").to_string());
+            return Err(m
+                .lines()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("mysql failed")
+                .to_string());
         }
-        Ok(o.stdout.lines().map(|l| l.split('\t').map(|s| if s == "NULL" { String::new() } else { s.to_string() }).collect()).collect())
+        Ok(o.stdout
+            .lines()
+            .map(|l| {
+                l.split('\t')
+                    .map(|s| {
+                        if s == "NULL" {
+                            String::new()
+                        } else {
+                            s.to_string()
+                        }
+                    })
+                    .collect()
+            })
+            .collect())
     }
 
     fn query(&self, sql: &str) -> Result<Vec<Vec<String>>, String> {
@@ -148,7 +231,12 @@ impl Cfg {
     }
 
     fn scalar(&self, sql: &str) -> Result<String, String> {
-        Ok(self.query(sql)?.into_iter().next().and_then(|r| r.into_iter().next()).unwrap_or_default())
+        Ok(self
+            .query(sql)?
+            .into_iter()
+            .next()
+            .and_then(|r| r.into_iter().next())
+            .unwrap_or_default())
     }
 
     fn reachable(&self) -> Result<(), String> {
@@ -157,9 +245,23 @@ impl Cfg {
 
     /// `SHOW GLOBAL STATUS` or `VARIABLES` as a map.
     fn show(&self, what: &str, like: &[&str]) -> Result<BTreeMap<String, String>, String> {
-        let filter = if like.is_empty() { String::new() } else { format!(" WHERE Variable_name IN ({})", like.iter().map(|s| sql_str(s)).collect::<Vec<_>>().join(",")) };
+        let filter = if like.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " WHERE Variable_name IN ({})",
+                like.iter()
+                    .map(|s| sql_str(s))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            )
+        };
         let rows = self.query(&format!("SHOW GLOBAL {what}{filter}"))?;
-        Ok(rows.into_iter().filter(|r| r.len() >= 2).map(|r| (r[0].to_lowercase(), r[1].clone())).collect())
+        Ok(rows
+            .into_iter()
+            .filter(|r| r.len() >= 2)
+            .map(|r| (r[0].to_lowercase(), r[1].clone()))
+            .collect())
     }
 }
 
@@ -196,8 +298,19 @@ fn detect_service() -> Result<Service, String> {
     if brew.is_empty() {
         brew = "mysql".into();
         if kind == Kind::Brew {
-            let o = run("brew", &strs(&["services", "list"]), &[], Duration::from_secs(20), None);
-            if let Some(n) = o.stdout.lines().filter_map(|l| l.split_whitespace().next()).find(|n| n.starts_with("mysql") || n.starts_with("mariadb")) {
+            let o = run(
+                "brew",
+                &strs(&["services", "list"]),
+                &[],
+                Duration::from_secs(20),
+                None,
+            );
+            if let Some(n) = o
+                .stdout
+                .lines()
+                .filter_map(|l| l.split_whitespace().next())
+                .find(|n| n.starts_with("mysql") || n.starts_with("mariadb"))
+            {
                 brew = n.to_string();
             }
         }
@@ -227,13 +340,21 @@ fn conf_path(cfg: &Cfg) -> Result<PathBuf, String> {
     if let Some(p) = env_opt("MYDB_CONF") {
         return Ok(PathBuf::from(p));
     }
-    let existing: Vec<PathBuf> = conf_candidates().into_iter().filter(|p| p.is_file()).collect();
+    let existing: Vec<PathBuf> = conf_candidates()
+        .into_iter()
+        .filter(|p| p.is_file())
+        .collect();
     for p in &existing {
-        if read_file(p, cfg.sudo).is_ok_and(|t| t.lines().any(|l| l.trim().eq_ignore_ascii_case("[mysqld]"))) {
+        if read_file(p, cfg.sudo)
+            .is_ok_and(|t| t.lines().any(|l| l.trim().eq_ignore_ascii_case("[mysqld]")))
+        {
             return Ok(p.clone());
         }
     }
-    existing.into_iter().next().ok_or_else(|| "no my.cnf found: set MYDB_CONF".into())
+    existing
+        .into_iter()
+        .next()
+        .ok_or_else(|| "no my.cnf found: set MYDB_CONF".into())
 }
 
 const SECTION: &str = "mysqld";
@@ -253,7 +374,14 @@ fn conf_lint(text: &str) -> Vec<(Level, String)> {
         }
         if t.starts_with('[') {
             if !t.ends_with(']') {
-                out.push((Level::Fail, format!("line {}: unterminated section header: {}", n + 1, truncate(t, 40))));
+                out.push((
+                    Level::Fail,
+                    format!(
+                        "line {}: unterminated section header: {}",
+                        n + 1,
+                        truncate(t, 40)
+                    ),
+                ));
             } else {
                 sec = t[1..t.len() - 1].trim().to_lowercase();
             }
@@ -263,16 +391,36 @@ fn conf_lint(text: &str) -> Vec<(Level, String)> {
             continue;
         }
         if sec.is_empty() {
-            out.push((Level::Fail, format!("line {}: option outside any [section]: {}", n + 1, truncate(t, 40))));
+            out.push((
+                Level::Fail,
+                format!(
+                    "line {}: option outside any [section]: {}",
+                    n + 1,
+                    truncate(t, 40)
+                ),
+            ));
             continue;
         }
-        let Some((k, v)) = parse_assignment(l, true) else { continue };
+        let Some((k, v)) = parse_assignment(l, true) else {
+            continue;
+        };
         let mut bad = |m: &str| out.push((Level::Fail, format!("line {}: {k}: {m}", n + 1)));
         if sec == SECTION || sec == "mariadbd" || sec == "server" {
             match k.as_str() {
-                "port" if v.parse::<u32>().map_or(true, |p| p == 0 || p > 65535) => bad("must be a port number (1-65535)"),
-                "max_connections" if v.parse::<u32>().map_or(true, |p| p == 0) => bad("must be a positive number"),
-                "innodb_buffer_pool_size" | "key_buffer_size" | "max_allowed_packet" | "tmp_table_size" if !size_ok(&v) => bad("must be a size like 512M or 1G"),
+                "port" if v.parse::<u32>().map_or(true, |p| p == 0 || p > 65535) => {
+                    bad("must be a port number (1-65535)")
+                }
+                "max_connections" if v.parse::<u32>().map_or(true, |p| p == 0) => {
+                    bad("must be a positive number")
+                }
+                "innodb_buffer_pool_size"
+                | "key_buffer_size"
+                | "max_allowed_packet"
+                | "tmp_table_size"
+                    if !size_ok(&v) =>
+                {
+                    bad("must be a size like 512M or 1G")
+                }
                 "bind_address" if v.is_empty() => bad("is empty"),
                 _ => {}
             }
@@ -292,22 +440,44 @@ fn conf_check(cfg: &Cfg, path: &Path) -> Vec<(Level, String)> {
     }
     out.push((Level::Ok, "configuration syntax is fine".into()));
     if let Some(bin) = find_my_tool(&["mysqld", "mariadbd"], "MYDB_MYSQLD") {
-        let a = strs(&[&format!("--defaults-file={}", path.display()), "--validate-config"]);
+        let a = strs(&[
+            &format!("--defaults-file={}", path.display()),
+            "--validate-config",
+        ]);
         let o = match &cfg.as_user {
             Some(u) => {
                 let mut v = strs(&["-n", "-u", u, &bin.display().to_string()]);
                 v.extend(a);
                 run("sudo", &v, &[], Duration::from_secs(20), None)
             }
-            None => run(&bin.display().to_string(), &a, &[], Duration::from_secs(20), None),
+            None => run(
+                &bin.display().to_string(),
+                &a,
+                &[],
+                Duration::from_secs(20),
+                None,
+            ),
         };
         let m = o.msg();
         if o.ok() {
             out.push((Level::Ok, "mysqld accepts the configuration".into()));
-        } else if m.contains("unknown option") || m.contains("unknown variable") && m.contains("validate") {
+        } else if m.contains("unknown option")
+            || m.contains("unknown variable") && m.contains("validate")
+        {
             // MariaDB and old MySQL have no --validate-config
-        } else if m.contains("[ERROR]") && (m.contains("unknown variable") || m.contains("unknown option") || m.contains("Unknown suffix") || m.contains("Error while setting value")) {
-            out.push((Level::Fail, format!("mysqld rejects the configuration: {}", m.lines().find(|l| l.contains("[ERROR]")).unwrap_or(""))));
+        } else if m.contains("[ERROR]")
+            && (m.contains("unknown variable")
+                || m.contains("unknown option")
+                || m.contains("Unknown suffix")
+                || m.contains("Error while setting value"))
+        {
+            out.push((
+                Level::Fail,
+                format!(
+                    "mysqld rejects the configuration: {}",
+                    m.lines().find(|l| l.contains("[ERROR]")).unwrap_or("")
+                ),
+            ));
         }
     }
     out
@@ -321,18 +491,35 @@ fn cmd_config(cfg: &Cfg, a: &Args) -> R {
         "show" => {
             let t = read_file(&path, cfg.sudo)?;
             println!("# {}", path.display());
-            print!("{}\n", redact_conf(&t, true).lines().filter(|l| !l.trim().is_empty() && !l.trim().starts_with('#')).collect::<Vec<_>>().join("\n"));
+            println!(
+                "{}",
+                redact_conf(&t, true)
+                    .lines()
+                    .filter(|l| !l.trim().is_empty() && !l.trim().starts_with('#'))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
             Ok(0)
         }
         "get" => {
-            let key = a.pos(2).ok_or("usage: mydb config get KEY")?.to_ascii_lowercase();
+            let key = a
+                .pos(2)
+                .ok_or("usage: mydb config get KEY")?
+                .to_ascii_lowercase();
             if !valid_ident(&key) {
                 return Err("not a valid option name".into());
             }
             let t = read_file(&path, cfg.sudo)?;
             let file = conf_get(&t, Some(SECTION), &key, true);
             let secret = is_secret_key(&key);
-            println!("file:    {}", if secret { "***".to_string() } else { file.unwrap_or_else(|| "(not set, default)".into()) });
+            println!(
+                "file:    {}",
+                if secret {
+                    "***".to_string()
+                } else {
+                    file.unwrap_or_else(|| "(not set, default)".into())
+                }
+            );
             if !secret {
                 let var = key.replace('-', "_");
                 if let Ok(v) = cfg.scalar(&format!("SELECT @@GLOBAL.{var}")) {
@@ -342,20 +529,34 @@ fn cmd_config(cfg: &Cfg, a: &Args) -> R {
             Ok(0)
         }
         "set" | "unset" => {
-            let key = a.pos(2).ok_or(format!("usage: mydb config {sub} KEY{}", if sub == "set" { " VALUE" } else { "" }))?.to_ascii_lowercase();
+            let key = a
+                .pos(2)
+                .ok_or(format!(
+                    "usage: mydb config {sub} KEY{}",
+                    if sub == "set" { " VALUE" } else { "" }
+                ))?
+                .to_ascii_lowercase();
             if !valid_ident(&key) || key.contains('.') {
                 return Err("not a valid option name".into());
             }
             if is_secret_key(&key) {
-                return Err("refusing to handle an option that looks like a secret: edit the file yourself".into());
+                return Err(
+                    "refusing to handle an option that looks like a secret: edit the file yourself"
+                        .into(),
+                );
             }
             let old = read_file(&path, cfg.sudo)?;
             let (new, what) = if sub == "set" {
                 let v = a.pos(3).ok_or("usage: mydb config set KEY VALUE")?;
                 if !valid_conf_value(v) {
-                    return Err("value must be a plain word (no quotes, #, $ or control characters)".into());
+                    return Err(
+                        "value must be a plain word (no quotes, #, $ or control characters)".into(),
+                    );
                 }
-                (conf_set(&old, Some(SECTION), &key, v, true), format!("[{SECTION}] {key} = {v}"))
+                (
+                    conf_set(&old, Some(SECTION), &key, v, true),
+                    format!("[{SECTION}] {key} = {v}"),
+                )
             } else {
                 let (t, n) = conf_unset(&old, Some(SECTION), &key, true);
                 if n == 0 {
@@ -374,7 +575,9 @@ fn cmd_config(cfg: &Cfg, a: &Args) -> R {
             let findings = conf_check(cfg, &path);
             if let Some((_, m)) = findings.iter().find(|(l, _)| *l == Level::Fail) {
                 write_file(&path, &old, cfg.sudo)?;
-                return Err(format!("{m}\nthe previous file was put back (checkpoint {id})"));
+                return Err(format!(
+                    "{m}\nthe previous file was put back (checkpoint {id})"
+                ));
             }
             println!("checkpoint {id}; configuration check passed");
             println!("takes effect at the next `mydb restart` (dynamic variables can also be changed with SET GLOBAL)");
@@ -395,7 +598,10 @@ fn cmd_config(cfg: &Cfg, a: &Args) -> R {
                 println!("dry run: nothing changed");
                 return Ok(0);
             }
-            if !confirm("Replace the configuration with this checkpoint?", a.flag("yes")) {
+            if !confirm(
+                "Replace the configuration with this checkpoint?",
+                a.flag("yes"),
+            ) {
                 return Ok(1);
             }
             let cur = checkpoint(&path, "before-restore", cfg.sudo)?;
@@ -403,23 +609,58 @@ fn cmd_config(cfg: &Cfg, a: &Args) -> R {
             println!("restored (the replaced file is checkpoint {cur})");
             Ok(0)
         }
-        _ => Err("usage: mydb config show|get KEY|set KEY VALUE|unset KEY|backups|restore ID".into()),
+        _ => {
+            Err("usage: mydb config show|get KEY|set KEY VALUE|unset KEY|backups|restore ID".into())
+        }
     }
 }
 
 fn cmd_check(cfg: &Cfg, a: &Args) -> R {
     let mut r = Report::default();
-    for (names, over, must) in [(&["mysql", "mariadb"][..], "MYDB_MYSQL", true), (&["mysqld", "mariadbd"][..], "MYDB_MYSQLD", false), (&["mysqldump", "mariadb-dump"][..], "MYDB_MYSQLDUMP", false), (&["mysqladmin", "mariadb-admin"][..], "MYDB_MYSQLADMIN", false)] {
+    for (names, over, must) in [
+        (&["mysql", "mariadb"][..], "MYDB_MYSQL", true),
+        (&["mysqld", "mariadbd"][..], "MYDB_MYSQLD", false),
+        (&["mysqldump", "mariadb-dump"][..], "MYDB_MYSQLDUMP", false),
+        (
+            &["mysqladmin", "mariadb-admin"][..],
+            "MYDB_MYSQLADMIN",
+            false,
+        ),
+    ] {
         match find_my_tool(names, over) {
-            Some(p) => r.add(Level::Ok, names[0], format!("{}: {}", names[0], p.display())),
-            None => r.add(if must { Level::Fail } else { Level::Warn }, names[0], format!("{} not found", names[0])),
+            Some(p) => r.add(
+                Level::Ok,
+                names[0],
+                format!("{}: {}", names[0], p.display()),
+            ),
+            None => r.add(
+                if must { Level::Fail } else { Level::Warn },
+                names[0],
+                format!("{} not found", names[0]),
+            ),
         }
     }
     let svc = detect_service()?;
-    r.add(Level::Ok, "service", format!("service control: {} ({})", svc.kind.name(), match svc.kind { Kind::Systemd => svc.unit.clone(), Kind::Brew => svc.brew.clone(), Kind::Direct => "mysqld_safe / mysqladmin".into() }));
+    r.add(
+        Level::Ok,
+        "service",
+        format!(
+            "service control: {} ({})",
+            svc.kind.name(),
+            match svc.kind {
+                Kind::Systemd => svc.unit.clone(),
+                Kind::Brew => svc.brew.clone(),
+                Kind::Direct => "mysqld_safe / mysqladmin".into(),
+            }
+        ),
+    );
     match conf_path(cfg) {
         Ok(p) => {
-            r.add(Level::Ok, "conf", format!("configuration file {}", p.display()));
+            r.add(
+                Level::Ok,
+                "conf",
+                format!("configuration file {}", p.display()),
+            );
             for (l, m) in conf_check(cfg, &p) {
                 r.add(l, "conf-check", m);
             }
@@ -447,32 +688,71 @@ fn cmd_status(cfg: &Cfg, a: &Args) -> R {
     match cfg.query(q) {
         Ok(rows) => {
             let r = rows.into_iter().next().ok_or("empty answer")?;
-            let st = cfg.show("STATUS", &["Uptime", "Threads_connected", "Threads_running", "Questions", "Slow_queries"])?;
+            let st = cfg.show(
+                "STATUS",
+                &[
+                    "Uptime",
+                    "Threads_connected",
+                    "Threads_running",
+                    "Questions",
+                    "Slow_queries",
+                ],
+            )?;
             let repl = replica_status(cfg).ok().flatten();
-            let role = if repl.is_some() { "replica" } else { "primary or standalone" };
+            let role = if repl.is_some() {
+                "replica"
+            } else {
+                "primary or standalone"
+            };
             if json {
-                print_json(&json!({"running": true, "version": r[0], "role": role, "uptime_s": g(&st, "uptime"), "threads_connected": g(&st, "threads_connected"), "threads_running": g(&st, "threads_running"),
-                    "max_connections": json_scalar(&r[3]), "questions": g(&st, "questions"), "slow_queries": g(&st, "slow_queries"), "read_only": r[2] == "1", "datadir": r[1], "port": json_scalar(&r[4]), "socket": r[5], "service": svc.kind.name()}));
+                print_json(
+                    &json!({"running": true, "version": r[0], "role": role, "uptime_s": g(&st, "uptime"), "threads_connected": g(&st, "threads_connected"), "threads_running": g(&st, "threads_running"),
+                    "max_connections": json_scalar(&r[3]), "questions": g(&st, "questions"), "slow_queries": g(&st, "slow_queries"), "read_only": r[2] == "1", "datadir": r[1], "port": json_scalar(&r[4]), "socket": r[5], "service": svc.kind.name()}),
+                );
             } else {
                 println!("MySQL is running");
                 println!("  version:      {}", r[0]);
-                println!("  role:         {role}{}", if r[2] == "1" { " (read-only)" } else { "" });
+                println!(
+                    "  role:         {role}{}",
+                    if r[2] == "1" { " (read-only)" } else { "" }
+                );
                 println!("  uptime:       {}", human_secs(g(&st, "uptime") as u64));
-                println!("  connections:  {} of {} ({} running)", g(&st, "threads_connected"), r[3], g(&st, "threads_running"));
-                println!("  queries:      {} total, {} slow", g(&st, "questions"), g(&st, "slow_queries"));
+                println!(
+                    "  connections:  {} of {} ({} running)",
+                    g(&st, "threads_connected"),
+                    r[3],
+                    g(&st, "threads_running")
+                );
+                println!(
+                    "  queries:      {} total, {} slow",
+                    g(&st, "questions"),
+                    g(&st, "slow_queries")
+                );
                 println!("  data dir:     {}", r[1]);
                 println!("  listen:       port {}, socket {}", r[4], r[5]);
             }
             Ok(0)
         }
         Err(e) => {
-            let active = if svc.kind == Kind::Systemd { Some(systemd_active(&svc.unit)) } else { None };
+            let active = if svc.kind == Kind::Systemd {
+                Some(systemd_active(&svc.unit))
+            } else {
+                None
+            };
             if json {
                 print_json(&json!({"running": false, "service_active": active, "error": e}));
             } else {
                 println!("MySQL is not reachable: {e}");
                 if let Some(act) = active {
-                    println!("  systemd unit {} is {}", svc.unit, if act { "active (check the connection settings)" } else { "not active" });
+                    println!(
+                        "  systemd unit {} is {}",
+                        svc.unit,
+                        if act {
+                            "active (check the connection settings)"
+                        } else {
+                            "not active"
+                        }
+                    );
                 }
             }
             Ok(1)
@@ -502,7 +782,10 @@ fn replica_status(cfg: &Cfg) -> Result<Option<BTreeMap<String, String>>, String>
 }
 
 fn rget<'a>(m: &'a BTreeMap<String, String>, a: &str, b: &str) -> &'a str {
-    m.get(a).or_else(|| m.get(b)).map(|s| s.as_str()).unwrap_or("")
+    m.get(a)
+        .or_else(|| m.get(b))
+        .map(|s| s.as_str())
+        .unwrap_or("")
 }
 
 // ------------------------------------------------------- start/stop/etc ------
@@ -512,7 +795,10 @@ fn cmd_service(cfg: &Cfg, act: &str, a: &Args) -> R {
     let dry = a.flag("dry-run");
     if act == "start" || act == "restart" {
         if let Ok(p) = conf_path(cfg) {
-            if let Some((_, m)) = conf_check(cfg, &p).into_iter().find(|(l, _)| *l == Level::Fail) {
+            if let Some((_, m)) = conf_check(cfg, &p)
+                .into_iter()
+                .find(|(l, _)| *l == Level::Fail)
+            {
                 return Err(format!("refusing to {act}: {m}"));
             }
         }
@@ -531,7 +817,14 @@ fn cmd_service(cfg: &Cfg, act: &str, a: &Args) -> R {
         let sessions = n.parse::<u32>().unwrap_or(0);
         let replica = replica_status(cfg).ok().flatten().is_some();
         if sessions > 0 || replica {
-            let q = format!("{act}: {sessions} client connection(s) will be dropped{}. Go ahead?", if replica { " and replication will pause" } else { "" });
+            let q = format!(
+                "{act}: {sessions} client connection(s) will be dropped{}. Go ahead?",
+                if replica {
+                    " and replication will pause"
+                } else {
+                    ""
+                }
+            );
             if !dry && !confirm(&q, a.flag("yes")) {
                 return Ok(1);
             }
@@ -543,14 +836,19 @@ fn cmd_service(cfg: &Cfg, act: &str, a: &Args) -> R {
         Kind::Brew => steps.push(("brew".into(), strs(&["services", act, &svc.brew]))),
         Kind::Direct => {
             let stop = |cfg: &Cfg| -> Result<(String, Vec<String>), String> {
-                let adm = find_my_tool(&["mysqladmin", "mariadb-admin"], "MYDB_MYSQLADMIN").ok_or("mysqladmin not found (set MYDB_MYSQLADMIN)")?;
+                let adm = find_my_tool(&["mysqladmin", "mariadb-admin"], "MYDB_MYSQLADMIN")
+                    .ok_or("mysqladmin not found (set MYDB_MYSQLADMIN)")?;
                 Ok(match &cfg.as_user {
-                    Some(u) => ("sudo".into(), strs(&["-n", "-u", u, &adm.display().to_string(), "shutdown"])),
+                    Some(u) => (
+                        "sudo".into(),
+                        strs(&["-n", "-u", u, &adm.display().to_string(), "shutdown"]),
+                    ),
                     None => (adm.display().to_string(), strs(&["shutdown"])),
                 })
             };
             let start = || -> Result<(String, Vec<String>), String> {
-                let safe = find_my_tool(&["mysqld_safe", "mariadbd-safe"], "MYDB_MYSQLD_SAFE").ok_or("mysqld_safe not found (set MYDB_MYSQLD_SAFE)")?;
+                let safe = find_my_tool(&["mysqld_safe", "mariadbd-safe"], "MYDB_MYSQLD_SAFE")
+                    .ok_or("mysqld_safe not found (set MYDB_MYSQLD_SAFE)")?;
                 let line = format!("nohup {} >/dev/null 2>&1 &", safe.display());
                 Ok(("sh".into(), strs(&["-c", &line])))
             };
@@ -594,9 +892,23 @@ fn cmd_service(cfg: &Cfg, act: &str, a: &Args) -> R {
         std::thread::sleep(Duration::from_secs(1));
     }
     if !ok {
-        return Err(format!("{act}: the command ran but the server is {} after {tries}s (see `mydb logs`)", if want_up { "not answering" } else { "still answering" }));
+        return Err(format!(
+            "{act}: the command ran but the server is {} after {tries}s (see `mydb logs`)",
+            if want_up {
+                "not answering"
+            } else {
+                "still answering"
+            }
+        ));
     }
-    println!("MySQL {}", match act { "start" => "started", "stop" => "stopped", _ => "restarted" });
+    println!(
+        "MySQL {}",
+        match act {
+            "start" => "started",
+            "stop" => "stopped",
+            _ => "restarted",
+        }
+    );
     Ok(0)
 }
 
@@ -607,13 +919,24 @@ fn cmd_health(cfg: &Cfg, a: &Args) -> R {
     let svc = detect_service()?;
     if svc.kind == Kind::Systemd {
         if systemd_active(&svc.unit) {
-            r.add(Level::Ok, "service", format!("systemd unit {} is active", svc.unit));
+            r.add(
+                Level::Ok,
+                "service",
+                format!("systemd unit {} is active", svc.unit),
+            );
         } else {
-            r.add(Level::Warn, "service", format!("systemd unit {} is not active", svc.unit));
+            r.add(
+                Level::Warn,
+                "service",
+                format!("systemd unit {} is not active", svc.unit),
+            );
         }
     }
     if let Ok(p) = conf_path(cfg) {
-        match conf_check(cfg, &p).into_iter().find(|(l, _)| *l == Level::Fail || *l == Level::Warn) {
+        match conf_check(cfg, &p)
+            .into_iter()
+            .find(|(l, _)| *l == Level::Fail || *l == Level::Warn)
+        {
             Some((l, m)) => r.add(l, "config", m),
             None => r.add(Level::Ok, "config", "configuration check passes".into()),
         }
@@ -627,40 +950,104 @@ fn cmd_health(cfg: &Cfg, a: &Args) -> R {
         }
     };
     let st = cfg.show("STATUS", &[])?;
-    r.add(Level::Ok, "server", format!("MySQL {} answers (up {})", info[0], human_secs(g(&st, "uptime") as u64)));
+    r.add(
+        Level::Ok,
+        "server",
+        format!(
+            "MySQL {} answers (up {})",
+            info[0],
+            human_secs(g(&st, "uptime") as u64)
+        ),
+    );
 
     let used = g(&st, "threads_connected");
     let max = num(&info[3]).max(1.0);
     let pct = 100.0 * used / max;
-    r.add(if pct >= 95.0 { Level::Fail } else if pct >= 80.0 { Level::Warn } else { Level::Ok }, "connections", format!("connections {used} of {max} used ({pct:.0}%), highest ever {}", g(&st, "max_used_connections")));
+    r.add(
+        if pct >= 95.0 {
+            Level::Fail
+        } else if pct >= 80.0 {
+            Level::Warn
+        } else {
+            Level::Ok
+        },
+        "connections",
+        format!(
+            "connections {used} of {max} used ({pct:.0}%), highest ever {}",
+            g(&st, "max_used_connections")
+        ),
+    );
     let running = g(&st, "threads_running");
-    r.add(if running >= 50.0 { Level::Warn } else { Level::Ok }, "threads-running", format!("{running} thread(s) running"));
+    r.add(
+        if running >= 50.0 {
+            Level::Warn
+        } else {
+            Level::Ok
+        },
+        "threads-running",
+        format!("{running} thread(s) running"),
+    );
     let (ab, conn) = (g(&st, "aborted_connects"), g(&st, "connections"));
     if conn > 100.0 && ab / conn > 0.05 {
         r.add(Level::Warn, "aborted", format!("{ab} of {conn} connection attempts failed ({:.0}%): bad passwords or network trouble", 100.0 * ab / conn));
     }
-    let (reads, reqs) = (g(&st, "innodb_buffer_pool_reads"), g(&st, "innodb_buffer_pool_read_requests"));
+    let (reads, reqs) = (
+        g(&st, "innodb_buffer_pool_reads"),
+        g(&st, "innodb_buffer_pool_read_requests"),
+    );
     if reqs > 1_000_000.0 {
         let hit = 100.0 * (1.0 - reads / reqs);
-        r.add(if hit < 95.0 { Level::Warn } else { Level::Ok }, "buffer-pool", format!("InnoDB buffer pool hit ratio {hit:.2}%"));
+        r.add(
+            if hit < 95.0 { Level::Warn } else { Level::Ok },
+            "buffer-pool",
+            format!("InnoDB buffer pool hit ratio {hit:.2}%"),
+        );
     }
-    let (disk, tmp) = (g(&st, "created_tmp_disk_tables"), g(&st, "created_tmp_tables"));
+    let (disk, tmp) = (
+        g(&st, "created_tmp_disk_tables"),
+        g(&st, "created_tmp_tables"),
+    );
     if tmp > 1000.0 && disk / tmp > 0.25 {
-        r.add(Level::Warn, "tmp-tables", format!("{:.0}% of temporary tables went to disk", 100.0 * disk / tmp));
+        r.add(
+            Level::Warn,
+            "tmp-tables",
+            format!(
+                "{:.0}% of temporary tables went to disk",
+                100.0 * disk / tmp
+            ),
+        );
     }
     let (open, limit) = (g(&st, "open_files"), num(&info[4]).max(1.0));
     if open / limit > 0.85 {
-        r.add(Level::Warn, "open-files", format!("{open} of {limit} open files used"));
+        r.add(
+            Level::Warn,
+            "open-files",
+            format!("{open} of {limit} open files used"),
+        );
     }
     if g(&st, "innodb_row_lock_current_waits") > 0.0 {
-        r.add(Level::Warn, "row-locks", format!("{} transaction(s) waiting for a row lock (see `mydb locks`)", g(&st, "innodb_row_lock_current_waits")));
+        r.add(
+            Level::Warn,
+            "row-locks",
+            format!(
+                "{} transaction(s) waiting for a row lock (see `mydb locks`)",
+                g(&st, "innodb_row_lock_current_waits")
+            ),
+        );
     }
     if let Ok(rows) = cfg.query("SELECT COUNT(*) FROM information_schema.processlist WHERE COMMAND = 'Query' AND TIME > 300 AND ID <> CONNECTION_ID()") {
         let n = rows.first().map(|r| num(&r[0])).unwrap_or(0.0);
         r.add(if n > 0.0 { Level::Warn } else { Level::Ok }, "long-queries", if n > 0.0 { format!("{n} query(ies) running for over 5 minutes (see `mydb queries`)") } else { "no queries running for over 5 minutes".into() });
     }
     if info[5] == "0" {
-        r.add(Level::Ok, "slow-log", format!("the slow query log is off ({} slow queries counted since start)", g(&st, "slow_queries")));
+        r.add(
+            Level::Ok,
+            "slow-log",
+            format!(
+                "the slow query log is off ({} slow queries counted since start)",
+                g(&st, "slow_queries")
+            ),
+        );
     }
     match replica_status(cfg) {
         Ok(Some(m)) => {
@@ -669,10 +1056,31 @@ fn cmd_health(cfg: &Cfg, a: &Args) -> R {
             let lag = rget(&m, "seconds_behind_master", "seconds_behind_source");
             let err = rget(&m, "last_error", "last_sql_error");
             if io != "Yes" || sql != "Yes" {
-                r.add(Level::Fail, "replication", format!("replication is broken: IO thread {io}, SQL thread {sql}{}", if err.is_empty() { String::new() } else { format!(" ({})", truncate(err, 80)) }));
+                r.add(
+                    Level::Fail,
+                    "replication",
+                    format!(
+                        "replication is broken: IO thread {io}, SQL thread {sql}{}",
+                        if err.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" ({})", truncate(err, 80))
+                        }
+                    ),
+                );
             } else {
                 let l: u64 = lag.parse().unwrap_or(0);
-                r.add(if l > 300 { Level::Fail } else if l > 30 { Level::Warn } else { Level::Ok }, "replication", format!("replica is running, {l}s behind the source"));
+                r.add(
+                    if l > 300 {
+                        Level::Fail
+                    } else if l > 30 {
+                        Level::Warn
+                    } else {
+                        Level::Ok
+                    },
+                    "replication",
+                    format!("replica is running, {l}s behind the source"),
+                );
             }
         }
         Ok(None) => {}
@@ -681,7 +1089,21 @@ fn cmd_health(cfg: &Cfg, a: &Args) -> R {
     if let Some((total, avail)) = disk_free(Path::new(&info[1])) {
         if total > 0 {
             let free = 100.0 * avail as f64 / total as f64;
-            r.add(if free < 5.0 { Level::Fail } else if free < 15.0 { Level::Warn } else { Level::Ok }, "disk", format!("data disk {free:.0}% free ({} of {})", human_bytes(avail as f64), human_bytes(total as f64)));
+            r.add(
+                if free < 5.0 {
+                    Level::Fail
+                } else if free < 15.0 {
+                    Level::Warn
+                } else {
+                    Level::Ok
+                },
+                "disk",
+                format!(
+                    "data disk {free:.0}% free ({} of {})",
+                    human_bytes(avail as f64),
+                    human_bytes(total as f64)
+                ),
+            );
         }
     }
     finish_health(&r, a)
@@ -699,9 +1121,27 @@ fn finish_health(r: &Report, a: &Args) -> R {
 // ------------------------------------------------------------------ perf ------
 
 const COUNTERS: &[&str] = &[
-    "Questions", "Com_select", "Com_insert", "Com_update", "Com_delete", "Bytes_received", "Bytes_sent", "Slow_queries", "Innodb_rows_read", "Innodb_rows_inserted",
-    "Innodb_rows_updated", "Innodb_rows_deleted", "Created_tmp_disk_tables", "Select_full_join", "Sort_merge_passes", "Threads_connected", "Threads_running",
-    "Innodb_buffer_pool_reads", "Innodb_buffer_pool_read_requests", "Connections", "Aborted_connects",
+    "Questions",
+    "Com_select",
+    "Com_insert",
+    "Com_update",
+    "Com_delete",
+    "Bytes_received",
+    "Bytes_sent",
+    "Slow_queries",
+    "Innodb_rows_read",
+    "Innodb_rows_inserted",
+    "Innodb_rows_updated",
+    "Innodb_rows_deleted",
+    "Created_tmp_disk_tables",
+    "Select_full_join",
+    "Sort_merge_passes",
+    "Threads_connected",
+    "Threads_running",
+    "Innodb_buffer_pool_reads",
+    "Innodb_buffer_pool_read_requests",
+    "Connections",
+    "Aborted_connects",
 ];
 
 fn cmd_perf(cfg: &Cfg, a: &Args) -> R {
@@ -711,23 +1151,53 @@ fn cmd_perf(cfg: &Cfg, a: &Args) -> R {
     std::thread::sleep(Duration::from_secs(secs));
     let s2 = cfg.show("STATUS", COUNTERS)?;
     let d = |k: &str| (g(&s2, k) - g(&s1, k)).max(0.0) / secs as f64;
-    let (reads, reqs) = (g(&s2, "innodb_buffer_pool_reads"), g(&s2, "innodb_buffer_pool_read_requests"));
-    let hit = if reqs > 0.0 { 100.0 * (1.0 - reads / reqs) } else { 100.0 };
+    let (reads, reqs) = (
+        g(&s2, "innodb_buffer_pool_reads"),
+        g(&s2, "innodb_buffer_pool_read_requests"),
+    );
+    let hit = if reqs > 0.0 {
+        100.0 * (1.0 - reads / reqs)
+    } else {
+        100.0
+    };
     let stmts = top_statements(cfg, top);
     if a.flag("json") {
-        print_json(&json!({"sample_s": secs, "queries_per_s": d("questions"), "selects_per_s": d("com_select"), "inserts_per_s": d("com_insert"), "updates_per_s": d("com_update"), "deletes_per_s": d("com_delete"),
+        print_json(
+            &json!({"sample_s": secs, "queries_per_s": d("questions"), "selects_per_s": d("com_select"), "inserts_per_s": d("com_insert"), "updates_per_s": d("com_update"), "deletes_per_s": d("com_delete"),
             "rows_read_per_s": d("innodb_rows_read"), "rows_inserted_per_s": d("innodb_rows_inserted"), "rows_updated_per_s": d("innodb_rows_updated"), "rows_deleted_per_s": d("innodb_rows_deleted"),
             "bytes_in_per_s": d("bytes_received"), "bytes_out_per_s": d("bytes_sent"), "slow_queries_per_s": d("slow_queries"), "tmp_disk_tables_per_s": d("created_tmp_disk_tables"),
             "full_joins_per_s": d("select_full_join"), "buffer_pool_hit_pct": hit, "threads_connected": g(&s2, "threads_connected"), "threads_running": g(&s2, "threads_running"),
-            "top_statements": stmts.as_ref().map(|rows| rows.iter().map(|r| json!({"calls": json_scalar(&r[0]), "total_ms": json_scalar(&r[1]), "mean_ms": json_scalar(&r[2]), "rows_sent": json_scalar(&r[3]), "statement": r[4]})).collect::<Vec<_>>())}));
+            "top_statements": stmts.as_ref().map(|rows| rows.iter().map(|r| json!({"calls": json_scalar(&r[0]), "total_ms": json_scalar(&r[1]), "mean_ms": json_scalar(&r[2]), "rows_sent": json_scalar(&r[3]), "statement": r[4]})).collect::<Vec<_>>())}),
+        );
         return Ok(0);
     }
     println!("per second (sampled over {secs}s)");
-    println!("  queries {:.0}   select {:.0}   insert {:.0}   update {:.0}   delete {:.0}", d("questions"), d("com_select"), d("com_insert"), d("com_update"), d("com_delete"));
-    println!("  InnoDB rows read {:.0}   inserted {:.0}   updated {:.0}   deleted {:.0}", d("innodb_rows_read"), d("innodb_rows_inserted"), d("innodb_rows_updated"), d("innodb_rows_deleted"));
-    println!("  network in {}/s   out {}/s", human_bytes(d("bytes_received")), human_bytes(d("bytes_sent")));
+    println!(
+        "  queries {:.0}   select {:.0}   insert {:.0}   update {:.0}   delete {:.0}",
+        d("questions"),
+        d("com_select"),
+        d("com_insert"),
+        d("com_update"),
+        d("com_delete")
+    );
+    println!(
+        "  InnoDB rows read {:.0}   inserted {:.0}   updated {:.0}   deleted {:.0}",
+        d("innodb_rows_read"),
+        d("innodb_rows_inserted"),
+        d("innodb_rows_updated"),
+        d("innodb_rows_deleted")
+    );
+    println!(
+        "  network in {}/s   out {}/s",
+        human_bytes(d("bytes_received")),
+        human_bytes(d("bytes_sent"))
+    );
     println!("  slow queries {:.2}   tmp tables on disk {:.2}   full joins {:.2}   sort merge passes {:.2}", d("slow_queries"), d("created_tmp_disk_tables"), d("select_full_join"), d("sort_merge_passes"));
-    println!("InnoDB buffer pool hit ratio {hit:.2}%   threads: {} connected, {} running", g(&s2, "threads_connected"), g(&s2, "threads_running"));
+    println!(
+        "InnoDB buffer pool hit ratio {hit:.2}%   threads: {} connected, {} running",
+        g(&s2, "threads_connected"),
+        g(&s2, "threads_running")
+    );
     match stmts {
         Some(rows) => {
             println!("\ntop statements by total time");
@@ -749,12 +1219,26 @@ fn top_statements(cfg: &Cfg, n: u64) -> Option<Vec<Vec<String>>> {
 fn cmd_queries(cfg: &Cfg, a: &Args) -> R {
     let min = a.num("min-secs", 0)?;
     let n = a.num("n", 20)?;
-    let text = if a.flag("no-text") { "''" } else { "LEFT(REPLACE(REPLACE(COALESCE(INFO,''), CHAR(10), ' '), CHAR(9), ' '), 80)" };
-    let idle = if a.flag("all") { "" } else { "AND COMMAND NOT IN ('Sleep','Daemon','Binlog Dump','Binlog Dump GTID')" };
+    let text = if a.flag("no-text") {
+        "''"
+    } else {
+        "LEFT(REPLACE(REPLACE(COALESCE(INFO,''), CHAR(10), ' '), CHAR(9), ' '), 80)"
+    };
+    let idle = if a.flag("all") {
+        ""
+    } else {
+        "AND COMMAND NOT IN ('Sleep','Daemon','Binlog Dump','Binlog Dump GTID')"
+    };
     let q = format!("SELECT ID, COALESCE(USER,''), COALESCE(DB,''), COMMAND, COALESCE(STATE,''), TIME, {text} FROM information_schema.processlist \
         WHERE ID <> CONNECTION_ID() {idle} AND TIME >= {min} ORDER BY TIME DESC LIMIT {n}");
     let rows = cfg.query(&q)?;
-    emit_rows(&["ID", "USER", "DATABASE", "COMMAND", "STATE", "SECS", "QUERY"], &rows, a.flag("json"));
+    emit_rows(
+        &[
+            "ID", "USER", "DATABASE", "COMMAND", "STATE", "SECS", "QUERY",
+        ],
+        &rows,
+        a.flag("json"),
+    );
     Ok(0)
 }
 
@@ -767,22 +1251,43 @@ fn cmd_locks(cfg: &Cfg, a: &Args) -> R {
         println!("no transaction is waiting for a lock");
         return Ok(0);
     }
-    emit_rows(&["WAITING ID", "WAITED S", "BLOCKER ID", "WAITING QUERY", "BLOCKER QUERY"], &rows, a.flag("json"));
+    emit_rows(
+        &[
+            "WAITING ID",
+            "WAITED S",
+            "BLOCKER ID",
+            "WAITING QUERY",
+            "BLOCKER QUERY",
+        ],
+        &rows,
+        a.flag("json"),
+    );
     Ok(0)
 }
 
 fn cmd_kill(cfg: &Cfg, a: &Args) -> R {
-    let id = a.pos(1).ok_or("usage: mydb kill ID [--terminate] [--yes] [--dry-run]")?;
+    let id = a
+        .pos(1)
+        .ok_or("usage: mydb kill ID [--terminate] [--yes] [--dry-run]")?;
     if id.parse::<u64>().is_err() {
         return Err("ID must be a number".into());
     }
     let rows = cfg.query(&format!("SELECT ID, COALESCE(USER,''), COALESCE(DB,''), COMMAND, ID = CONNECTION_ID() FROM information_schema.processlist WHERE ID = {id}"))?;
-    let Some(r) = rows.first() else { return Err(format!("no connection with id {id}")) };
+    let Some(r) = rows.first() else {
+        return Err(format!("no connection with id {id}"));
+    };
     if r[4] == "1" {
         return Err("that is this very connection".into());
     }
-    let (stmt, what) = if a.flag("terminate") { (format!("KILL {id}"), "terminate the connection") } else { (format!("KILL QUERY {id}"), "cancel the running query") };
-    println!("{what}: id {} user {} database {} command {}", r[0], r[1], r[2], r[3]);
+    let (stmt, what) = if a.flag("terminate") {
+        (format!("KILL {id}"), "terminate the connection")
+    } else {
+        (format!("KILL QUERY {id}"), "cancel the running query")
+    };
+    println!(
+        "{what}: id {} user {} database {} command {}",
+        r[0], r[1], r[2], r[3]
+    );
     if a.flag("dry-run") {
         println!("dry run: nothing changed");
         return Ok(0);
@@ -799,7 +1304,10 @@ fn cmd_kill(cfg: &Cfg, a: &Args) -> R {
 
 fn cmd_replication(cfg: &Cfg, a: &Args) -> R {
     let repl = replica_status(cfg)?;
-    let binlog = cfg.query("SHOW MASTER STATUS").or_else(|_| cfg.query("SHOW BINARY LOG STATUS")).unwrap_or_default();
+    let binlog = cfg
+        .query("SHOW MASTER STATUS")
+        .or_else(|_| cfg.query("SHOW BINARY LOG STATUS"))
+        .unwrap_or_default();
     let replicas: Vec<Vec<String>> = cfg.query("SELECT ID, COALESCE(HOST,'') FROM information_schema.processlist WHERE COMMAND LIKE 'Binlog Dump%'").unwrap_or_default();
     if a.flag("json") {
         print_json(&json!({"is_replica": repl.is_some(),
@@ -811,8 +1319,17 @@ fn cmd_replication(cfg: &Cfg, a: &Args) -> R {
     }
     match &repl {
         Some(m) => {
-            println!("role: replica of {}:{}", rget(m, "master_host", "source_host"), rget(m, "master_port", "source_port"));
-            println!("  IO thread {}, SQL thread {}, {}s behind", rget(m, "slave_io_running", "replica_io_running"), rget(m, "slave_sql_running", "replica_sql_running"), rget(m, "seconds_behind_master", "seconds_behind_source"));
+            println!(
+                "role: replica of {}:{}",
+                rget(m, "master_host", "source_host"),
+                rget(m, "master_port", "source_port")
+            );
+            println!(
+                "  IO thread {}, SQL thread {}, {}s behind",
+                rget(m, "slave_io_running", "replica_io_running"),
+                rget(m, "slave_sql_running", "replica_sql_running"),
+                rget(m, "seconds_behind_master", "seconds_behind_source")
+            );
             let e = rget(m, "last_error", "last_sql_error");
             if !e.is_empty() {
                 println!("  last error: {}", truncate(e, 120));
@@ -821,10 +1338,25 @@ fn cmd_replication(cfg: &Cfg, a: &Args) -> R {
         None => println!("role: not a replica"),
     }
     match binlog.first() {
-        Some(r) => println!("binary log: {} at position {}", r[0], r.get(1).cloned().unwrap_or_default()),
+        Some(r) => println!(
+            "binary log: {} at position {}",
+            r[0],
+            r.get(1).cloned().unwrap_or_default()
+        ),
         None => println!("binary log: off or not visible to this account"),
     }
-    println!("attached replicas: {}", if replicas.is_empty() { "none".to_string() } else { replicas.iter().map(|r| r[1].clone()).collect::<Vec<_>>().join(", ") });
+    println!(
+        "attached replicas: {}",
+        if replicas.is_empty() {
+            "none".to_string()
+        } else {
+            replicas
+                .iter()
+                .map(|r| r[1].clone())
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    );
     Ok(0)
 }
 
@@ -843,10 +1375,34 @@ fn cmd_sizes(cfg: &Cfg, a: &Args) -> R {
         let rows = cfg.query(&format!("SELECT CONCAT(table_schema,'.',table_name), COALESCE(data_length,0)+COALESCE(index_length,0), COALESCE(data_length,0), COALESCE(index_length,0), COALESCE(table_rows,0) \
             FROM information_schema.tables WHERE {filter} AND table_type='BASE TABLE' ORDER BY 2 DESC LIMIT {n}"))?;
         if a.flag("json") {
-            emit_rows(&["table", "total_bytes", "data_bytes", "index_bytes", "estimated_rows"], &rows, true);
+            emit_rows(
+                &[
+                    "table",
+                    "total_bytes",
+                    "data_bytes",
+                    "index_bytes",
+                    "estimated_rows",
+                ],
+                &rows,
+                true,
+            );
         } else {
-            let t: Vec<Vec<String>> = rows.iter().map(|r| vec![r[0].clone(), human_bytes(num(&r[1])), human_bytes(num(&r[2])), human_bytes(num(&r[3])), r[4].clone()]).collect();
-            print!("{}", table(&["TABLE", "TOTAL", "DATA", "INDEXES", "ROWS (EST)"], &t));
+            let t: Vec<Vec<String>> = rows
+                .iter()
+                .map(|r| {
+                    vec![
+                        r[0].clone(),
+                        human_bytes(num(&r[1])),
+                        human_bytes(num(&r[2])),
+                        human_bytes(num(&r[3])),
+                        r[4].clone(),
+                    ]
+                })
+                .collect();
+            print!(
+                "{}",
+                table(&["TABLE", "TOTAL", "DATA", "INDEXES", "ROWS (EST)"], &t)
+            );
         }
         return Ok(0);
     }
@@ -854,7 +1410,10 @@ fn cmd_sizes(cfg: &Cfg, a: &Args) -> R {
     if a.flag("json") {
         emit_rows(&["database", "bytes", "tables"], &rows, true);
     } else {
-        let t: Vec<Vec<String>> = rows.iter().map(|r| vec![r[0].clone(), human_bytes(num(&r[1])), r[2].clone()]).collect();
+        let t: Vec<Vec<String>> = rows
+            .iter()
+            .map(|r| vec![r[0].clone(), human_bytes(num(&r[1])), r[2].clone()])
+            .collect();
         print!("{}", table(&["DATABASE", "SIZE", "TABLES"], &t));
     }
     Ok(0)
@@ -890,7 +1449,14 @@ fn cmd_indexes(cfg: &Cfg, a: &Args) -> R {
         WHERE {filter} AND index_type <> 'FULLTEXT' AND index_type <> 'SPATIAL' GROUP BY table_schema, table_name, index_name, non_unique ORDER BY 1,2,3"))?;
     let mut tables: BTreeMap<String, Vec<(String, Vec<String>, bool)>> = BTreeMap::new();
     for r in &rows {
-        tables.entry(format!("{}.{}", r[0], r[1])).or_default().push((r[2].clone(), r[4].split(',').map(|s| s.to_string()).collect(), r[3] == "0"));
+        tables
+            .entry(format!("{}.{}", r[0], r[1]))
+            .or_default()
+            .push((
+                r[2].clone(),
+                r[4].split(',').map(|s| s.to_string()).collect(),
+                r[3] == "0",
+            ));
     }
     let mut red: Vec<Vec<String>> = Vec::new();
     for (t, idx) in &tables {
@@ -900,21 +1466,31 @@ fn cmd_indexes(cfg: &Cfg, a: &Args) -> R {
     }
     let unused = cfg.query(&format!("SELECT object_schema, object_name, index_name FROM sys.schema_unused_indexes WHERE object_schema NOT IN ({SYSTEM_SCHEMAS}) LIMIT {n}")).ok();
     if a.flag("json") {
-        print_json(&json!({"redundant": red.iter().map(|r| json!({"table": r[0], "index": r[1], "covered_by": r[2]})).collect::<Vec<_>>(),
-            "unused": unused.as_ref().map(|u| u.iter().map(|r| json!({"schema": r[0], "table": r[1], "index": r[2]})).collect::<Vec<_>>())}));
+        print_json(
+            &json!({"redundant": red.iter().map(|r| json!({"table": r[0], "index": r[1], "covered_by": r[2]})).collect::<Vec<_>>(),
+            "unused": unused.as_ref().map(|u| u.iter().map(|r| json!({"schema": r[0], "table": r[1], "index": r[2]})).collect::<Vec<_>>())}),
+        );
         return Ok(0);
     }
     println!("redundant indexes (the first is a prefix of, or a duplicate of, the second):");
     if red.is_empty() {
         println!("  none");
     } else {
-        print!("{}", table(&["TABLE", "INDEX", "COVERED BY"], &red.iter().take(n).cloned().collect::<Vec<_>>()));
+        print!(
+            "{}",
+            table(
+                &["TABLE", "INDEX", "COVERED BY"],
+                &red.iter().take(n).cloned().collect::<Vec<_>>()
+            )
+        );
     }
     println!("\nunused indexes since the server started:");
     match unused {
         Some(u) if u.is_empty() => println!("  none"),
         Some(u) => print!("{}", table(&["SCHEMA", "TABLE", "INDEX"], &u)),
-        None => println!("  not available (needs performance_schema and the sys schema, MySQL 5.7+)"),
+        None => {
+            println!("  not available (needs performance_schema and the sys schema, MySQL 5.7+)")
+        }
     }
     Ok(0)
 }
@@ -927,8 +1503,38 @@ fn cmd_users(cfg: &Cfg, a: &Args) -> R {
         print_json(&json!(v));
         return Ok(0);
     }
-    let t: Vec<Vec<String>> = rows.iter().map(|r| vec![r[0].clone(), r[1].clone(), r[2].clone(), if r[3] == "Y" { "locked".into() } else { String::new() }, if r[4] == "Y" { "expired".into() } else { String::new() }, if r[5] == "Y" { "SUPER".into() } else { String::new() }]).collect();
-    print!("{}", table(&["USER", "HOST", "PLUGIN", "LOCKED", "PASSWORD", "PRIVILEGE"], &t));
+    let t: Vec<Vec<String>> = rows
+        .iter()
+        .map(|r| {
+            vec![
+                r[0].clone(),
+                r[1].clone(),
+                r[2].clone(),
+                if r[3] == "Y" {
+                    "locked".into()
+                } else {
+                    String::new()
+                },
+                if r[4] == "Y" {
+                    "expired".into()
+                } else {
+                    String::new()
+                },
+                if r[5] == "Y" {
+                    "SUPER".into()
+                } else {
+                    String::new()
+                },
+            ]
+        })
+        .collect();
+    print!(
+        "{}",
+        table(
+            &["USER", "HOST", "PLUGIN", "LOCKED", "PASSWORD", "PRIVILEGE"],
+            &t
+        )
+    );
     let anon = rows.iter().filter(|r| r[0].is_empty()).count();
     let wide = rows.iter().filter(|r| r[1] == "%" && r[5] == "Y").count();
     if anon > 0 {
@@ -952,10 +1558,24 @@ fn log_file(cfg: &Cfg) -> Option<PathBuf> {
             return Some(p);
         }
     }
-    let mut cands: Vec<PathBuf> = ["/var/log/mysql/error.log", "/var/log/mysqld.log", "/var/log/mariadb/mariadb.log", "/var/log/mysql/mysqld.log", "/var/log/mysql.err"].iter().map(PathBuf::from).filter(|p| p.is_file()).collect();
+    let mut cands: Vec<PathBuf> = [
+        "/var/log/mysql/error.log",
+        "/var/log/mysqld.log",
+        "/var/log/mariadb/mariadb.log",
+        "/var/log/mysql/mysqld.log",
+        "/var/log/mysql.err",
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .filter(|p| p.is_file())
+    .collect();
     for base in ["/opt/homebrew/var/mysql", "/usr/local/var/mysql"] {
         if let Ok(rd) = fs::read_dir(base) {
-            cands.extend(rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "err")));
+            cands.extend(
+                rd.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().is_some_and(|x| x == "err")),
+            );
         }
     }
     cands.sort_by_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok());
@@ -970,9 +1590,18 @@ fn cmd_logs(cfg: &Cfg, a: &Args) -> R {
         None => {
             let svc = detect_service()?;
             if svc.kind != Kind::Systemd {
-                return Err("no log file found (the server may log to the journal or stderr): set MYDB_LOG".into());
+                return Err(
+                    "no log file found (the server may log to the journal or stderr): set MYDB_LOG"
+                        .into(),
+                );
             }
-            let o = run("journalctl", &strs(&["-u", &svc.unit, "-n", "5000", "--no-pager", "-o", "cat"]), &[], Duration::from_secs(20), None);
+            let o = run(
+                "journalctl",
+                &strs(&["-u", &svc.unit, "-n", "5000", "--no-pager", "-o", "cat"]),
+                &[],
+                Duration::from_secs(20),
+                None,
+            );
             if !o.ok() {
                 return Err(format!("journalctl: {}", o.msg()));
             }
@@ -994,20 +1623,34 @@ fn cmd_logs(cfg: &Cfg, a: &Args) -> R {
             if l.contains("Access denied") {
                 denied += 1;
             }
-            if l.contains("crashed") || l.contains("mysqld got signal") || l.contains("InnoDB: Assertion") {
+            if l.contains("crashed")
+                || l.contains("mysqld got signal")
+                || l.contains("InnoDB: Assertion")
+            {
                 crash += 1;
             }
         }
         println!("last {} log lines: {err} errors, {warn} warnings, {denied} access denied, {crash} crash signs", lines.len());
         let mut top: Vec<_> = msgs.into_iter().collect();
-        top.sort_by(|x, y| y.1.cmp(&x.1));
+        top.sort_by_key(|y| std::cmp::Reverse(y.1));
         for (m, c) in top.into_iter().take(5) {
             println!("  {c:>5}  {m}");
         }
         return Ok(0);
     }
     let pat = a.val("grep").map(|s| s.to_lowercase());
-    let sel: Vec<&String> = lines.iter().filter(|l| (!a.flag("errors") || l.contains("[ERROR]") || l.contains("[Warning]") || l.contains("ERROR")) && pat.as_ref().map_or(true, |p| l.to_lowercase().contains(p.as_str()))).collect();
+    let sel: Vec<&String> = lines
+        .iter()
+        .filter(|l| {
+            (!a.flag("errors")
+                || l.contains("[ERROR]")
+                || l.contains("[Warning]")
+                || l.contains("ERROR"))
+                && pat
+                    .as_ref()
+                    .is_none_or(|p| l.to_lowercase().contains(p.as_str()))
+        })
+        .collect();
     for l in &sel[sel.len().saturating_sub(n)..] {
         println!("{l}");
     }
@@ -1046,8 +1689,15 @@ fn cmd_backup(cfg: &Cfg, a: &Args) -> R {
         return Err("invalid backup directory".into());
     }
     let file = dir.join(format!("{}-{}.sql", db.unwrap_or("all"), stamp(now_secs())));
-    let bin = find_my_tool(&["mysqldump", "mariadb-dump"], "MYDB_MYSQLDUMP").ok_or("mysqldump not found (set MYDB_MYSQLDUMP)")?;
-    let mut args = strs(&["--single-transaction", "--routines", "--events", "--triggers", &format!("--result-file={}", file.display())]);
+    let bin = find_my_tool(&["mysqldump", "mariadb-dump"], "MYDB_MYSQLDUMP")
+        .ok_or("mysqldump not found (set MYDB_MYSQLDUMP)")?;
+    let mut args = strs(&[
+        "--single-transaction",
+        "--routines",
+        "--events",
+        "--triggers",
+        &format!("--result-file={}", file.display()),
+    ]);
     match db {
         Some(d) => args.push(d.to_string()),
         None => args.push("--all-databases".into()),
@@ -1079,8 +1729,17 @@ fn cmd_backups(a: &Args) -> R {
         v.sort_by_key(|e| e.file_name());
         for e in v {
             let m = e.metadata().ok();
-            let secs = m.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
-            rows.push(vec![e.file_name().to_string_lossy().to_string(), m.map(|m| m.len().to_string()).unwrap_or_default(), stamp(secs)]);
+            let secs = m
+                .as_ref()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            rows.push(vec![
+                e.file_name().to_string_lossy().to_string(),
+                m.map(|m| m.len().to_string()).unwrap_or_default(),
+                stamp(secs),
+            ]);
         }
     }
     if rows.is_empty() && !a.flag("json") {
@@ -1091,14 +1750,19 @@ fn cmd_backups(a: &Args) -> R {
         emit_rows(&["file", "bytes", "modified"], &rows, true);
     } else {
         println!("{}", dir.display());
-        let t: Vec<Vec<String>> = rows.iter().map(|r| vec![r[0].clone(), human_bytes(num(&r[1])), r[2].clone()]).collect();
+        let t: Vec<Vec<String>> = rows
+            .iter()
+            .map(|r| vec![r[0].clone(), human_bytes(num(&r[1])), r[2].clone()])
+            .collect();
         print!("{}", table(&["FILE", "SIZE", "WHEN (UTC)"], &t));
     }
     Ok(0)
 }
 
 fn cmd_restore(cfg: &Cfg, a: &Args) -> R {
-    let file = a.pos(1).ok_or("usage: mydb restore FILE [--db NAME] [--create] [--yes] [--dry-run]")?;
+    let file = a
+        .pos(1)
+        .ok_or("usage: mydb restore FILE [--db NAME] [--create] [--yes] [--dry-run]")?;
     if !valid_path(file) || !Path::new(file).is_file() {
         return Err(format!("{file}: no such backup file"));
     }
@@ -1108,18 +1772,43 @@ fn cmd_restore(cfg: &Cfg, a: &Args) -> R {
             return Err("not a valid database name".into());
         }
     }
-    let head = fs::read(file).map(|b| String::from_utf8_lossy(&b[..b.len().min(4 << 20)]).to_string()).unwrap_or_default();
+    let head = fs::read(file)
+        .map(|b| String::from_utf8_lossy(&b[..b.len().min(4 << 20)]).to_string())
+        .unwrap_or_default();
     let drops = head.contains("DROP TABLE IF EXISTS") || head.contains("DROP DATABASE");
     let bin = cfg.mysql()?;
-    println!("{} < {file}{}", bin.display(), db.map(|d| format!("   (into database {d})")).unwrap_or_default());
+    println!(
+        "{} < {file}{}",
+        bin.display(),
+        db.map(|d| format!("   (into database {d})"))
+            .unwrap_or_default()
+    );
     if a.flag("dry-run") {
-        println!("dry run: nothing restored{}", if drops { " (this dump drops and recreates existing tables)" } else { "" });
+        println!(
+            "dry run: nothing restored{}",
+            if drops {
+                " (this dump drops and recreates existing tables)"
+            } else {
+                ""
+            }
+        );
         return Ok(0);
     }
-    if !confirm(&format!("Restore {file}{}?", db.map(|d| format!(" into {d}")).unwrap_or_default()), a.flag("yes")) {
+    if !confirm(
+        &format!(
+            "Restore {file}{}?",
+            db.map(|d| format!(" into {d}")).unwrap_or_default()
+        ),
+        a.flag("yes"),
+    ) {
         return Ok(1);
     }
-    if drops && !confirm_typed("This dump drops and recreates tables that already exist.", "DROP") {
+    if drops
+        && !confirm_typed(
+            "This dump drops and recreates tables that already exist.",
+            "DROP",
+        )
+    {
         return Err("not confirmed".into());
     }
     if let (Some(d), true) = (db, a.flag("create")) {
@@ -1167,8 +1856,15 @@ fn real_main() -> R {
         print!("{}", manifest(DESCRIPTION, VERSION, &["mydb"]));
         return Ok(0);
     }
-    let args = if raw.first().map(|s| s.as_str()) == Some("mydb") { &raw[1..] } else { &raw[..] };
-    let a = Args::parse(args, &["sample", "top", "n", "min-secs", "db", "dir", "grep"])?;
+    let args = if raw.first().map(|s| s.as_str()) == Some("mydb") {
+        &raw[1..]
+    } else {
+        &raw[..]
+    };
+    let a = Args::parse(
+        args,
+        &["sample", "top", "n", "min-secs", "db", "dir", "grep"],
+    )?;
     let cmd = a.pos(0).unwrap_or("help");
     if matches!(cmd, "help" | "-h" | "--help") || a.flag("help") {
         print!("{}", help());
@@ -1213,12 +1909,21 @@ mod tests {
     use super::*;
 
     fn ix(n: &str, cols: &[&str], unique: bool) -> (String, Vec<String>, bool) {
-        (n.to_string(), cols.iter().map(|s| s.to_string()).collect(), unique)
+        (
+            n.to_string(),
+            cols.iter().map(|s| s.to_string()).collect(),
+            unique,
+        )
     }
 
     #[test]
     fn finds_prefix_and_duplicate_indexes() {
-        let t = vec![ix("PRIMARY", &["id"], true), ix("a", &["x"], false), ix("ab", &["x", "y"], false), ix("a2", &["x"], false)];
+        let t = vec![
+            ix("PRIMARY", &["id"], true),
+            ix("a", &["x"], false),
+            ix("ab", &["x", "y"], false),
+            ix("a2", &["x"], false),
+        ];
         let r = redundant(&t);
         assert!(r.contains(&("a".into(), "ab".into())), "{r:?}");
         assert!(!r.iter().any(|(i, _)| i == "PRIMARY" || i == "ab"), "{r:?}");
@@ -1226,9 +1931,15 @@ mod tests {
 
     #[test]
     fn lint_checks_mysqld_section_only() {
-        assert!(conf_lint("[mysqld]\nport = 3306\nmax_connections=100\ninnodb_buffer_pool_size = 1G\n").is_empty());
+        assert!(conf_lint(
+            "[mysqld]\nport = 3306\nmax_connections=100\ninnodb_buffer_pool_size = 1G\n"
+        )
+        .is_empty());
         assert_eq!(conf_lint("[mysqld]\nport = 70000\n").len(), 1);
-        assert_eq!(conf_lint("[mysqld]\ninnodb_buffer_pool_size = lots\n").len(), 1);
+        assert_eq!(
+            conf_lint("[mysqld]\ninnodb_buffer_pool_size = lots\n").len(),
+            1
+        );
         assert_eq!(conf_lint("port = 3306\n").len(), 1);
         assert!(conf_lint("[client]\nport = 70000\n").is_empty());
         assert_eq!(conf_lint("[mysqld\n").len(), 1);

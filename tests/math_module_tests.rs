@@ -10,14 +10,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
-fn have_awk() -> bool {
-    Command::new("awk")
-        .arg("BEGIN{}")
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
-}
-
 fn home() -> PathBuf {
     let n = COUNTER.fetch_add(1, Ordering::SeqCst);
     std::env::temp_dir().join(format!("ish-math-{}-{n}", std::process::id()))
