@@ -15,3 +15,8 @@ serde_json = "1.0"
 [[bin]]
 name = "ish"
 path = "src/main.rs"
+
+# Native module: SSH hosts, keys and tunnels (see docs/src/ssh.md).
+[[bin]]
+name = "ish-module-ssh"
+path = "modules/ssh/main.rs"
