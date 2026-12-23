@@ -43,7 +43,10 @@ fn expand_word_parts(shell: &mut Shell, parts: &[WordPart], allow_tilde: bool) -
                 } else {
                     s.clone()
                 };
-                if text.contains('*') || text.contains('?') || (text.contains('[') && text.contains(']')) {
+                if text.contains('*')
+                    || text.contains('?')
+                    || (text.contains('[') && text.contains(']'))
+                {
                     has_unquoted_glob = true;
                 }
                 out.push_str(&text);
@@ -60,12 +63,10 @@ fn expand_word_parts(shell: &mut Shell, parts: &[WordPart], allow_tilde: bool) -
                     out.push_str(&val);
                 }
             }
-            WordPart::VarDefault(name, default_val) => {
-                match shell.get_var(name) {
-                    Some(val) if !val.is_empty() => out.push_str(&val),
-                    _ => out.push_str(default_val),
-                }
-            }
+            WordPart::VarDefault(name, default_val) => match shell.get_var(name) {
+                Some(val) if !val.is_empty() => out.push_str(&val),
+                _ => out.push_str(default_val),
+            },
             WordPart::Arith(expr) => match crate::arith::eval(shell, expr) {
                 Ok(n) => out.push_str(&n.to_string()),
                 Err(e) => {

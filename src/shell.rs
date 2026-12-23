@@ -42,9 +42,14 @@ impl Default for Config {
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(50);
-        let llm_provider = env::var("INTENTSHELL_LLM_PROVIDER").unwrap_or_else(|_| "auto".to_string());
-        let llm_model = env::var("INTENTSHELL_LLM_MODEL").ok().filter(|s| !s.is_empty());
-        let llm_url = env::var("INTENTSHELL_LLM_URL").ok().filter(|s| !s.is_empty());
+        let llm_provider =
+            env::var("INTENTSHELL_LLM_PROVIDER").unwrap_or_else(|_| "auto".to_string());
+        let llm_model = env::var("INTENTSHELL_LLM_MODEL")
+            .ok()
+            .filter(|s| !s.is_empty());
+        let llm_url = env::var("INTENTSHELL_LLM_URL")
+            .ok()
+            .filter(|s| !s.is_empty());
         let auto_intent = env::var("INTENTSHELL_AUTO_INTENT")
             .map(|v| v != "0" && v.to_lowercase() != "false")
             .unwrap_or(true);
@@ -124,8 +129,10 @@ impl Shell {
 
         let history = History::load(intentshell_home.join("history"));
         let snapshots = SnapshotStore::new(intentshell_home.join("store"));
-        let mut config = Config::default();
-        config.interactive = interactive;
+        let config = Config {
+            interactive,
+            ..Config::default()
+        };
 
         let mut shell = Self {
             vars: HashMap::new(),
@@ -158,7 +165,10 @@ impl Shell {
             system_module_dirs: Vec::new(),
             system_dir: None,
         };
-        let (user, system, sys_cfg) = crate::modules::standard_dirs(crate::modules::Os::current(), &crate::modules::Env::from_env());
+        let (user, system, sys_cfg) = crate::modules::standard_dirs(
+            crate::modules::Os::current(),
+            &crate::modules::Env::from_env(),
+        );
         shell.user_module_dirs = user;
         shell.system_module_dirs = system;
         shell.system_dir = sys_cfg;
@@ -166,7 +176,9 @@ impl Shell {
         // Friendly default aliases
         shell.aliases.insert("ll".to_string(), "files".to_string());
         shell.aliases.insert("..".to_string(), "cd ..".to_string());
-        shell.aliases.insert("...".to_string(), "cd ../..".to_string());
+        shell
+            .aliases
+            .insert("...".to_string(), "cd ../..".to_string());
 
         shell
     }

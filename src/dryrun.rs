@@ -1,13 +1,13 @@
 use std::fs;
 use std::path::Path;
 
-use crate::sys;
 use crate::ansi::{paint, BOLD, BRIGHT_CYAN, CYAN, DIM, GRAY, GREEN, RED, YELLOW};
 use crate::ast::{RedirectKind, StmtKind};
 use crate::expand::{expand_word_single, expand_words};
 use crate::parser::parse_script;
 use crate::risk::assess_command;
 use crate::shell::Shell;
+use crate::sys;
 use crate::table::format_bytes;
 
 pub fn dryrun_command(shell: &mut Shell, input: &str) -> String {
@@ -52,13 +52,19 @@ pub fn dryrun_command(shell: &mut Shell, input: &str) -> String {
                 }
             }
             _ => {
-                out.push_str(&paint("  Compound statement would execute its body.\n", DIM));
+                out.push_str(&paint(
+                    "  Compound statement would execute its body.\n",
+                    DIM,
+                ));
             }
         }
     }
 
     if !risk.reasons.is_empty() {
-        out.push_str(&format!("\n  {}\n", paint("Risk Notes:", &format!("{BOLD}{YELLOW}"))));
+        out.push_str(&format!(
+            "\n  {}\n",
+            paint("Risk Notes:", &format!("{BOLD}{YELLOW}"))
+        ));
         for r in &risk.reasons {
             out.push_str(&format!("    • {r}\n"));
         }
@@ -123,7 +129,9 @@ fn preview_pipeline(shell: &mut Shell, pipe: &crate::ast::Pipeline, out: &mut St
                         ));
                     }
                 }
-                RedirectKind::StdoutAppend | RedirectKind::BothAppend | RedirectKind::StderrAppend => {
+                RedirectKind::StdoutAppend
+                | RedirectKind::BothAppend
+                | RedirectKind::StderrAppend => {
                     out.push_str(&format!(
                         "  {} Would append to {}\n",
                         paint("+", GREEN),
@@ -139,7 +147,10 @@ fn preview_pipeline(shell: &mut Shell, pipe: &crate::ast::Pipeline, out: &mut St
                     ));
                 }
                 RedirectKind::StderrToOut => {
-                    out.push_str(&format!("  {} Would merge stderr into stdout\n", paint("→", CYAN)));
+                    out.push_str(&format!(
+                        "  {} Would merge stderr into stdout\n",
+                        paint("→", CYAN)
+                    ));
                 }
             }
         }
@@ -147,7 +158,10 @@ fn preview_pipeline(shell: &mut Shell, pipe: &crate::ast::Pipeline, out: &mut St
 }
 
 fn preview_rm(args: &[String], out: &mut String) {
-    let recursive = args.iter().any(|a| a == "--recursive" || (a.starts_with('-') && !a.starts_with("--") && (a.contains('r') || a.contains('R'))));
+    let recursive = args.iter().any(|a| {
+        a == "--recursive"
+            || (a.starts_with('-') && !a.starts_with("--") && (a.contains('r') || a.contains('R')))
+    });
     let paths: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
     if paths.is_empty() {
         out.push_str(&paint("  rm: no paths specified\n", DIM));
@@ -158,7 +172,11 @@ fn preview_rm(args: &[String], out: &mut String) {
     for raw in paths {
         let p = Path::new(raw);
         if !p.exists() && p.symlink_metadata().is_err() {
-            out.push_str(&format!("  {} {} (does not exist — would skip/error)\n", paint("?", DIM), raw));
+            out.push_str(&format!(
+                "  {} {} (does not exist — would skip/error)\n",
+                paint("?", DIM),
+                raw
+            ));
             continue;
         }
         let (fc, fb) = dir_stats(p, recursive);
@@ -166,7 +184,11 @@ fn preview_rm(args: &[String], out: &mut String) {
         total_bytes += fb;
         let kind = if p.is_dir() { "dir" } else { "file" };
         if p.is_dir() && !recursive {
-            out.push_str(&format!("  {} {} (directory — rm without -r will fail)\n", paint("✗", YELLOW), raw));
+            out.push_str(&format!(
+                "  {} {} (directory — rm without -r will fail)\n",
+                paint("✗", YELLOW),
+                raw
+            ));
         } else {
             out.push_str(&format!(
                 "  {} Would DELETE {kind}: {} ({fc} item(s), {})\n",
@@ -203,7 +225,11 @@ fn preview_mv(args: &[String], out: &mut String) {
         } else {
             String::new()
         };
-        let src_ok = if src.exists() { "" } else { " (SOURCE MISSING!)" };
+        let src_ok = if src.exists() {
+            ""
+        } else {
+            " (SOURCE MISSING!)"
+        };
         out.push_str(&format!(
             "  {} {} → {}{overwrite}{src_ok}\n",
             paint("→", CYAN),
@@ -214,7 +240,9 @@ fn preview_mv(args: &[String], out: &mut String) {
 }
 
 fn preview_cp(args: &[String], out: &mut String) {
-    let recursive = args.iter().any(|a| a == "-r" || a == "-R" || a == "--recursive");
+    let recursive = args
+        .iter()
+        .any(|a| a == "-r" || a == "-R" || a == "--recursive");
     let paths: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
     if paths.len() < 2 {
         out.push_str(&paint("  cp: need source and destination\n", YELLOW));
@@ -272,9 +300,15 @@ fn preview_touch(args: &[String], out: &mut String) {
     for p_s in args.iter().filter(|a| !a.starts_with('-')) {
         let p = Path::new(p_s);
         if p.exists() {
-            out.push_str(&format!("  {} Would update timestamp: {p_s}\n", paint("~", CYAN)));
+            out.push_str(&format!(
+                "  {} Would update timestamp: {p_s}\n",
+                paint("~", CYAN)
+            ));
         } else {
-            out.push_str(&format!("  {} Would create empty file: {p_s}\n", paint("+", GREEN)));
+            out.push_str(&format!(
+                "  {} Would create empty file: {p_s}\n",
+                paint("+", GREEN)
+            ));
         }
     }
 }
@@ -285,7 +319,10 @@ fn preview_mkdir(args: &[String], out: &mut String) {
         if p.exists() {
             out.push_str(&format!("  {} Already exists: {p_s}\n", paint("=", DIM)));
         } else {
-            out.push_str(&format!("  {} Would create directory: {p_s}\n", paint("+", GREEN)));
+            out.push_str(&format!(
+                "  {} Would create directory: {p_s}\n",
+                paint("+", GREEN)
+            ));
         }
     }
 }
@@ -300,7 +337,10 @@ fn preview_truncate(args: &[String], out: &mut String) {
                 format_bytes(m.len())
             ));
         } else {
-            out.push_str(&format!("  {} Would create/truncate {p_s}\n", paint("+", GREEN)));
+            out.push_str(&format!(
+                "  {} Would create/truncate {p_s}\n",
+                paint("+", GREEN)
+            ));
         }
     }
 }

@@ -27,6 +27,7 @@
   - [The services module](services.md)
   - [The git module](git.md)
   - [The mongodb module](mongodb.md)
+  - [The redis module](redis.md)
   - [The backup module](backup.md)
   - [The postgres module](postgres.md)
   - [The mysql module](mysql.md)

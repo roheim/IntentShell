@@ -54,9 +54,9 @@ fn main() {
                     }
                     let code = eval_script(&mut shell, cmd);
                     {
-            let code = shell.should_exit.unwrap_or(code);
-            finish(&mut shell, code);
-        }
+                        let code = shell.should_exit.unwrap_or(code);
+                        finish(&mut shell, code);
+                    }
                 } else {
                     eprintln!("intentshell: -c requires a command string");
                     std::process::exit(2);
@@ -71,9 +71,9 @@ fn main() {
                     Ok(content) => {
                         let code = eval_script(&mut shell, &content);
                         {
-            let code = shell.should_exit.unwrap_or(code);
-            finish(&mut shell, code);
-        }
+                            let code = shell.should_exit.unwrap_or(code);
+                            finish(&mut shell, code);
+                        }
                     }
                     Err(e) => {
                         eprintln!("intentshell: {script_path}: {e}");
@@ -137,7 +137,11 @@ fn main() {
                 let cwd_str = shell.cwd().to_string_lossy().to_string();
                 intentshell::hooks::run(&mut shell, "preexec", &[trimmed.to_string()]);
                 let code = eval_script(&mut shell, trimmed);
-                intentshell::hooks::run(&mut shell, "postexec", &[trimmed.to_string(), code.to_string()]);
+                intentshell::hooks::run(
+                    &mut shell,
+                    "postexec",
+                    &[trimmed.to_string(), code.to_string()],
+                );
                 shell.last_command = trimmed.to_string();
                 shell.history.push(trimmed, &cwd_str, code);
 
@@ -197,7 +201,11 @@ fn parse_rc_flags(args: Vec<String>) -> Result<(RcOptions, Vec<String>), String>
 
 fn print_banner(shell: &Shell) {
     let st = provider_status(shell);
-    let snap = if shell.config.auto_snapshot { "ON" } else { "OFF" };
+    let snap = if shell.config.auto_snapshot {
+        "ON"
+    } else {
+        "OFF"
+    };
     println!(
         "{} {}  {}  {}  {}",
         paint("✦ IntentShell", &format!("{BOLD}{BRIGHT_MAGENTA}")),

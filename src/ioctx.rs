@@ -102,7 +102,9 @@ pub fn current_out() -> OutKind {
     STACK.with(|s| {
         for l in s.borrow().iter().rev() {
             match &l.out {
-                Some(Sink::File(f)) => return f.try_clone().map(OutKind::File).unwrap_or(OutKind::Real),
+                Some(Sink::File(f)) => {
+                    return f.try_clone().map(OutKind::File).unwrap_or(OutKind::Real)
+                }
                 Some(Sink::Buffer(_)) => return OutKind::Buffer,
                 Some(Sink::Real) => return OutKind::Real,
                 None => {}
@@ -122,7 +124,9 @@ pub fn current_err() -> ErrKind {
     STACK.with(|s| {
         for l in s.borrow().iter().rev() {
             match &l.err {
-                Some(ErrSink::File(f)) => return f.try_clone().map(ErrKind::File).unwrap_or(ErrKind::Real),
+                Some(ErrSink::File(f)) => {
+                    return f.try_clone().map(ErrKind::File).unwrap_or(ErrKind::Real)
+                }
                 Some(ErrSink::ToStdout) => return ErrKind::ToStdout,
                 Some(ErrSink::Real) => return ErrKind::Real,
                 None => {}

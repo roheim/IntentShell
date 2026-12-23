@@ -19,9 +19,23 @@ fn curl_program() -> &'static str {
 
 /// POST `body` as JSON to `url` with extra `headers` ("Name: value") and
 /// return the raw response body.
-pub fn post_json(url: &str, headers: &[String], body: &[u8], timeout_secs: u32) -> Result<Vec<u8>, String> {
+pub fn post_json(
+    url: &str,
+    headers: &[String],
+    body: &[u8],
+    timeout_secs: u32,
+) -> Result<Vec<u8>, String> {
     let mut cmd = Command::new(curl_program());
-    cmd.args(["-sS", "--max-time", &timeout_secs.to_string(), "-X", "POST", url, "-H", "Content-Type: application/json"]);
+    cmd.args([
+        "-sS",
+        "--max-time",
+        &timeout_secs.to_string(),
+        "-X",
+        "POST",
+        url,
+        "-H",
+        "Content-Type: application/json",
+    ]);
     for h in headers {
         cmd.args(["-H", h]);
     }
@@ -30,9 +44,12 @@ pub fn post_json(url: &str, headers: &[String], body: &[u8], timeout_secs: u32) 
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("failed to invoke {} (is curl installed?): {e}", curl_program()))?;
+    let mut child = cmd.spawn().map_err(|e| {
+        format!(
+            "failed to invoke {} (is curl installed?): {e}",
+            curl_program()
+        )
+    })?;
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(body);
     }

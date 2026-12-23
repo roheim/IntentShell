@@ -12,7 +12,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 fn have_git() -> bool {
-    Command::new("git").arg("--version").output().map(|o| o.status.success()).unwrap_or(false)
+    Command::new("git")
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
 }
 
 struct Rig {
@@ -79,7 +83,11 @@ impl Rig {
             .stdin(std::process::Stdio::null())
             .output()
             .unwrap();
-        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
         (text, out.status.code().unwrap_or(-1))
     }
 
@@ -113,16 +121,28 @@ fn status_save_and_push() {
     let r = Rig::new("save");
     r.write("a.txt", "hello\n");
     let (out, _) = r.gx("gx status");
-    assert!(out.contains("1 untracked") && out.contains("gx save"), "{out}");
+    assert!(
+        out.contains("1 untracked") && out.contains("gx save"),
+        "{out}"
+    );
     let (out, code) = r.gx("gx save \"first\" --all --push");
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("committed") && out.contains("first"), "{out}");
     assert_eq!(r.git(&r.work(), &["log", "-1", "--format=%s"]), "first");
-    assert_eq!(r.git(&r.dir.join("remote.git"), &["log", "-1", "--format=%s", "main"]), "first");
+    assert_eq!(
+        r.git(
+            &r.dir.join("remote.git"),
+            &["log", "-1", "--format=%s", "main"]
+        ),
+        "first"
+    );
     let (out, _) = r.gx("gx save \"again\"");
     assert!(out.contains("clean"), "{out}");
     let (out, _) = r.gx("gx status --json");
-    assert!(out.contains("\"branch\":\"main\"") && out.contains("\"ahead\":0"), "{out}");
+    assert!(
+        out.contains("\"branch\":\"main\"") && out.contains("\"ahead\":0"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -135,8 +155,17 @@ fn save_blocks_secrets_large_files_and_markers_unless_forced() {
     r.write("m.txt", "<<<<<<< HEAD\nx\n");
     let (out, code) = r.gx("gx save \"oops\" --all");
     assert_eq!(code, 1, "{out}");
-    assert!(out.contains("hard-coded credential") && out.contains("credentials file") && out.contains("conflict marker"), "{out}");
-    assert_eq!(r.git(&r.work(), &["log", "-1", "--format=%s"]), "one", "nothing committed");
+    assert!(
+        out.contains("hard-coded credential")
+            && out.contains("credentials file")
+            && out.contains("conflict marker"),
+        "{out}"
+    );
+    assert_eq!(
+        r.git(&r.work(), &["log", "-1", "--format=%s"]),
+        "one",
+        "nothing committed"
+    );
     let (out, code) = r.gx("gx save \"ok\" --force");
     assert_eq!(code, 0, "{out}");
     assert_eq!(r.git(&r.work(), &["log", "-1", "--format=%s"]), "ok");
@@ -157,7 +186,9 @@ fn dry_run_changes_nothing() {
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("would commit"), "{out}");
     assert_eq!(r.git(&r.work(), &["log", "-1", "--format=%s"]), "one");
-    assert!(r.git(&r.work(), &["status", "--porcelain"]).contains("?? n.txt"));
+    assert!(r
+        .git(&r.work(), &["status", "--porcelain"])
+        .contains("?? n.txt"));
 }
 
 #[test]
@@ -170,7 +201,11 @@ fn undo_and_restore_bring_work_back() {
     let (out, code) = r.gx("gx undo");
     assert_eq!(code, 0, "{out}");
     assert_eq!(r.git(&r.work(), &["log", "-1", "--format=%s"]), "one");
-    assert!(r.git(&r.work(), &["status", "--porcelain"]).contains("A  b.txt"), "changes stay staged");
+    assert!(
+        r.git(&r.work(), &["status", "--porcelain"])
+            .contains("A  b.txt"),
+        "changes stay staged"
+    );
     // discard takes a backup that restore can bring back
     r.write("a.txt", "changed\n");
     let (out, _) = r.gx("gx discard a.txt");
@@ -198,7 +233,10 @@ fn lost_commits_can_be_recovered() {
     assert!(out.contains("keep me"), "{out}");
     let (out, code) = r.gx(&format!("gx recover {sha} saved"));
     assert_eq!(code, 0, "{out}");
-    assert_eq!(r.git(&r.work(), &["log", "-1", "--format=%s", "saved"]), "keep me");
+    assert_eq!(
+        r.git(&r.work(), &["log", "-1", "--format=%s", "saved"]),
+        "keep me"
+    );
 }
 
 #[test]
@@ -224,7 +262,10 @@ fn sync_fast_forwards_and_reports_divergence() {
     r.gx("gx save local -a");
     let (out, code) = r.gx("gx sync");
     assert_eq!(code, 1, "{out}");
-    assert!(out.contains("diverged") && out.contains("--rebase"), "{out}");
+    assert!(
+        out.contains("diverged") && out.contains("--rebase"),
+        "{out}"
+    );
     let (out, code) = r.gx("gx sync --rebase");
     assert_eq!(code, 0, "{out}");
     assert!(r.work().join("o.txt").exists() && r.work().join("l.txt").exists());
@@ -269,7 +310,11 @@ fn conflicts_are_listed_and_resolved() {
     assert_eq!(code, 1, "{out}");
     let (out, code) = r.gx("gx conflicts take ours a.txt\ngx conflicts continue");
     assert_eq!(code, 0, "{out}");
-    assert!(r.git(&r.work(), &["status", "--porcelain=v1", "-b"]).contains("ahead 1"), "{out}");
+    assert!(
+        r.git(&r.work(), &["status", "--porcelain=v1", "-b"])
+            .contains("ahead 1"),
+        "{out}"
+    );
     assert_eq!(r.git(&r.work(), &["log", "-1", "--format=%s"]), "mine");
 }
 
@@ -303,11 +348,21 @@ fn cleanup_previews_then_removes_merged_branches_and_stale_locks() {
     r.git(&r.work(), &["merge", "-q", "feature/x"]);
     let lock = r.work().join(".git/refs/heads/dead.lock");
     fs::write(&lock, "").unwrap();
-    let _ = Command::new("touch").args(["-d", "2 hours ago"]).arg(&lock).status();
+    let _ = Command::new("touch")
+        .args(["-d", "2 hours ago"])
+        .arg(&lock)
+        .status();
     let (out, code) = r.gx("gx cleanup");
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("would remove branch feature/x") && out.contains("stale lock"), "{out}");
-    assert!(r.git(&r.work(), &["branch", "--list", "feature/x"]).contains("feature/x"), "preview only");
+    assert!(
+        out.contains("would remove branch feature/x") && out.contains("stale lock"),
+        "{out}"
+    );
+    assert!(
+        r.git(&r.work(), &["branch", "--list", "feature/x"])
+            .contains("feature/x"),
+        "preview only"
+    );
     let (out, _) = r.gx("gx cleanup --yes");
     assert!(out.contains("removed branch feature/x"), "{out}");
     assert_eq!(r.git(&r.work(), &["branch", "--list", "feature/x"]), "");
@@ -315,7 +370,9 @@ fn cleanup_previews_then_removes_merged_branches_and_stale_locks() {
     // the branch can be brought back
     let (out, code) = r.gx("gx recover refs/ish/deleted/feature/x feature/x");
     assert_eq!(code, 0, "{out}");
-    assert!(r.git(&r.work(), &["branch", "--list", "feature/x"]).contains("feature/x"));
+    assert!(r
+        .git(&r.work(), &["branch", "--list", "feature/x"])
+        .contains("feature/x"));
 }
 
 #[test]
@@ -326,7 +383,10 @@ fn health_reports_problems() {
     r.write("x.txt", "x\n");
     let (out, code) = r.gx("gx health");
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("integrity") && out.contains("1 uncommitted"), "{out}");
+    assert!(
+        out.contains("integrity") && out.contains("1 uncommitted"),
+        "{out}"
+    );
     let (_, code) = r.gx("gx health --strict");
     assert_eq!(code, 1, "warnings fail in strict mode");
 }
@@ -346,7 +406,9 @@ fn release_tags_with_changelog() {
     let (out, code) = r.gx("gx release --push");
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("v0.1.1"), "{out}");
-    assert!(r.git(&r.dir.join("remote.git"), &["tag"]).contains("v0.1.1"));
+    assert!(r
+        .git(&r.dir.join("remote.git"), &["tag"])
+        .contains("v0.1.1"));
     let (out, code) = r.gx("gx release");
     assert_eq!(code, 1, "no new commits: {out}");
 }
@@ -366,8 +428,15 @@ fn worktrees_and_many_repos() {
     assert!(out.contains("work") && out.contains("other"), "{out}");
     let (out, code) = r.gx_in("work", &format!("gx all status {}\npwd", r.dir.display()));
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("== ") && out.contains("3 repositories") || out.contains("repositories"), "{out}");
-    assert!(out.trim_end().ends_with(&format!("{}", r.dir.join("work").display())), "cwd restored: {out}");
+    assert!(
+        out.contains("== ") && out.contains("3 repositories") || out.contains("repositories"),
+        "{out}"
+    );
+    assert!(
+        out.trim_end()
+            .ends_with(&format!("{}", r.dir.join("work").display())),
+        "cwd restored: {out}"
+    );
 }
 
 #[test]
@@ -384,7 +453,10 @@ fn branches_stash_and_switch_keep_work() {
     assert_eq!(code, 0, "{out}");
     assert_eq!(r.read("a.txt"), "dirty\n");
     let (out, _) = r.gx("gx branches");
-    assert!(out.contains("topic") && out.contains("main") && out.contains("BRANCH"), "{out}");
+    assert!(
+        out.contains("topic") && out.contains("main") && out.contains("BRANCH"),
+        "{out}"
+    );
     let (out, _) = r.gx("gx stash \"parked\"\ngx stash list");
     assert!(out.contains("parked"), "{out}");
 }
@@ -397,7 +469,12 @@ fn module_fires_hooks_and_info() {
     r.write("h.txt", "h\n");
     let (out, code) = r.gx("hook add gx:saved echo\ngx save hooked -a");
     assert_eq!(code, 0, "{out}");
-    assert!(out.lines().any(|l| l.split_whitespace().count() == 2 && l.ends_with("main") && !l.starts_with("gx:")), "{out}");
+    assert!(
+        out.lines().any(|l| l.split_whitespace().count() == 2
+            && l.ends_with("main")
+            && !l.starts_with("gx:")),
+        "{out}"
+    );
     let (out, _) = r.gx("info git --json");
     assert!(out.contains("\"branch\"") && out.contains("main"), "{out}");
 }
