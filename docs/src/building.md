@@ -51,7 +51,7 @@ $ ./build.sh --list                # what can run on this machine
 
 | Target | Output | Built where |
 |---|---|---|
-| `macos` | `dist/macos/ish-<version>-macos-<arch>.tar.gz` | natively on a Mac with Rust |
+| `macos` | `dist/macos/ish-<version>-macos-<arch>.dmg` (installer `.pkg` inside) and `.tar.gz` | natively on a Mac with Rust |
 | `fedora` | `dist/rpm/fedora-44/rpms/` | Fedora 44 container |
 | `rhel` | `dist/rpm/rhel-9/rpms/` | AlmaLinux 9 container |
 | `sles` | `dist/rpm/sles-15.6/rpms/` | openSUSE Leap 15.6 container |
