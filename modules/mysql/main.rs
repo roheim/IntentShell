@@ -1166,7 +1166,7 @@ fn cmd_perf(cfg: &Cfg, a: &Args) -> R {
         g(&s2, "innodb_buffer_pool_read_requests"),
     );
     let hit = if reqs > 0.0 {
-        100.0 * (1.0 - reads / reqs)
+        (100.0 * (1.0 - reads / reqs)).max(0.0)
     } else {
         100.0
     };
