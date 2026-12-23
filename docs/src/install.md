@@ -39,7 +39,7 @@ and `reg delete`. You can also run the Linux package inside WSL2.
 
 ## macOS
 
-`./build.sh macos` (or `./build-macos.sh`) on a Mac with Rust installed writes
+`./build.sh macos` on a Mac with Rust installed writes
 `dist/macos/ish-<version>-macos-<arch>.tar.gz`. The tarball holds the `ish`
 binary, the licence, the README and the man pages.
 
