@@ -120,7 +120,7 @@ Environment variables read when the module loads:
 | `NGX_CERTBOT` | certbot command | `$CERTBOT_BIN`, else `certbot` |
 | `NGX_DF` | df command (disk check in `health`) | `df` |
 | `NGX_PID` | pid file | from the config or the build |
-| `NGX_SERVICE` | `systemd`, `brew` or `direct` | detected |
+| `NGX_SERVICE` | `systemd`, `brew` or `direct` | detected; `direct` when `NGX_CONF` names a file of your own |
 | `NGX_SUDO` | `0` never, `1` always | `sudo` when not root (not for brew) |
 | `NGX_IPV6` | `0` or `1`: write `listen [::]` lines | on when the host has IPv6 |
 | `NGX_STATUS_URL` | a `stub_status` URL, adds connection counts to `status` and `health` | unset |

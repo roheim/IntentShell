@@ -98,8 +98,12 @@ if test -z "$NGX_PID" then
 end
 
 # How the service is started: systemd, brew, or direct (run the binary).
+# A configuration file of your own is not the one the system service runs, so it
+# is driven directly.
 if test -z "$NGX_SERVICE" then
-  if test "$NGX_OS" = Darwin && test -n "$(sh -c 'command -v brew 2>/dev/null')" then
+  if test -n "$NGX_ARGS" && test "$NGX_CONF" != /etc/nginx/nginx.conf && test "$NGX_CONF" != /opt/homebrew/etc/nginx/nginx.conf && test "$NGX_CONF" != /usr/local/etc/nginx/nginx.conf then
+    NGX_SERVICE=direct
+  elif test "$NGX_OS" = Darwin && test -n "$(sh -c 'command -v brew 2>/dev/null')" then
     NGX_SERVICE=brew
   elif test -d /run/systemd/system && test -n "$(sh -c 'command -v systemctl 2>/dev/null')" then
     NGX_SERVICE=systemd
