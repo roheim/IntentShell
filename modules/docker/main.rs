@@ -26,14 +26,44 @@ fn main() {
 fn run(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
         Some("--ish-manifest") => {
-            println!("description: {DESCRIPTION}\nversion: {VERSION}\ncommand: dk");
+            println!("description: {DESCRIPTION}\nversion: {VERSION}\ncommand: dk\ninfo: docker");
             0
         }
+        Some("--ish-info") => info(),
         Some("dk") => dispatch(&args[1..]),
         _ => {
             eprintln!("ish-module-docker: run it through IntentShell: module load docker");
             2
         }
+    }
+}
+
+/// `info docker`: key=value facts about the engine and what it holds.
+fn info() -> i32 {
+    let Ok(e) = Engine::detect() else {
+        println!("engine=none");
+        return 0;
+    };
+    println!("engine={}", e.name);
+    let count = |args: &[&str]| e.capture(args).map(|o| o.lines().filter(|l| !l.trim().is_empty()).count());
+    match (count(&["ps", "-q"]), count(&["ps", "-aq"]), count(&["images", "-q"])) {
+        (Ok(running), Ok(all), Ok(images)) => {
+            println!("running={running}\ncontainers={all}\nimages={images}");
+            0
+        }
+        _ => {
+            println!("daemon=unreachable");
+            0
+        }
+    }
+}
+
+/// Fire a custom `dk:` event; the shell reads `ISH_EVENT_FILE` after the command.
+fn fire(event: &str, args: &[String]) {
+    use std::io::Write;
+    let Some(path) = std::env::var_os("ISH_EVENT_FILE") else { return };
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{event}\t{}", args.join("\t"));
     }
 }
 
@@ -573,11 +603,15 @@ fn cmd_clean(e: &Engine, args: &[String]) -> Result<i32, String> {
         return Ok(0);
     }
     let mut failed = false;
-    for (label, verb, ids) in [
+    let mut counts = [0usize; 3];
+    for (n, (label, verb, ids)) in [
         ("containers", vec!["rm"], ids_of(&plan.containers)),
         ("images", vec!["rmi"], ids_of(&plan.images)),
         ("volumes", vec!["volume", "rm"], ids_of(&plan.volumes)),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         if ids.is_empty() {
             continue;
         }
@@ -586,7 +620,10 @@ fn cmd_clean(e: &Engine, args: &[String]) -> Result<i32, String> {
             let mut a: Vec<&str> = verb.clone();
             a.push(id);
             match e.capture(&a) {
-                Ok(_) => done += 1,
+                Ok(_) => {
+                    done += 1;
+                    counts[n] += 1;
+                }
                 Err(m) => {
                     failed = true;
                     eprintln!("dk: could not remove {label} {id}: {m}");
@@ -595,6 +632,7 @@ fn cmd_clean(e: &Engine, args: &[String]) -> Result<i32, String> {
         }
         println!("removed {done} of {} {label}", ids.len());
     }
+    fire("dk:cleaned", &counts.iter().map(|c| c.to_string()).collect::<Vec<_>>());
     Ok(if failed { 1 } else { 0 })
 }
 

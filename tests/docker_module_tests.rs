@@ -154,3 +154,15 @@ fn missing_engine_is_reported() {
     assert!(text.contains("DK_ENGINE=no-such-engine-xyz was not found"), "{text}");
     let _ = std::fs::remove_dir_all(&e.home);
 }
+
+#[test]
+fn clean_fires_event_and_info_provider_works() {
+    let e = setup("events");
+    let out = dk(
+        &e,
+        "fn done(a, b, c)\n  echo \"cleaned $a $b $c\"\nend\nhook add dk:cleaned done\ndk clean --yes\ninfo docker",
+    );
+    assert!(out.contains("cleaned 1 1 0"), "{out}");
+    assert!(out.contains("running") && out.contains("images"), "{out}");
+    let _ = std::fs::remove_dir_all(&e.home);
+}

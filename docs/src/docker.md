@@ -58,7 +58,10 @@ nothing was removed. Run again with --yes to remove the items above.
 
 ## Notes
 
-- Native modules cannot register hooks or info providers yet, so this module fires no
-  events. `dk` runs as a separate process and works in pipelines and redirections.
+- `dk` runs as a separate process and works in pipelines and redirections.
+- Hook event `dk:cleaned CONTAINERS IMAGES VOLUMES` fires after `dk clean --yes`, with
+  the number of items actually removed. Register it with `hook add dk:cleaned CMD`.
+- Info provider: `info docker` shows the engine and how many containers (running and
+  total) and images it has, or `daemon=unreachable`.
 - The tests (`tests/docker_module_tests.rs`) run against a fake engine script, so they
   do not need Docker.
