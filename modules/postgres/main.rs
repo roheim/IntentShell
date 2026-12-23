@@ -1100,7 +1100,7 @@ fn cmd_logs(cfg: &Cfg, a: &Args) -> R {
         return Ok(0);
     }
     let pat = a.val("grep").map(|s| s.to_lowercase());
-    let sel: Vec<&String> = lines.iter().filter(|l| (!a.flag("errors") || is_error_line(l)) && pat.as_ref().is_none_or(|p| l.to_lowercase().contains(p.as_str()))).collect();
+    let sel: Vec<&String> = lines.iter().filter(|l| (!a.flag("errors") || is_error_line(l)) && pat.as_ref().map_or(true, |p| l.to_lowercase().contains(p.as_str()))).collect();
     let skip = sel.len().saturating_sub(n);
     for l in &sel[skip..] {
         println!("{l}");

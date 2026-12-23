@@ -9,7 +9,11 @@
 # here is listed per module: the description and version come from the
 # "# description:" and "# version:" header lines of module.ish.
 #
-# A module package is architecture independent. It depends on the core
+# A script module's package is architecture independent. A native module (a
+# directory with a main.rs and a [[bin]] ish-module-NAME in the root Cargo.toml,
+# see docs/src/modules.md) is compiled with cargo and its package is for one CPU
+# architecture; it ships NAME/module.ish (only the headers) and NAME/module.bin.
+# Each package depends on the core
 # `intentshell` package and installs the module directory into the system-wide
 # module path the shell searches (/usr/lib/ish/modules on Linux, and
 # /usr/local/share/ish/modules on macOS). It never enables the module: the user
@@ -38,7 +42,10 @@
 #   ISH_MODULE_TAG        git tag the AUR package downloads (default v<Cargo.toml version>)
 #
 # Container formats need Docker and work from macOS or Linux. The sources are
-# read from the working tree, not from `git archive`.
+# read from the working tree, not from `git archive`. Native modules are built
+# inside the container (a Rust toolchain is installed with rustup when the
+# container has none) and so match its libc: the deb is built on Ubuntu 22.04
+# and runs on Debian 12+/Ubuntu 22.04+, the rpm on AlmaLinux 9 and newer.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -96,6 +103,39 @@ load_meta() {
         || die "$name: version '$version' must look like 1.2.3 (digits and dots; no '-')"
     [ -n "$desc" ] || desc="IntentShell module $name"
     desc=${desc//$'\r'/}
+    native=0
+    [ -f "$MODS/$name/main.rs" ] && native=1
+    return 0
+}
+
+# ---- native modules -----------------------------------------------------------
+NATIVE_OUT=${NATIVE_OUT:-}   # where built module.bin files are collected: NATIVE_OUT/NAME/module.bin
+
+# cargo_ok: a cargo new enough for the modules (1.78+) is on PATH.
+cargo_ok() { cargo --version 2>/dev/null | awk '{split($2,v,"."); exit !(v[1]>1 || v[2]>=78)}'; }
+
+ensure_rust() {
+    cargo_ok && return 0
+    echo "installing a Rust toolchain with rustup" >&2
+    export CARGO_HOME=${CARGO_HOME:-$HOME/.cargo} RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}
+    curl -fsSL "https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init" -o /tmp/rustup-init
+    chmod +x /tmp/rustup-init
+    /tmp/rustup-init -y --profile minimal --default-toolchain stable >/dev/null
+    export PATH="$CARGO_HOME/bin:$PATH"
+    cargo_ok || die "no usable cargo"
+}
+
+# build_native NAME: compile bin ish-module-NAME into $NATIVE_OUT/NAME/module.bin. The
+# tree is copied first because /src is read-only in the containers.
+build_native() {
+    local name=$1 src
+    [ -x "$NATIVE_OUT/$name/module.bin" ] && return 0
+    src=$(mktemp -d)
+    ( cd "$ROOT" && tar --exclude=./target --exclude=./.git --exclude=./dist -cf - . ) | tar -xf - -C "$src"
+    ( cd "$src" && cargo build --release --locked --bin "ish-module-$name" ) || die "cargo build failed for module $name"
+    mkdir -p "$NATIVE_OUT/$name"
+    install -m755 "$src/target/release/ish-module-$name" "$NATIVE_OUT/$name/module.bin"
+    rm -rf "$src"
 }
 
 core_dep_deb()  { if [ -n "${ISH_MODULE_CORE_MIN:-}" ]; then echo "intentshell (>= $ISH_MODULE_CORE_MIN)"; else echo intentshell; fi; }
@@ -107,9 +147,18 @@ core_dep_arch() { if [ -n "${ISH_MODULE_CORE_MIN:-}" ]; then echo "intentshell>=
 stage_tree() {
     local name=$1 root=$2 sub=$3
     mkdir -p "$root/$sub"
-    cp -R "$MODS/$name" "$root/$sub/$name"
+    if [ "${native:-0}" = 1 ]; then
+        # only the header file and the binary: the Rust sources stay out of the package
+        mkdir -p "$root/$sub/$name"
+        cp "$MODS/$name/module.ish" "$root/$sub/$name/module.ish"
+        cp "$NATIVE_OUT/$name/module.bin" "$root/$sub/$name/module.bin"
+    else
+        cp -R "$MODS/$name" "$root/$sub/$name"
+    fi
     find "$root/$sub/$name" -type d -exec chmod 755 {} +
     find "$root/$sub/$name" -type f -exec chmod 644 {} +
+    [ -f "$root/$sub/$name/module.bin" ] && chmod 755 "$root/$sub/$name/module.bin"
+    return 0
 }
 
 # ---- per-format builders (run inside the container or on the host) ------------
@@ -120,14 +169,15 @@ build_deb() {
     stage_tree "$name" "$w/root" "$LIBDIR"
     install -Dm644 "$ROOT/LICENSE" "$w/root/usr/share/doc/$pkg/copyright"
     mkdir -p "$w/root/DEBIAN"
-    local kb
+    local kb debarch=all
+    [ "$native" = 1 ] && debarch=$(dpkg --print-architecture)
     kb=$(du -sk "$w/root/usr" | cut -f1)
     cat > "$w/root/DEBIAN/control" <<EOF
 Package: $pkg
 Version: $version-1
 Section: shells
 Priority: optional
-Architecture: all
+Architecture: $debarch
 Maintainer: $MAINTAINER
 Depends: $(core_dep_deb)
 Installed-Size: $kb
@@ -138,23 +188,25 @@ Description: $desc
 EOF
     chmod 755 "$w/root/DEBIAN"
     mkdir -p "$out"
-    dpkg-deb --root-owner-group -Zxz --build "$w/root" "$out/${pkg}_${version}-1_all.deb" >/dev/null
+    dpkg-deb --root-owner-group -Zxz --build "$w/root" "$out/${pkg}_${version}-1_${debarch}.deb" >/dev/null
     rm -rf "$w"
-    echo "built $out/${pkg}_${version}-1_all.deb"
+    echo "built $out/${pkg}_${version}-1_${debarch}.deb"
 }
 
 build_rpm() {
-    local name=$1 out=$2 w
+    local name=$1 out=$2 w buildarch=
     load_meta "$name"
+    [ "$native" = 1 ] || buildarch="BuildArch:      noarch"
     w=$(mktemp -d)
     stage_tree "$name" "$w/stage" "$LIBDIR"
     cp "$ROOT/LICENSE" "$w/LICENSE"
     cat > "$w/$pkg.spec" <<EOF
-# One noarch RPM for Fedora, the RHEL family and SUSE.
+# One RPM for Fedora, the RHEL family and SUSE (noarch for script modules).
 %global debug_package %{nil}
 # gzip payload: readable by every rpm in the supported distros
 %global _binary_payload w9.gzdio
 %global _build_id_links none
+%global __os_install_post %{nil}
 
 Name:           $pkg
 Version:        $version
@@ -162,7 +214,7 @@ Release:        1
 Summary:        $desc
 License:        GPL-2.0-only
 URL:            $URL
-BuildArch:      noarch
+$buildarch
 Requires:       $(core_dep_rpm)
 
 %description
@@ -190,7 +242,7 @@ EOF
         || { cat "$w/rpmbuild.log" >&2; return 1; }
     find "$w/rpms" -name '*.rpm' -exec cp {} "$out/" \;
     rm -rf "$w"
-    echo "built $out/$pkg-$version-1.noarch.rpm"
+    echo "built $out/$pkg-$version-1.$([ "$native" = 1 ] && uname -m || echo noarch).rpm"
 }
 
 # arch_pkgbuild NAME MODE: write ./PKGBUILD in the current dir. MODE local: sources
@@ -202,20 +254,31 @@ arch_pkgbuild() {
         printf '# Maintainer: %s\n\n' "$MAINTAINER"
         printf 'pkgname=%s\npkgver=%s\npkgrel=1\n' "$pkg" "$version"
         printf "pkgdesc='%s'\n" "${desc//\'/}"
-        printf "arch=('any')\nurl='%s'\nlicense=('GPL-2.0-only')\ndepends=('%s')\n" "$URL" "$dep"
+        local archs="'any'"
+        if [ "$native" = 1 ]; then archs="'$(uname -m)'"; [ "$mode" = aur ] && archs="'x86_64' 'aarch64'"; fi
+        printf "arch=(%s)\nurl='%s'\nlicense=('GPL-2.0-only')\ndepends=('%s')\n" "$archs" "$URL" "$dep"
+        [ "$native" = 1 ] && [ "$mode" = aur ] && printf "makedepends=('cargo')\n"
         if [ "$mode" = aur ]; then
             tag=${ISH_MODULE_TAG:-v$(awk -F'"' '/^version *=/ {print $2; exit}' "$ROOT/Cargo.toml")}
             printf '_tag=%s\n' "$tag"
             printf 'source=("ish-${_tag}.tar.gz::$url/archive/refs/tags/${_tag}.tar.gz")\n'
             printf "sha256sums=('SKIP')  # run updpkgsums once the tag exists\n"
-            printf '\npackage() {\n  cd "$srcdir/IntentShell-${_tag#v}"\n'
-            printf '  find modules/%s -type f -exec install -Dm644 {} "$pkgdir/usr/lib/ish/{}" \\;\n' "$name"
+            if [ "$native" = 1 ]; then
+                printf '\nbuild() {\n  cd "$srcdir/IntentShell-${_tag#v}"\n  cargo build --release --locked --bin ish-module-%s\n}\n' "$name"
+                printf '\npackage() {\n  cd "$srcdir/IntentShell-${_tag#v}"\n'
+                printf '  install -Dm644 modules/%s/module.ish "$pkgdir/usr/lib/ish/modules/%s/module.ish"\n' "$name" "$name"
+                printf '  install -Dm755 target/release/ish-module-%s "$pkgdir/usr/lib/ish/modules/%s/module.bin"\n' "$name" "$name"
+            else
+                printf '\npackage() {\n  cd "$srcdir/IntentShell-${_tag#v}"\n'
+                printf '  find modules/%s -type f -exec install -Dm644 {} "$pkgdir/usr/lib/ish/{}" \\;\n' "$name"
+            fi
             printf '  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"\n'
         else
             printf 'source=("$pkgname-$pkgver.tar.gz")\n'
             printf "sha256sums=('%s')\n" "$(sha256sum "$pkg-$version.tar.gz" | cut -d' ' -f1)"
             printf '\npackage() {\n  cd "$srcdir"\n'
             printf '  find %s -type f -exec install -Dm644 {} "$pkgdir/usr/lib/ish/modules/{}" \\;\n' "$name"
+            [ "$native" = 1 ] && printf '  chmod 755 "$pkgdir/usr/lib/ish/modules/%s/module.bin"\n' "$name"
             printf '  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"\n'
         fi
         printf '}\n'
@@ -245,8 +308,9 @@ build_aur() {
 }
 
 build_macos() {
-    local name=$1 out=$2 w tarball tarflags=()
+    local name=$1 out=$2 w tarball tarflags=() suffix=macos
     load_meta "$name"
+    [ "$native" = 1 ] && suffix=macos-$(uname -m)
     w=$(mktemp -d)
     stage_tree "$name" "$w/root" "$MACDIR"
     mkdir -p "$out"
@@ -256,7 +320,7 @@ build_macos() {
         tarflags=(--uid 0 --gid 0 --uname root --gname wheel)
     fi
     # Extract with: sudo tar -xzf FILE -C /usr/local   (the archive holds share/ish/modules/NAME)
-    tarball=$out/$pkg-$version-macos.tar.gz
+    tarball=$out/$pkg-$version-$suffix.tar.gz
     tar -czf "$tarball" "${tarflags[@]}" -C "$w/root/usr/local" share
     echo "built $tarball"
     if command -v pkgbuild >/dev/null 2>&1; then
@@ -277,21 +341,29 @@ inner() {
     MODS=$mods
     export DEBIAN_FRONTEND=noninteractive
     case $format in
-        deb) apt-get update -qq && apt-get install -y --no-install-recommends dpkg-dev xz-utils >/dev/null ;;
-        rpm) dnf install -y rpm-build >/dev/null ;;
+        deb) apt-get update -qq && apt-get install -y --no-install-recommends dpkg-dev xz-utils curl ca-certificates gcc libc6-dev >/dev/null ;;
+        rpm) dnf install -y rpm-build gcc >/dev/null ;;
         arch|aur)
-            pacman --disable-sandbox -Syu --noconfirm --needed base-devel sudo >/dev/null
+            pacman --disable-sandbox -Syu --noconfirm --needed base-devel sudo rust >/dev/null
             useradd -m builder
             ;;
     esac
     local name
+    # native modules are compiled here, as root, into a directory the builder can read
+    NATIVE_OUT=/tmp/ish-native; export NATIVE_OUT
+    if [ "$format" != aur ]; then
+        for name in "$@"; do
+            if [ -f "$MODS/$name/main.rs" ]; then ensure_rust; build_native "$name"; fi
+        done
+        if [ -d "$NATIVE_OUT" ]; then chmod -R a+rX "$NATIVE_OUT"; fi
+    fi
     case $format in
         deb|rpm) for name in "$@"; do "build_$format" "$name" "$out"; done ;;
         arch|aur)
             # makepkg needs a non-root user: re-run this script as 'builder' per module.
             mkdir -p "$out"; chmod 777 "$out"
             for name in "$@"; do
-                sudo -u builder env HOME=/home/builder MODULES_DIR="$mods" ISH_MODULE_TAG="${ISH_MODULE_TAG:-}" \
+                sudo -u builder env HOME=/home/builder MODULES_DIR="$mods" NATIVE_OUT="$NATIVE_OUT" ISH_MODULE_TAG="${ISH_MODULE_TAG:-}" \
                     ISH_MODULE_CORE_MIN="${ISH_MODULE_CORE_MIN:-}" \
                     bash "$ROOT/packaging/modules/build-modules.sh" --as-builder "$format" "$out" "$name"
             done ;;
@@ -334,7 +406,17 @@ main() {
     out=$(cd "$out" && pwd)
 
     if [ "$format" = macos ]; then
-        for n in "${found[@]}"; do build_macos "$n" "$out"; done
+        for n in "${found[@]}"; do
+            if [ -f "$MODS/$n/main.rs" ] && [ -z "$NATIVE_OUT" ]; then
+                command -v cargo >/dev/null 2>&1 || die "module $n is native: need cargo (https://rustup.rs)"
+                NATIVE_OUT=$(mktemp -d)
+            fi
+        done
+        for n in "${found[@]}"; do
+            [ -f "$MODS/$n/main.rs" ] && build_native "$n"
+            build_macos "$n" "$out"
+        done
+        if [ -n "$NATIVE_OUT" ]; then rm -rf "$NATIVE_OUT"; fi
     else
         command -v docker >/dev/null 2>&1 || die "need docker for --format $format"
         local image platform=()

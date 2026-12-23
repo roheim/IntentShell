@@ -53,7 +53,7 @@ history, the snapshot store, hooks and info providers.
 | `intent.rs`, `http.rs` | `?` planning, offline planner, LLM providers |
 | `modules.rs`, `hooks.rs`, `info.rs` | extensions: `module`, `hook`, `info` |
 | `sysinfo.rs`, `sysperf.rs`, `sysextra.rs` | `info` data: basic facts, space and performance, and the extra providers |
-| `modules/<name>/` | bundled modules (`nginx`, `apache`, `git`, `mongodb`, `math`), each a `module.ish` plus helper files |
+| `modules/<name>/` | bundled modules (`nginx`, `apache`, `git`, `mongodb`, `math`), each a `module.ish` plus helper files; `postgres` and `mysql` are native (`main.rs`, built as `ish-module-NAME`) and share `modules/dbcommon/lib.rs` |
 | `rc.rs` | startup files and enabled modules |
 | `editor.rs`, `highlight.rs`, `complete.rs`, `history.rs`, `theme.rs`, `ansi.rs` | REPL UI |
 | `ioctx.rs` | where builtins write: `outln!`, `errln!`, scoped redirects and capture |

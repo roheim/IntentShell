@@ -50,6 +50,11 @@ run_install_test() {
             m=$(stat -c %a "$f"); [ "$m" = 644 ] || { echo "FAIL: $f mode $m"; exit 1; }
             [ "$(stat -c %U "$f")" = root ] || { echo "FAIL: $f not root-owned"; exit 1; }
             [ "$(sha256sum <"$f")" = "$(sha256sum <"/mods/$n/module.ish")" ] || { echo "FAIL: $f differs from source"; exit 1; }   # no cmp in minimal images
+            if [ -f /mods/$n/main.rs ]; then   # native module: the binary is there, executable, and answers its manifest
+                b=/usr/lib/ish/modules/$n/module.bin
+                [ "$(stat -c %a "$b")" = 755 ] || { echo "FAIL: $b mode"; exit 1; }
+                "$b" --ish-manifest | grep -q "^command: " || { echo "FAIL: $b has no manifest"; exit 1; }
+            fi
         done
         [ ! -e /etc/ish/modules.enabled ] || { echo "FAIL: a module was enabled"; exit 1; }
         echo "ok: installed to /usr/lib/ish/modules, not enabled"

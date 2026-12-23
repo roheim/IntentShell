@@ -1,0 +1,8 @@
+# description: Manage PostgreSQL: service control, safe config changes, health, performance, sessions, locks, replication, sizes, indexes, roles, logs, backups
+# version: 0.5.0
+#
+# Native module. The command `pgdb` is implemented by the Rust binary built from
+# main.rs (cargo build --release --bin ish-module-postgres) and installed next to
+# this file as module.bin; the shell prefers module.bin over this script. This file
+# only carries the name, version and description for the package tooling and for
+# `module list` when no binary has been built.

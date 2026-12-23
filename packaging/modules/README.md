@@ -19,14 +19,22 @@ Output lands in `dist/modules/<format>/`.
 
 | Format | File | Built in | Installs to |
 |---|---|---|---|
-| deb | `ish-module-NAME_VERSION-1_all.deb` | Ubuntu 22.04 container | `/usr/lib/ish/modules/NAME/` |
-| rpm | `ish-module-NAME-VERSION-1.noarch.rpm` | AlmaLinux 9 container (one RPM for Fedora, RHEL family, SUSE) | `/usr/lib/ish/modules/NAME/` |
+| deb | `ish-module-NAME_VERSION-1_all.deb` (`_amd64`/`_arm64` for native modules) | Ubuntu 22.04 container | `/usr/lib/ish/modules/NAME/` |
+| rpm | `ish-module-NAME-VERSION-1.noarch.rpm` (`.x86_64`/`.aarch64` for native modules) | AlmaLinux 9 container (one RPM for Fedora, RHEL family, SUSE) | `/usr/lib/ish/modules/NAME/` |
 | arch | `ish-module-NAME-VERSION-1-any.pkg.tar.zst` | archlinux container | `/usr/lib/ish/modules/NAME/` |
 | macos | `ish-module-NAME-VERSION-macos.tar.gz`, plus `.pkg` when built on a Mac | the host | `/usr/local/share/ish/modules/NAME/` |
 | aur | `PKGBUILD` + `.SRCINFO` | archlinux container | generated only, never published |
 
-- A module is a script, so a package is architecture independent and needs no
-  Rust toolchain. Sources come from the working tree (not `git archive`).
+- A script module's package is architecture independent and needs no Rust
+  toolchain. A **native** module (a directory with `main.rs`, built as the
+  `ish-module-NAME` bin of the root `Cargo.toml`, e.g. `postgres` and `mysql`) is
+  compiled with cargo, in the container for deb, rpm and arch (a Rust toolchain
+  is installed with rustup there when the image has none), and on the host for
+  macOS. Its package holds only `module.ish` and `module.bin` (mode 755), is for
+  one CPU architecture (`_amd64.deb`, `.x86_64.rpm`, `-macos-arm64.tar.gz`, ...)
+  and links against the container's libc: the deb (Ubuntu 22.04) runs on
+  Debian 12+ and Ubuntu 22.04+, the rpm (AlmaLinux 9) on RHEL 9+ and recent Fedora.
+  Sources come from the working tree (not `git archive`).
 - Name, version and description come from the `# version:` and `# description:`
   header lines of `module.ish`. A missing version fails the build.
 - Each package depends on `intentshell`. Set `ISH_MODULE_CORE_MIN=0.5.0` to

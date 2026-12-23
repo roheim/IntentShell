@@ -26,6 +26,8 @@
   - [The math module](math.md)
   - [The git module](git.md)
   - [The mongodb module](mongodb.md)
+  - [The postgres module](postgres.md)
+  - [The mysql module](mysql.md)
 - [Differences from POSIX sh](limitations.md)
 
 # Safety and intent
