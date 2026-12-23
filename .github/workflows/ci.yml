@@ -32,6 +32,19 @@ jobs:
           ./target/release/ish.exe -c "procs --json" | ConvertFrom-Json | Out-Null
           ./target/release/ish.exe -c "disk --json" | ConvertFrom-Json | Out-Null
 
+  lint:
+    name: Lint (clippy, rustfmt)
+    runs-on: ubuntu-latest
+    # Advisory until the existing warnings are cleaned up; then drop continue-on-error.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo fmt --check
+
   windows-package:
     name: Windows zip package
     runs-on: windows-latest
