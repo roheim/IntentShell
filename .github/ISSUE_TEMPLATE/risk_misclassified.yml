@@ -1,0 +1,22 @@
+name: Command risk or explanation is wrong
+description: A command was rated SAFE/CAUTION/DANGEROUS incorrectly, or --explain / --dry-run was wrong
+labels: [safety]
+body:
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      description: Exact command line.
+      render: shell
+    validations: {required: true}
+  - type: dropdown
+    id: got
+    attributes:
+      label: What ish reported
+      options: [SAFE, CAUTION, DANGEROUS, Wrong explanation, Wrong dry-run preview]
+    validations: {required: true}
+  - type: textarea
+    id: expected
+    attributes:
+      label: What it should be, and why
+    validations: {required: true}

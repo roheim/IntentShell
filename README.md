@@ -1,5 +1,7 @@
 # IntentShell ✦
 
+[![CI](https://github.com/roheim/IntentShell/actions/workflows/ci.yml/badge.svg)](https://github.com/roheim/IntentShell/actions/workflows/ci.yml) [![License: GPL-2.0](https://img.shields.io/badge/license-GPL--2.0-blue.svg)](LICENSE)
+
 **An intent-aware, snapshot-safe, AI-native shell for macOS and Linux — written in Rust.**
 
 IntentShell combines seamless POSIX/Unix command passthrough with a built-in safety and intent layer: natural-language planning, offline command explanation, dry-run impact previews, automatic content-addressed undo snapshots, structured tables with JSON output, and a responsive interactive REPL.
