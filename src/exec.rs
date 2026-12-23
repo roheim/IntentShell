@@ -281,8 +281,24 @@ fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
     }
 
     // Command provided by a native (binary) module
-    if let Some((nargs, nassigns)) = native_rewrite(shell, &args, &assigns) {
-        return exec_external(shell, &nargs, &nassigns, &cmd.redirects);
+    if let Some((nargs, mut nassigns)) = native_rewrite(shell, &args, &assigns) {
+        // Events the module asks the shell to fire: lines `EVENT<TAB>ARG...` in ISH_EVENT_FILE.
+        let evfile = std::env::temp_dir().join(format!("ish-events-{}-{}", std::process::id(), { static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0); N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }));
+        nassigns.push(("ISH_EVENT_FILE".to_string(), evfile.display().to_string()));
+        let status = exec_external(shell, &nargs, &nassigns, &cmd.redirects);
+        if let Ok(text) = std::fs::read_to_string(&evfile) {
+            let _ = std::fs::remove_file(&evfile);
+            for line in text.lines() {
+                let mut f = line.split('\t').map(str::to_string);
+                if let Some(ev) = f.next() {
+                    if crate::hooks::valid_event(&ev) && !crate::hooks::is_core_event(&ev) {
+                        let rest: Vec<String> = f.collect();
+                        crate::hooks::run(shell, &ev, &rest);
+                    }
+                }
+            }
+        }
+        return status;
     }
 
     // External command?

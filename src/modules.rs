@@ -259,6 +259,11 @@ pub fn metadata(text: &str) -> Meta {
 /// Metadata and commands of a native module, from `BIN --ish-manifest`:
 /// lines of `description: ...`, `version: ...` and one `command: NAME` per command.
 pub fn native_manifest(path: &Path) -> Result<(Meta, Vec<String>), String> {
+    native_manifest_full(path).map(|m| (m.0, m.1))
+}
+
+/// Like [`native_manifest`], plus `hook: EVENT` and `info: NAME` lines.
+pub fn native_manifest_full(path: &Path) -> Result<(Meta, Vec<String>, Vec<String>, Vec<String>), String> {
     let out = std::process::Command::new(path)
         .arg("--ish-manifest")
         .stdin(std::process::Stdio::null())
@@ -271,6 +276,8 @@ pub fn native_manifest(path: &Path) -> Result<(Meta, Vec<String>), String> {
     let text = String::from_utf8_lossy(&out.stdout);
     let mut meta = Meta::default();
     let mut cmds = Vec::new();
+    let mut hooks = Vec::new();
+    let mut infos = Vec::new();
     for line in text.lines() {
         let Some((k, v)) = line.split_once(':') else { continue };
         let v = v.trim();
@@ -278,10 +285,12 @@ pub fn native_manifest(path: &Path) -> Result<(Meta, Vec<String>), String> {
             "description" => meta.description = v.to_string(),
             "version" => meta.version = v.to_string(),
             "command" if valid_name(v) => cmds.push(v.to_string()),
+            "hook" if crate::hooks::valid_event(v) => hooks.push(v.to_string()),
+            "info" if crate::info::valid_name(v) => infos.push(v.to_string()),
             _ => {}
         }
     }
-    Ok((meta, cmds))
+    Ok((meta, cmds, hooks, infos))
 }
 
 /// Metadata of any module file, script or native.
@@ -389,7 +398,7 @@ pub fn load(shell: &mut Shell, spec: &str, auto: bool) -> Result<Loaded, String>
         errln!("intentshell: warning: {} is group- or world-writable", path.display());
     }
     if is_native(&path) {
-        let (_, cmds) = native_manifest(&path)?;
+        let (_, cmds, hooks, infos) = native_manifest_full(&path)?;
         for c in &cmds {
             if let Some(other) = shell.native_commands.get(c) {
                 return Err(format!("command '{c}' is already provided by {}", other.display()));
@@ -398,6 +407,16 @@ pub fn load(shell: &mut Shell, spec: &str, auto: bool) -> Result<Loaded, String>
         for c in &cmds {
             shell.native_commands.insert(c.clone(), path.clone());
         }
+        // `hook: EVENT` runs `BIN --ish-hook EVENT ARGS`; `info: NAME` runs `BIN --ish-info NAME`.
+        let q = format!("'{}'", path.display().to_string().replace('\'', "'\\''"));
+        let prev_owner = shell.current_module.replace(name.clone());
+        for ev in &hooks {
+            crate::hooks::add(shell, ev, &format!("{q} --ish-hook {ev}"));
+        }
+        for n in &infos {
+            let _ = crate::info::register(shell, n, &format!("{q} --ish-info {n}"));
+        }
+        shell.current_module = prev_owner;
         shell.modules.push(ModuleState { name, path, status: 0, functions: vec![], aliases: vec![], commands: cmds });
         return Ok(Loaded::Fresh(0));
     }

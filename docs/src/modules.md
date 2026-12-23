@@ -331,5 +331,10 @@ command: mycmd2
 Each `command:` becomes a command. Typing `mycmd a b` runs `BIN mycmd a b` with
 `INTENTSHELL_HOME` and `ISH_MODULE_DIR` set, so it works in pipelines and redirections.
 Shell variables named `NAME_*` (for module `name`) are also passed, so settings work whether or not they were exported. Functions and builtins take precedence over module commands. `module unload` removes the
-commands; `module info NAME` lists them. Native modules do not register hooks or info
-providers yet.
+commands; `module info NAME` lists them.
+
+The manifest can also contain `hook: EVENT` lines and `info: NAME` lines. A hook runs
+`BIN --ish-hook EVENT ARGS...` when the event fires; an info provider runs `BIN --ish-info NAME`
+and prints `key=value` lines. A command can fire custom events (`ns:event`, never core ones) by
+appending lines `EVENT<TAB>ARG<TAB>ARG` to the file named by `ISH_EVENT_FILE`; the shell fires them
+after the command finishes (single commands, not inside a pipeline).

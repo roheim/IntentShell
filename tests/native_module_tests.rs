@@ -57,3 +57,25 @@ fn native_module_listed_and_loaded_by_path() {
     let _ = std::fs::remove_dir_all(&home);
     assert!(out.contains("demo2:x:"), "{out}");
 }
+
+#[test]
+fn native_module_hooks_info_and_events() {
+    let home = setup("c");
+    let bin = home.join("modules/demo/module.bin");
+    std::fs::write(
+        &bin,
+        "#!/bin/sh\n\
+         case \"$1\" in\n\
+           --ish-manifest) printf 'description: d\\nversion: 1\\ncommand: demo\\nhook: demo:ping\\ninfo: demoinfo\\n'; exit 0;;\n\
+           --ish-hook) echo \"HOOK $2 $3\"; exit 0;;\n\
+           --ish-info) echo 'answer=42'; exit 0;;\n\
+         esac\n\
+         printf 'demo:ping\\tone\\n' >> \"$ISH_EVENT_FILE\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = ish(&home, "module load demo\ninfo demoinfo\ndemo");
+    let _ = std::fs::remove_dir_all(&home);
+    assert!(out.contains("42"), "{out}");
+    assert!(out.contains("HOOK demo:ping one"), "{out}");
+}
