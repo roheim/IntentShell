@@ -34,6 +34,10 @@ Starting and stopping the server and editing `postgresql.conf` need privileges.
 When you are not root the module runs those steps through `sudo -n`; set
 `PGDB_SUDO=0` to never do that. Everything that only reads runs as you.
 
+Starting, stopping and restarting act on the server that the service of this
+machine manages. They are refused when the host is remote or the port differs
+from the one in its configuration file.
+
 ## Connecting, and credentials
 
 `pgdb` honours the usual PostgreSQL client environment (`PGHOST`, `PGPORT`,

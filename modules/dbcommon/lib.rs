@@ -586,6 +586,49 @@ pub fn conf_get(text: &str, section: Option<&str>, key: &str, dash_eq: bool) -> 
     found
 }
 
+/// Refuse to drive the local service when the connection settings point at a
+/// different server. `managed` is the port the configuration file sets (or the
+/// default), `None` when no configuration file could be read.
+pub fn check_service_target(
+    host: Option<&str>,
+    port: Option<&str>,
+    managed: Option<u16>,
+) -> Result<(), String> {
+    let local = host
+        .is_none_or(|h| matches!(h, "" | "localhost" | "127.0.0.1" | "::1") || h.starts_with('/'));
+    if !local {
+        return Err(format!(
+            "service control only acts on the server of this machine, not {}",
+            host.unwrap_or_default()
+        ));
+    }
+    if let (Some(p), Some(m)) = (port.and_then(|p| p.parse::<u16>().ok()), managed) {
+        if p != m {
+            return Err(format!(
+                "the service on this machine uses port {m}, not {p}; point the CONF variable at the configuration file of that server, or unset the port"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The service in `brew services list` output matching one of `prefixes`:
+/// a started one if there is one, else the first.
+pub fn pick_brew(list: &str, prefixes: &[&str]) -> Option<String> {
+    let rows: Vec<(&str, &str)> = list
+        .lines()
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            Some((w.next()?, w.next().unwrap_or("")))
+        })
+        .filter(|(n, _)| prefixes.iter().any(|p| n.starts_with(p)))
+        .collect();
+    rows.iter()
+        .find(|(_, s)| *s == "started")
+        .or(rows.first())
+        .map(|(n, _)| n.to_string())
+}
+
 /// Set `key` to the already rendered `value`: replace the last assignment in
 /// place, else append (creating `[section]` when needed).
 pub fn conf_set(
@@ -1090,6 +1133,18 @@ pub fn num(s: &str) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn service_target_and_brew_choice() {
+        assert!(check_service_target(None, None, Some(3306)).is_ok());
+        assert!(check_service_target(Some("127.0.0.1"), Some("3306"), Some(3306)).is_ok());
+        assert!(check_service_target(Some("db1"), None, Some(3306)).is_err());
+        assert!(check_service_target(None, Some("3307"), Some(3306)).is_err());
+        assert!(check_service_target(None, Some("3307"), None).is_ok());
+        let list = "Name Status\nmariadb@10.6 none\nmariadb started me\n";
+        assert_eq!(pick_brew(list, &["mariadb"]).as_deref(), Some("mariadb"));
+        assert_eq!(pick_brew("x none", &["mariadb"]), None);
+    }
 
     #[test]
     fn args_parse_flags_and_values() {

@@ -261,13 +261,8 @@ fn detect_service() -> Result<Service, String> {
                 Duration::from_secs(20),
                 None,
             );
-            if let Some(n) = o
-                .stdout
-                .lines()
-                .filter_map(|l| l.split_whitespace().next())
-                .find(|n| n.starts_with("postgresql"))
-            {
-                brew = n.to_string();
+            if let Some(n) = pick_brew(&o.stdout, &["postgresql"]) {
+                brew = n;
             }
         }
     }
@@ -762,7 +757,22 @@ fn cmd_status(cfg: &Cfg, a: &Args) -> R {
 
 // ------------------------------------------------------- start/stop/etc ------
 
+fn check_target(cfg: &Cfg) -> Result<(), String> {
+    let managed = conf_path(cfg)
+        .ok()
+        .and_then(|p| read_file(&p, cfg.sudo).ok())
+        .map(|t| {
+            conf_get(&t, None, "port", false)
+                .and_then(|v| v.trim_matches('\'').parse().ok())
+                .unwrap_or(5432)
+        });
+    let host = env_opt("PGDB_HOST").or_else(|| env_opt("PGHOST"));
+    let port = env_opt("PGDB_PORT").or_else(|| env_opt("PGPORT"));
+    check_service_target(host.as_deref(), port.as_deref(), managed)
+}
+
 fn svc_command(cfg: &Cfg, svc: &Service, act: &str) -> Result<(String, Vec<String>), String> {
+    check_target(cfg)?;
     Ok(match svc.kind {
         Kind::Systemd => priv_cmd(cfg.sudo, "systemctl", &strs(&[act, &svc.unit])),
         Kind::Brew => (
