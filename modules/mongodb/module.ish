@@ -548,7 +548,12 @@ fn _mdb_start_cmd()
     x=""
     if test -z "$(_mdb_conf_get systemLog.path)" then x="$x --logpath '$(_mdb_log_path)'" end
     if test -n "$MDB_PID" then x="$x --pidfilepath '$MDB_PID'" end
-    echo "'$MDB_BIN' --config '$MDB_CONF' --fork$x"
+    if test "$MDB_OS" = Darwin then
+      # mongod refuses --fork on macOS
+      echo "( nohup '$MDB_BIN' --config '$MDB_CONF'$x >/dev/null 2>&1 </dev/null & )"
+    else
+      echo "'$MDB_BIN' --config '$MDB_CONF' --fork$x"
+    end
   end
 end
 

@@ -530,7 +530,12 @@ fn start_stop_restart_status_cycle() {
     let (out, rc) = rig.run("mdb start --dry-run");
     assert_eq!(rc, 0, "{out}");
     assert!(
-        out.contains("would run:") && out.contains("--fork"),
+        out.contains("would run:")
+            && out.contains(if cfg!(target_os = "macos") {
+                "nohup "
+            } else {
+                "--fork"
+            }),
         "{out}"
     );
     assert!(

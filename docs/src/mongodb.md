@@ -90,7 +90,7 @@ redact any setting whose name contains `password`, `secret` or `token`.
 | Command | What it does |
 |---|---|
 | `mdb status [--json]` | Running or not, pid, uptime, memory, configuration check, data path, listen address; with `mongosh`, also version, role, connections and cache. Exit status 1 when not running. |
-| `mdb start`, `stop`, `restart` `[--dry-run] [--yes]` | Service control (systemd, `brew services`, or the binary with `--fork`). |
+| `mdb start`, `stop`, `restart` `[--dry-run] [--yes]` | Service control (systemd, `brew services`, or the binary itself: `--fork`, or `nohup` on macOS). |
 | `mdb check [--json]` (`test`) | Validate the configuration file: YAML shape, tabs, port, `dbPath` and log directory exist, authentication, bind address, and `mongod --outputConfig`. |
 | `mdb health [--strict] [--json]` | Process, open-file limit, transparent huge pages, configuration, recent log errors; then through the database: connections, uptime, WiredTiger cache, lock queue, authentication and bind address, data disk, replica set, long-running operations. Exit status 2 on a failure, 1 on warnings with `--strict`. Still reports the local findings when the database cannot be reached. |
 | `mdb perf [--sample N] [--json]` | Operations per second (two samples, default 1 s), network, connections, memory, cache and hit ratio, lock queue, cursors, average latency, page faults, asserts. |
