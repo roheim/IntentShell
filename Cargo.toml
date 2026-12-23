@@ -20,3 +20,7 @@ path = "src/main.rs"
 [[bin]]
 name = "ish-module-math"
 path = "modules/math/main.rs"
+
+[[bin]]
+name = "ish-module-git"
+path = "modules/git/main.rs"

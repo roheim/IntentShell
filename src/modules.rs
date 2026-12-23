@@ -33,6 +33,8 @@ pub struct ModuleState {
     pub aliases: Vec<String>,
     /// Commands a native (binary) module registered; empty for `ish` modules.
     pub commands: Vec<String>,
+    /// Shell-variable prefixes passed to a native module (default `NAME_`; extra ones from `env:` manifest lines).
+    pub env_prefixes: Vec<String>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -262,8 +264,8 @@ pub fn native_manifest(path: &Path) -> Result<(Meta, Vec<String>), String> {
     native_manifest_full(path).map(|m| (m.0, m.1))
 }
 
-/// Like [`native_manifest`], plus `hook: EVENT` and `info: NAME` lines.
-pub fn native_manifest_full(path: &Path) -> Result<(Meta, Vec<String>, Vec<String>, Vec<String>), String> {
+/// Like [`native_manifest`], plus `hook: EVENT`, `info: NAME` and `env: PREFIX_` lines.
+pub fn native_manifest_full(path: &Path) -> Result<(Meta, Vec<String>, Vec<String>, Vec<String>, Vec<String>), String> {
     let out = std::process::Command::new(path)
         .arg("--ish-manifest")
         .stdin(std::process::Stdio::null())
@@ -278,6 +280,7 @@ pub fn native_manifest_full(path: &Path) -> Result<(Meta, Vec<String>, Vec<Strin
     let mut cmds = Vec::new();
     let mut hooks = Vec::new();
     let mut infos = Vec::new();
+    let mut envs = Vec::new();
     for line in text.lines() {
         let Some((k, v)) = line.split_once(':') else { continue };
         let v = v.trim();
@@ -287,10 +290,11 @@ pub fn native_manifest_full(path: &Path) -> Result<(Meta, Vec<String>, Vec<Strin
             "command" if valid_name(v) => cmds.push(v.to_string()),
             "hook" if crate::hooks::valid_event(v) => hooks.push(v.to_string()),
             "info" if crate::info::valid_name(v) => infos.push(v.to_string()),
+            "env" if !v.is_empty() && v.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') => envs.push(v.to_string()),
             _ => {}
         }
     }
-    Ok((meta, cmds, hooks, infos))
+    Ok((meta, cmds, hooks, infos, envs))
 }
 
 /// Metadata of any module file, script or native.
@@ -398,7 +402,7 @@ pub fn load(shell: &mut Shell, spec: &str, auto: bool) -> Result<Loaded, String>
         errln!("intentshell: warning: {} is group- or world-writable", path.display());
     }
     if is_native(&path) {
-        let (_, cmds, hooks, infos) = native_manifest_full(&path)?;
+        let (_, cmds, hooks, infos, envs) = native_manifest_full(&path)?;
         for c in &cmds {
             if let Some(other) = shell.native_commands.get(c) {
                 return Err(format!("command '{c}' is already provided by {}", other.display()));
@@ -417,7 +421,7 @@ pub fn load(shell: &mut Shell, spec: &str, auto: bool) -> Result<Loaded, String>
             let _ = crate::info::register(shell, n, &format!("{q} --ish-info {n}"));
         }
         shell.current_module = prev_owner;
-        shell.modules.push(ModuleState { name, path, status: 0, functions: vec![], aliases: vec![], commands: cmds });
+        shell.modules.push(ModuleState { name, path, status: 0, functions: vec![], aliases: vec![], commands: cmds, env_prefixes: envs });
         return Ok(Loaded::Fresh(0));
     }
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -454,7 +458,7 @@ pub fn load(shell: &mut Shell, spec: &str, auto: bool) -> Result<Loaded, String>
         .collect();
     functions.sort();
     aliases.sort();
-    shell.modules.push(ModuleState { name, path, status, functions, aliases, commands: vec![] });
+    shell.modules.push(ModuleState { name, path, status, functions, aliases, commands: vec![], env_prefixes: vec![] });
     Ok(Loaded::Fresh(status))
 }
 

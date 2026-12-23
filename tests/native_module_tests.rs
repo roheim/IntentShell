@@ -79,3 +79,20 @@ fn native_module_hooks_info_and_events() {
     assert!(out.contains("42"), "{out}");
     assert!(out.contains("HOOK demo:ping one"), "{out}");
 }
+
+#[test]
+fn native_module_can_run_script_in_the_shell() {
+    let home = setup("d");
+    let bin = home.join("modules/demo/module.bin");
+    std::fs::write(
+        &bin,
+        "#!/bin/sh\n\
+         if [ \"$1\" = --ish-manifest ]; then printf 'description: d\\nversion: 1\\ncommand: demo\\n'; exit 0; fi\n\
+         printf '!export DEMO_OUT=hello\\n' >> \"$ISH_EVENT_FILE\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = ish(&home, "module load demo\ndemo\necho got=$DEMO_OUT");
+    let _ = std::fs::remove_dir_all(&home);
+    assert!(out.contains("got=hello"), "{out}");
+}
