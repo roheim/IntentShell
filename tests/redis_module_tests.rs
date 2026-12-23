@@ -108,7 +108,14 @@ fn run(bin: &PathBuf, port: u16, args: &[&str]) -> (String, bool) {
         .env_remove("REDIS_HOST")
         .output()
         .unwrap();
-    (format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)), o.status.success())
+    (
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ),
+        o.status.success(),
+    )
 }
 
 #[test]
@@ -121,7 +128,10 @@ fn redis_module_commands_against_fake_server() {
 
     let (o, ok) = run(&bin, port, &["status"]);
     assert!(ok, "{o}");
-    assert!(o.contains("7.2.4") && o.contains("master") && o.contains("42"), "{o}");
+    assert!(
+        o.contains("7.2.4") && o.contains("master") && o.contains("42"),
+        "{o}"
+    );
 
     let (o, _) = run(&bin, port, &["memory"]);
     assert!(o.contains("allkeys-lru") && o.contains("50.0"), "{o}");
@@ -130,22 +140,42 @@ fn redis_module_commands_against_fake_server() {
     assert!(o.contains("foo") && o.contains("72"), "{o}");
 
     let (o, _) = run(&bin, port, &["--json", "clients"]);
-    assert!(o.contains("\"addr\":\"127.0.0.1:50000\"") && o.contains("\"idle\":90"), "{o}");
+    assert!(
+        o.contains("\"addr\":\"127.0.0.1:50000\"") && o.contains("\"idle\":90"),
+        "{o}"
+    );
 
     let (o, _) = run(&bin, port, &["clients", "count"]);
-    assert!(o.contains("connected") && o.contains("idle_over_60s  1"), "{o}");
+    assert!(
+        o.contains("connected") && o.contains("idle_over_60s  1"),
+        "{o}"
+    );
 
     let (o, ok) = run(&bin, port, &["clients", "kill-idle", "60"]);
     assert!(ok && o.contains("killed 1"), "{o}");
-    assert!(log.lock().unwrap().contains(&"CLIENT KILL ID 7".to_string()));
-    assert!(!log.lock().unwrap().contains(&"CLIENT KILL ID 8".to_string()), "must not kill itself");
+    assert!(log
+        .lock()
+        .unwrap()
+        .contains(&"CLIENT KILL ID 7".to_string()));
+    assert!(
+        !log.lock()
+            .unwrap()
+            .contains(&"CLIENT KILL ID 8".to_string()),
+        "must not kill itself"
+    );
 
     let (o, _) = run(&bin, port, &["slow", "5"]);
-    assert!(o.contains("2023-11-14 22:13:20") && o.contains("12.345") && o.contains("KEYS * xx"), "{o}");
+    assert!(
+        o.contains("2023-11-14 22:13:20") && o.contains("12.345") && o.contains("KEYS * xx"),
+        "{o}"
+    );
 
     let (o, _) = run(&bin, port, &["slow", "threshold", "500"]);
     assert!(o.contains("500 microseconds"), "{o}");
-    assert!(log.lock().unwrap().contains(&"CONFIG SET slowlog-log-slower-than 500".to_string()));
+    assert!(log
+        .lock()
+        .unwrap()
+        .contains(&"CONFIG SET slowlog-log-slower-than 500".to_string()));
 
     let (o, ok) = run(&bin, port, &["bogus"]);
     assert!(!ok && o.contains("unknown command"), "{o}");
@@ -163,7 +193,11 @@ fn redis_service_uses_custom_manager_and_reports_status() {
     assert!(ok && o.contains("running") && o.contains("yes"), "{o}");
 
     // A closed port reads as stopped.
-    let dead = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let dead = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
     let o = Command::new(&bin)
         .args(["redis", "service", "stop"])
         .env("REDIS_PORT", dead.to_string())
@@ -171,7 +205,10 @@ fn redis_service_uses_custom_manager_and_reports_status() {
         .output()
         .unwrap();
     let t = String::from_utf8_lossy(&o.stdout);
-    assert!(o.status.success() && t.contains("custom (true)") && t.contains("no"), "{t}");
+    assert!(
+        o.status.success() && t.contains("custom (true)") && t.contains("no"),
+        "{t}"
+    );
 }
 
 #[test]
@@ -192,5 +229,9 @@ fn redis_module_loads_in_the_shell() {
         .output()
         .unwrap();
     let _ = std::fs::remove_dir_all(&home);
-    assert!(String::from_utf8_lossy(&out.stdout).contains("PONG"), "{:?}", out);
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("PONG"),
+        "{:?}",
+        out
+    );
 }
