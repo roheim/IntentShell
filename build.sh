@@ -34,8 +34,8 @@
 # "all" builds macos, fedora, rhel, sles, deb, arch and the four modules-* targets
 # (debian, ubuntu and modules-aur are opt-in).
 # RPM, deb and arch targets package `git archive HEAD`, so commit your changes first.
-# modules-* targets package the working tree. Script modules need no Rust; native ones (postgres,
-# mysql) are compiled with cargo (in the container for deb, rpm and arch) and their packages are per CPU architecture.
+# modules-* targets package the working tree. Script modules need no Rust; native ones (a main.rs, or
+# their own Cargo.toml) are compiled with cargo (in the container for deb, rpm and arch) and their packages are per CPU architecture.
 # Exit status is non-zero if any selected target failed.
 set -uo pipefail
 
@@ -70,7 +70,7 @@ can_run() {
         modules-*)
             [ -n "$(ls -d "$ROOT"/modules/*/module.ish "$ROOT"/modules/*/main.rs 2>/dev/null)" ] || { echo "no modules under modules/"; return 1; }
             case $1 in modules-macos)
-                if [ -n "$(ls "$ROOT"/modules/*/main.rs 2>/dev/null)" ]; then command -v cargo >/dev/null 2>&1 || { echo "cargo not found (native modules need Rust: https://rustup.rs)"; return 1; }; fi ;;
+                if [ -n "$(ls "$ROOT"/modules/*/main.rs "$ROOT"/modules/*/src/main.rs 2>/dev/null)" ]; then command -v cargo >/dev/null 2>&1 || { echo "cargo not found (native modules need Rust: https://rustup.rs)"; return 1; }; fi ;;
             *)
                 command -v docker >/dev/null 2>&1 || { echo "needs docker"; return 1; } ;;
             esac ;;

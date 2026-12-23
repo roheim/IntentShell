@@ -16,7 +16,7 @@ OUT=${OUT:-$ROOT/dist/modules-verify}
 PLATFORM=${ISH_ARCH_PLATFORM:-linux/amd64}
 mkdir -p "$OUT"
 NAMES=()  # no mapfile: macOS ships bash 3.2
-for d in "$MODULES_DIR"/*/; do { [ -f "${d}module.ish" ] || [ -f "${d}main.rs" ]; } && NAMES+=("$(basename "$d")"); done
+for d in "$MODULES_DIR"/*/; do { [ -f "${d}module.ish" ] || [ -f "${d}main.rs" ] || [ -f "${d}src/main.rs" ]; } && NAMES+=("$(basename "$d")"); done
 [ ${#NAMES[@]} -gt 0 ] || { echo "no modules in $MODULES_DIR" >&2; exit 1; }
 echo "modules: ${NAMES[*]}"
 
@@ -45,7 +45,7 @@ run_install_test() {
         # 2. install ignoring the dependency
         sh -c "$WITHOUT" >/dev/null
         for n in $NAMES; do
-            if [ -f /mods/$n/main.rs ]; then
+            if [ -f /mods/$n/main.rs ] || [ -f /mods/$n/src/main.rs ]; then
                 f=/usr/lib/ish/modules/$n/module.bin
                 [ -x "$f" ] || { echo "FAIL: $f missing or not executable"; exit 1; }
                 m=$(stat -c %a "$f"); [ "$m" = 755 ] || { echo "FAIL: $f mode $m"; exit 1; }
