@@ -33,6 +33,7 @@
   - [The backup module](backup.md)
   - [The postgres module](postgres.md)
   - [The mysql module](mysql.md)
+  - [The Docker and Podman module](docker.md)
 - [Differences from POSIX sh](limitations.md)
 
 # Safety and intent
