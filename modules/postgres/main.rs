@@ -415,7 +415,16 @@ fn conf_check(cfg: &Cfg, path: &Path) -> Vec<(Level, String)> {
                 "-c",
                 &format!("config_file={}", path.display()),
             ]);
-            if let Some(d) = conf_get(&text, None, "data_directory", false) {
+            // `postgres -C` needs the data directory; the configuration file
+            // usually sits inside it and does not name it.
+            let data = env_opt("PGDB_DATA")
+                .or_else(|| conf_get(&text, None, "data_directory", false))
+                .or_else(|| {
+                    path.parent()
+                        .filter(|d| d.join("PG_VERSION").is_file())
+                        .map(|d| d.display().to_string())
+                });
+            if let Some(d) = data {
                 a.insert(0, "-D".into());
                 a.insert(1, d);
             }
