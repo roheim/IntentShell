@@ -16,7 +16,7 @@ OUT=${OUT:-$ROOT/dist/modules-verify}
 PLATFORM=${ISH_ARCH_PLATFORM:-linux/amd64}
 mkdir -p "$OUT"
 NAMES=()  # no mapfile: macOS ships bash 3.2
-for d in "$MODULES_DIR"/*/; do [ -f "${d}module.ish" ] && NAMES+=("$(basename "$d")"); done
+for d in "$MODULES_DIR"/*/; do { [ -f "${d}module.ish" ] || [ -f "${d}main.rs" ]; } && NAMES+=("$(basename "$d")"); done
 [ ${#NAMES[@]} -gt 0 ] || { echo "no modules in $MODULES_DIR" >&2; exit 1; }
 echo "modules: ${NAMES[*]}"
 
@@ -45,16 +45,19 @@ run_install_test() {
         # 2. install ignoring the dependency
         sh -c "$WITHOUT" >/dev/null
         for n in $NAMES; do
+            if [ -f /mods/$n/main.rs ]; then
+                f=/usr/lib/ish/modules/$n/module.bin
+                [ -x "$f" ] || { echo "FAIL: $f missing or not executable"; exit 1; }
+                m=$(stat -c %a "$f"); [ "$m" = 755 ] || { echo "FAIL: $f mode $m"; exit 1; }
+                [ "$(stat -c %U "$f")" = root ] || { echo "FAIL: $f not root-owned"; exit 1; }
+                "$f" --ish-manifest | grep -q "^version:" || { echo "FAIL: $f has no manifest"; exit 1; }
+                continue
+            fi
             f=/usr/lib/ish/modules/$n/module.ish
             [ -f "$f" ] || { echo "FAIL: $f missing"; exit 1; }
             m=$(stat -c %a "$f"); [ "$m" = 644 ] || { echo "FAIL: $f mode $m"; exit 1; }
             [ "$(stat -c %U "$f")" = root ] || { echo "FAIL: $f not root-owned"; exit 1; }
-            [ "$(sha256sum <"$f")" = "$(sha256sum <"/mods/$n/module.ish")" ] || { echo "FAIL: $f differs from source"; exit 1; }   # no cmp in minimal images
-            if [ -f /mods/$n/main.rs ]; then   # native module: the binary is there, executable, and answers its manifest
-                b=/usr/lib/ish/modules/$n/module.bin
-                [ "$(stat -c %a "$b")" = 755 ] || { echo "FAIL: $b mode"; exit 1; }
-                "$b" --ish-manifest | grep -q "^command: " || { echo "FAIL: $b has no manifest"; exit 1; }
-            fi
+            [ "$(sha256sum <"$f")" = "$(sha256sum <"/mods/$n/module.ish")" ] || { echo "FAIL: $f differs from source"; exit 1; }
         done
         [ ! -e /etc/ish/modules.enabled ] || { echo "FAIL: a module was enabled"; exit 1; }
         echo "ok: installed to /usr/lib/ish/modules, not enabled"

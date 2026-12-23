@@ -4,30 +4,32 @@
 #   packaging/modules/build-modules.sh --format deb|rpm|arch|macos|aur [options] [MODULE ...]
 #   packaging/modules/build-modules.sh --list
 #
-# Every directory under modules/ that holds a module.ish becomes its own package
-# named ish-module-<name>, so a new module needs no packaging changes. Nothing
-# here is listed per module: the description and version come from the
+# Every directory under modules/ that holds a main.rs (a native module) or a
+# module.ish (a script module) becomes its own package named ish-module-<name>,
+# so a new module needs no packaging changes. Nothing here is listed per
+# module: for a native module the description and version come from
+# `ish-module-NAME --ish-manifest`; for a script module from the
 # "# description:" and "# version:" header lines of module.ish.
 #
-# A script module's package is architecture independent. A native module (a
-# directory with a main.rs and a [[bin]] ish-module-NAME in the root Cargo.toml,
-# see docs/src/modules.md) is compiled with cargo and its package is for one CPU
-# architecture; it ships NAME/module.ish (only the headers) and NAME/module.bin.
-# Each package depends on the core
-# `intentshell` package and installs the module directory into the system-wide
-# module path the shell searches (/usr/lib/ish/modules on Linux, and
-# /usr/local/share/ish/modules on macOS). It never enables the module: the user
-# runs `module enable NAME` in ish.
+# A native module package carries the compiled `ish-module-NAME` binary, installed
+# as NAME/module.bin, and is architecture specific (amd64/arm64 ...). Build the
+# binaries first (`cargo build --release`; they are found in MODULE_BIN_DIR, default
+# target/release) on the oldest system you support, and package on the same
+# architecture. A script module package is architecture independent. Both depend
+# on the core `intentshell` package and install into the system-wide module path
+# the shell searches (/usr/lib/ish/modules on Linux, and /usr/local/share/ish/modules
+# on macOS). It never enables the module: the user runs `module enable NAME` in ish.
 #
 # Formats:
-#   deb    ish-module-NAME_VERSION-1_all.deb          (built in an Ubuntu 22.04 container)
-#   rpm    ish-module-NAME-VERSION-1.noarch.rpm       (AlmaLinux 9 container; one RPM for
+#   deb    ish-module-NAME_VERSION-1_ARCH.deb         (built in an Ubuntu 22.04 container;
+#                                                      ARCH is amd64/arm64, or all for scripts)
+#   rpm    ish-module-NAME-VERSION-1.ARCH.rpm         (AlmaLinux 9 container; one RPM for
 #                                                      Fedora, RHEL family and SUSE)
-#   arch   ish-module-NAME-VERSION-1-any.pkg.tar.zst  (archlinux container)
-#   macos  ish-module-NAME-VERSION-macos.tar.gz (extract into /usr/local), plus a
+#   arch   ish-module-NAME-VERSION-1-ARCH.pkg.tar.zst (archlinux container)
+#   macos  ish-module-NAME-VERSION-macos-ARCH.tar.gz (extract into /usr/local), plus a
 #          .pkg installer when run on a Mac with pkgbuild
 #   aur    PKGBUILD + .SRCINFO per module for the AUR, sourced from the GitHub
-#          release tag (generated only; nothing is published)
+#          release tag and built with cargo (generated only; nothing is published)
 #
 # Options:
 #   --format F      package format (required unless --list)
@@ -35,6 +37,8 @@
 #   -h, --help      show this help
 # Environment:
 #   MODULES_DIR     modules source directory (default <repo>/modules)
+#   MODULE_BIN_DIR  where the compiled ish-module-NAME binaries are (default <repo>/target/release)
+#   ISH_MODULE_ARCH package architecture override: x86_64 or aarch64 (default: uname -m)
 #   OUT             output directory (default <repo>/dist/modules/<format>)
 #   ISH_MODULE_IMAGE_DEB / _RPM / _ARCH   container images
 #   ISH_MODULE_DOCKER_ARGS                extra flags for `docker run` (proxy, CA bundle)
@@ -50,6 +54,7 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 MODULES_DIR=${MODULES_DIR:-$ROOT/modules}
+BIN_DIR=${MODULE_BIN_DIR:-$ROOT/target/release}
 URL=https://github.com/roheim/IntentShell
 MAINTAINER='roheim <297956+roheim@users.noreply.github.com>'
 LIBDIR=usr/lib/ish/modules          # Linux system module directory (relative to /)
@@ -60,7 +65,7 @@ IMAGE_RPM=${ISH_MODULE_IMAGE_RPM:-docker.io/library/almalinux:9}
 IMAGE_ARCH=${ISH_MODULE_IMAGE_ARCH:-docker.io/library/archlinux:latest}
 PLATFORM_ARCH=${ISH_ARCH_PLATFORM:-linux/amd64}   # the archlinux image is amd64-only
 
-usage() { sed -n '2,42p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,50p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 die()   { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 # ---- module metadata ----------------------------------------------------------
@@ -79,26 +84,52 @@ discover() {
     local dir=$1 d n; shift
     if [ $# -gt 0 ]; then
         for n in "$@"; do
-            [ -f "$dir/$n/module.ish" ] || die "no module '$n' (expected $dir/$n/module.ish)"
+            [ -f "$dir/$n/main.rs" ] || [ -f "$dir/$n/module.ish" ] || die "no module '$n' (expected $dir/$n/main.rs or module.ish)"
             printf '%s\n' "$n"
         done
         return
     fi
     for d in "$dir"/*/; do
-        [ -f "${d}module.ish" ] || continue
+        [ -f "${d}main.rs" ] || [ -f "${d}module.ish" ] || continue
         basename "$d"
     done
 }
 
-# load_meta NAME: set pkg, version, desc for module NAME (validates them).
+# manifest_field BIN NAME: value of a "NAME: value" line of `BIN --ish-manifest`.
+manifest_field() {
+    "$1" --ish-manifest 2>/dev/null | awk -v key="$2" 'index($0, key ":") == 1 { sub(/^[^:]*:[ \t]*/, ""); sub(/[ \t\r]+$/, ""); print; exit }'
+}
+
+# host_arch: the architecture packages are built for (x86_64 or aarch64).
+host_arch() {
+    case ${ISH_MODULE_ARCH:-$(uname -m)} in
+        x86_64|amd64) echo x86_64 ;;
+        aarch64|arm64) echo aarch64 ;;
+        *) echo "${ISH_MODULE_ARCH:-$(uname -m)}" ;;
+    esac
+}
+deb_arch() { case $(host_arch) in x86_64) echo amd64 ;; aarch64) echo arm64 ;; *) host_arch ;; esac; }
+
+# load_meta NAME: set pkg, version, desc, kind (native|script), bin for module NAME (validates them).
 load_meta() {
     local name=$1 file=$MODS/$1/module.ish
     [[ $name =~ ^[a-z0-9][a-z0-9._-]*$ ]] \
         || die "module name '$name' must be lowercase letters, digits, '.', '_' or '-'"
     pkg=ish-module-${name//_/-}
-    version=$(header_field "$file" version)
-    desc=$(header_field "$file" description)
-    [ -n "$version" ] || die "$name: module.ish needs a '# version: X.Y.Z' header line"
+    if [ -f "$MODS/$name/main.rs" ]; then
+        kind=native
+        bin=$BIN_DIR/ish-module-$name
+        [ -x "$bin" ] || die "$name: $bin not found; build it first (cargo build --release)"
+        version=$(manifest_field "$bin" version)
+        desc=$(manifest_field "$bin" description)
+        [ -n "$version" ] || die "$name: $bin --ish-manifest must print a 'version:' line"
+    else
+        kind=script
+        bin=
+        version=$(header_field "$file" version)
+        desc=$(header_field "$file" description)
+        [ -n "$version" ] || die "$name: module.ish needs a '# version: X.Y.Z' header line"
+    fi
     [[ $version =~ ^[0-9]+(\.[0-9A-Za-z]+)*$ ]] \
         || die "$name: version '$version' must look like 1.2.3 (digits and dots; no '-')"
     [ -n "$desc" ] || desc="IntentShell module $name"
@@ -161,12 +192,27 @@ stage_tree() {
     return 0
 }
 
+# stage_module NAME ROOTDIR SUBDIR: a native module installs its binary as NAME/module.bin
+# (mode 755); a script module is copied as a tree.
+stage_module() {
+    local name=$1 root=$2 sub=$3
+    if [ "$kind" = native ]; then
+        mkdir -p "$root/$sub/$name"
+        chmod 755 "$root/$sub/$name"
+        install -m755 "$bin" "$root/$sub/$name/module.bin"
+    else
+        stage_tree "$name" "$root" "$sub"
+    fi
+}
+
 # ---- per-format builders (run inside the container or on the host) ------------
 build_deb() {
     local name=$1 out=$2 w
     load_meta "$name"
     w=$(mktemp -d)
-    stage_tree "$name" "$w/root" "$LIBDIR"
+    stage_module "$name" "$w/root" "$LIBDIR"
+    local debarch=all
+    [ "$kind" = native ] && debarch=$(deb_arch)
     install -Dm644 "$ROOT/LICENSE" "$w/root/usr/share/doc/$pkg/copyright"
     mkdir -p "$w/root/DEBIAN"
     local kb debarch=all
@@ -198,15 +244,20 @@ build_rpm() {
     load_meta "$name"
     [ "$native" = 1 ] || buildarch="BuildArch:      noarch"
     w=$(mktemp -d)
-    stage_tree "$name" "$w/stage" "$LIBDIR"
+    stage_module "$name" "$w/stage" "$LIBDIR"
     cp "$ROOT/LICENSE" "$w/LICENSE"
+    local archline="BuildArch:      noarch" rpmarch=noarch
+    if [ "$kind" = native ]; then
+        rpmarch=$(host_arch)
+        archline="ExclusiveArch:  $rpmarch"
+    fi
     cat > "$w/$pkg.spec" <<EOF
 # One RPM for Fedora, the RHEL family and SUSE (noarch for script modules).
 %global debug_package %{nil}
 # gzip payload: readable by every rpm in the supported distros
 %global _binary_payload w9.gzdio
 %global _build_id_links none
-%global __os_install_post %{nil}
+%global __strip /bin/true
 
 Name:           $pkg
 Version:        $version
@@ -214,7 +265,7 @@ Release:        1
 Summary:        $desc
 License:        GPL-2.0-only
 URL:            $URL
-$buildarch
+$archline
 Requires:       $(core_dep_rpm)
 
 %description
@@ -242,7 +293,7 @@ EOF
         || { cat "$w/rpmbuild.log" >&2; return 1; }
     find "$w/rpms" -name '*.rpm' -exec cp {} "$out/" \;
     rm -rf "$w"
-    echo "built $out/$pkg-$version-1.$([ "$native" = 1 ] && uname -m || echo noarch).rpm"
+    echo "built $out/$pkg-$version-1.$rpmarch.rpm"
 }
 
 # arch_pkgbuild NAME MODE: write ./PKGBUILD in the current dir. MODE local: sources
@@ -254,19 +305,21 @@ arch_pkgbuild() {
         printf '# Maintainer: %s\n\n' "$MAINTAINER"
         printf 'pkgname=%s\npkgver=%s\npkgrel=1\n' "$pkg" "$version"
         printf "pkgdesc='%s'\n" "${desc//\'/}"
-        local archs="'any'"
-        if [ "$native" = 1 ]; then archs="'$(uname -m)'"; [ "$mode" = aur ] && archs="'x86_64' 'aarch64'"; fi
+        if [ "$kind" = native ]; then
+            if [ "$mode" = aur ]; then archs="'x86_64' 'aarch64'"; else archs="'$(host_arch)'"; fi
+        else
+            archs="'any'"
+        fi
         printf "arch=(%s)\nurl='%s'\nlicense=('GPL-2.0-only')\ndepends=('%s')\n" "$archs" "$URL" "$dep"
-        [ "$native" = 1 ] && [ "$mode" = aur ] && printf "makedepends=('cargo')\n"
+        [ "$kind" = native ] && [ "$mode" = aur ] && printf "makedepends=('cargo')\n"
         if [ "$mode" = aur ]; then
             tag=${ISH_MODULE_TAG:-v$(awk -F'"' '/^version *=/ {print $2; exit}' "$ROOT/Cargo.toml")}
             printf '_tag=%s\n' "$tag"
             printf 'source=("ish-${_tag}.tar.gz::$url/archive/refs/tags/${_tag}.tar.gz")\n'
             printf "sha256sums=('SKIP')  # run updpkgsums once the tag exists\n"
-            if [ "$native" = 1 ]; then
+            if [ "$kind" = native ]; then
                 printf '\nbuild() {\n  cd "$srcdir/IntentShell-${_tag#v}"\n  cargo build --release --locked --bin ish-module-%s\n}\n' "$name"
                 printf '\npackage() {\n  cd "$srcdir/IntentShell-${_tag#v}"\n'
-                printf '  install -Dm644 modules/%s/module.ish "$pkgdir/usr/lib/ish/modules/%s/module.ish"\n' "$name" "$name"
                 printf '  install -Dm755 target/release/ish-module-%s "$pkgdir/usr/lib/ish/modules/%s/module.bin"\n' "$name" "$name"
             else
                 printf '\npackage() {\n  cd "$srcdir/IntentShell-${_tag#v}"\n'
@@ -277,8 +330,7 @@ arch_pkgbuild() {
             printf 'source=("$pkgname-$pkgver.tar.gz")\n'
             printf "sha256sums=('%s')\n" "$(sha256sum "$pkg-$version.tar.gz" | cut -d' ' -f1)"
             printf '\npackage() {\n  cd "$srcdir"\n'
-            printf '  find %s -type f -exec install -Dm644 {} "$pkgdir/usr/lib/ish/modules/{}" \\;\n' "$name"
-            [ "$native" = 1 ] && printf '  chmod 755 "$pkgdir/usr/lib/ish/modules/%s/module.bin"\n' "$name"
+            printf '  find %s -type f -exec install -Dm%s {} "$pkgdir/usr/lib/ish/modules/{}" \\;\n' "$name" "$([ "$kind" = native ] && echo 755 || echo 644)"
             printf '  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"\n'
         fi
         printf '}\n'
@@ -289,7 +341,7 @@ build_arch() {   # runs as a non-root user (makepkg refuses root)
     local name=$1 out=$2 w
     load_meta "$name"
     w=$(mktemp -d)
-    stage_tree "$name" "$w/files" .
+    stage_module "$name" "$w/files" .
     cp "$ROOT/LICENSE" "$w/files/LICENSE"
     ( cd "$w/files" && tar -czf "$w/$pkg-$version.tar.gz" "$name" LICENSE )
     ( cd "$w" && arch_pkgbuild "$name" local && PKGDEST="$out" makepkg -f --noconfirm --nodeps )  # intentshell is not in the builder's repos; depends= is still recorded
@@ -312,7 +364,9 @@ build_macos() {
     load_meta "$name"
     [ "$native" = 1 ] && suffix=macos-$(uname -m)
     w=$(mktemp -d)
-    stage_tree "$name" "$w/root" "$MACDIR"
+    stage_module "$name" "$w/root" "$MACDIR"
+    local sfx=""
+    [ "$kind" = native ] && sfx=-$(host_arch)
     mkdir -p "$out"
     if tar --version 2>/dev/null | grep -qi 'gnu tar'; then
         tarflags=(--owner=0 --group=0 --numeric-owner)
@@ -320,14 +374,14 @@ build_macos() {
         tarflags=(--uid 0 --gid 0 --uname root --gname wheel)
     fi
     # Extract with: sudo tar -xzf FILE -C /usr/local   (the archive holds share/ish/modules/NAME)
-    tarball=$out/$pkg-$version-$suffix.tar.gz
+    tarball=$out/$pkg-$version-macos$sfx.tar.gz
     tar -czf "$tarball" "${tarflags[@]}" -C "$w/root/usr/local" share
     echo "built $tarball"
     if command -v pkgbuild >/dev/null 2>&1; then
         pkgbuild --root "$w/root" --identifier "io.github.roheim.intentshell.module.$name" \
             --version "$version" --ownership recommended --install-location / \
-            "$out/$pkg-$version.pkg" >/dev/null
-        echo "built $out/$pkg-$version.pkg"
+            "$out/$pkg-$version$sfx.pkg" >/dev/null
+        echo "built $out/$pkg-$version$sfx.pkg"
     else
         echo "pkgbuild not found (not a Mac): skipped the .pkg installer"
     fi
@@ -339,6 +393,7 @@ build_macos() {
 inner() {
     local format=$1 mods=$2 out=$3; shift 3
     MODS=$mods
+    BIN_DIR=/modbins
     export DEBIAN_FRONTEND=noninteractive
     case $format in
         deb) apt-get update -qq && apt-get install -y --no-install-recommends dpkg-dev xz-utils curl ca-certificates gcc libc6-dev >/dev/null ;;
@@ -363,7 +418,7 @@ inner() {
             # makepkg needs a non-root user: re-run this script as 'builder' per module.
             mkdir -p "$out"; chmod 777 "$out"
             for name in "$@"; do
-                sudo -u builder env HOME=/home/builder MODULES_DIR="$mods" NATIVE_OUT="$NATIVE_OUT" ISH_MODULE_TAG="${ISH_MODULE_TAG:-}" \
+                sudo -u builder env HOME=/home/builder MODULES_DIR="$mods" MODULE_BIN_DIR=/modbins ISH_MODULE_ARCH="${ISH_MODULE_ARCH:-}" ISH_MODULE_TAG="${ISH_MODULE_TAG:-}" \
                     ISH_MODULE_CORE_MIN="${ISH_MODULE_CORE_MIN:-}" \
                     bash "$ROOT/packaging/modules/build-modules.sh" --as-builder "$format" "$out" "$name"
             done ;;
@@ -427,8 +482,8 @@ main() {
         esac
         # shellcheck disable=SC2086  # ISH_MODULE_DOCKER_ARGS: extra docker flags (proxy, CA bundle)
         docker run --rm ${platform[@]+"${platform[@]}"} ${ISH_MODULE_DOCKER_ARGS:-} \
-            -e ISH_MODULE_CORE_MIN="${ISH_MODULE_CORE_MIN:-}" -e ISH_MODULE_TAG="${ISH_MODULE_TAG:-}" \
-            -v "$ROOT:/src:ro" -v "$(cd "$MODS" && pwd):/mods:ro" -v "$out:/out:rw" \
+            -e ISH_MODULE_CORE_MIN="${ISH_MODULE_CORE_MIN:-}" -e ISH_MODULE_TAG="${ISH_MODULE_TAG:-}" -e ISH_MODULE_ARCH="${ISH_MODULE_ARCH:-}" \
+            -v "$ROOT:/src:ro" -v "$(cd "$MODS" && pwd):/mods:ro" -v "$(cd "$BIN_DIR" && pwd):/modbins:ro" -v "$out:/out:rw" \
             "$image" bash /src/packaging/modules/build-modules.sh --inner "$format" /mods /out "${found[@]}"
     fi
     echo "Packages written to $out/"

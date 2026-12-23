@@ -1,6 +1,6 @@
 # The mongodb module
 
-`modules/mongodb/` is a [module](modules.md) that manages and inspects MongoDB
+`modules/mongodb/` builds `ish-module-mongodb`, a native [module](modules.md) (a Rust binary that carries its files inside) that manages and inspects MongoDB
 from `ish`: start, stop and restart the server, change its configuration safely,
 check its health and performance, find slow and long-running operations, look at
 replication, sizes, indexes and users, read the logs and take backups. It adds
@@ -10,7 +10,7 @@ so that it never shadows `mongod`, `mongosh` or `mongo`.
 It targets Linux (systemd, or a plain `mongod` binary) and Homebrew MongoDB on
 macOS (`brew services`, formula `mongodb-community`). Windows is not supported.
 
-The module is three files that are installed together:
+The module is three files that are compiled into one binary (the helpers are unpacked on first use):
 
 - `module.ish` is the command (service control, configuration, logs, backups);
 - `mdb.js` is everything that asks the database. It runs inside `mongosh`;
@@ -24,13 +24,14 @@ Database Tools (`mongodump`, `mongorestore`).
 ## Install
 
 ```console
-$ mkdir -p ~/.local/share/ish/modules
-$ cp -r modules/mongodb ~/.local/share/ish/modules/
+$ cargo build --release
+$ mkdir -p ~/.local/share/ish/modules/mongodb
+$ cp target/release/ish-module-mongodb ~/.local/share/ish/modules/mongodb/module.bin
 $ module enable mongodb      # load it at every startup
 $ mdb help
 ```
 
-or try it without installing: `module load ./modules/mongodb/module.ish`. The
+or try it without installing: `module load target/release/ish-module-mongodb`. The
 package `ish-module-mongodb` (built by `./build.sh modules`) installs the same
 directory system-wide, see [Modules, hooks and system info](modules.md).
 

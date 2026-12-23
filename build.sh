@@ -162,6 +162,8 @@ build_arch() {
 }
 
 build_modules() {
+    # native modules are Rust binaries: build them first (the packager reads their manifests)
+    (cd "$ROOT" && cargo build --release --bins) || return 1
     OUT=$DIST/modules/${1#modules-} "$ROOT/packaging/modules/build-modules.sh" --format "${1#modules-}" || return 1
     ARTIFACT="$DIST/modules/${1#modules-}/"
 }
