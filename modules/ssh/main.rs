@@ -597,7 +597,13 @@ fn cmd_known(mut args: Vec<String>) -> Res<i32> {
     if args[0].starts_with('-') {
         return Err("invalid host".into());
     }
-    run_status(Command::new(prog("SSHX_KEYGEN", "ssh-keygen")).args(["-R", &args[0]]))
+    let mut c = Command::new(prog("SSHX_KEYGEN", "ssh-keygen"));
+    c.args(["-R", &args[0]]);
+    // ssh-keygen ignores $HOME, so name the file or it edits the real ~/.ssh
+    if env::var_os("SSHX_DIR").is_some() {
+        c.arg("-f").arg(ssh_dir().join("known_hosts"));
+    }
+    run_status(&mut c)
 }
 
 // ---------------------------------------------------------------- tunnels
