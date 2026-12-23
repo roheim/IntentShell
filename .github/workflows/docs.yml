@@ -43,7 +43,7 @@ jobs:
         run: docs/check-docs.sh
       - name: Build the book
         run: mdbook build docs
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@v6
         if: github.event_name != 'pull_request'
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request'
