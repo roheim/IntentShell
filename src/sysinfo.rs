@@ -182,11 +182,11 @@ fn human(bytes: u64) -> String {
 
 pub type Kv = Vec<(String, String)>;
 
-fn kv(k: &str, v: impl ToString) -> (String, String) {
+pub(crate) fn kv(k: &str, v: impl ToString) -> (String, String) {
     (k.to_string(), v.to_string())
 }
 
-fn run_text(program: &str, args: &[&str]) -> Option<String> {
+pub(crate) fn run_text(program: &str, args: &[&str]) -> Option<String> {
     let out = Command::new(program).args(args).output().ok()?;
     if !out.status.success() {
         return None;

@@ -1,0 +1,1211 @@
+# description: Manage MongoDB: service control, safe config changes, health, performance, slow operations, replication, sizes, indexes, users, backups
+# version: 0.1.0
+#
+# Usage: mdb help
+#
+# Linux (systemd, or a plain mongod binary) and Homebrew MongoDB on macOS. The
+# command is `mdb`, so it never shadows mongod, mongosh or mongo.
+#
+# Two files sit next to this one: mdb.js (everything that talks to the database;
+# it runs inside mongosh and is steered by environment variables, so passwords
+# never appear in a process list) and dump.sh (mongodump/mongorestore, same rule).
+#
+# Language notes for editors of this file: there is no word splitting, a
+# function's variable changes are discarded when it returns, functions cannot
+# be piped or redirected (capture them with $(...)), and `$@` is a single word.
+# So subcommands receive their arguments as $1..$9 (missing ones are empty and
+# skipped), helpers print results, and anything that must run elevated or needs
+# quoting goes through `sh -c` with validated values only.
+
+# ---------------------------------------------------------------- settings --
+# Every MDB_* variable can be set in the environment before the module loads.
+#
+# Connection (all optional; the defaults are localhost:27017 without TLS):
+#   MDB_URI                 a full connection string (it may hold a password; it is never printed)
+#   MDB_HOST MDB_PORT       where mongod listens
+#   MDB_USER MDB_AUTHDB     login name and its authentication database (default admin)
+#   MDB_PASSWORD            or MDB_PASSWORD_FILE, a file holding just the password
+#   MDB_TLS=1 MDB_TLS_CA=FILE
+#   MDB_TIMEOUT_MS          how long to wait for the server (default 4000)
+
+MDB_OS=$(uname -s)
+MDB_DIR="$MODULE_DIR"
+if test -z "$MDB_JS" then MDB_JS="$MDB_DIR/mdb.js" end
+if test -z "$MDB_DUMP_SH" then MDB_DUMP_SH="$MDB_DIR/dump.sh" end
+
+if test -n "$MDB_PASSWORD_FILE" && test -z "$MDB_PASSWORD" && test -f "$MDB_PASSWORD_FILE" then
+  export MDB_PASSWORD="$(cat "$MDB_PASSWORD_FILE")"
+end
+
+if test -z "$MDB_BIN" then
+  MDB_BIN=$(sh -c 'command -v mongod 2>/dev/null')
+  if test -z "$MDB_BIN" then
+    for c in /usr/bin/mongod /usr/local/bin/mongod /opt/homebrew/bin/mongod /usr/local/opt/mongodb-community/bin/mongod /opt/homebrew/opt/mongodb-community/bin/mongod do
+      if test -z "$MDB_BIN" && test -x $c then MDB_BIN=$c end
+    end
+  end
+end
+if test -z "$MDB_SHELL" then MDB_SHELL=$(sh -c 'command -v mongosh 2>/dev/null') end
+
+if test -z "$MDB_CONF" then
+  if test -f /etc/mongod.conf then
+    MDB_CONF=/etc/mongod.conf
+  elif test -f /opt/homebrew/etc/mongod.conf then
+    MDB_CONF=/opt/homebrew/etc/mongod.conf
+  elif test -f /usr/local/etc/mongod.conf then
+    MDB_CONF=/usr/local/etc/mongod.conf
+  else
+    MDB_CONF=/etc/mongod.conf
+  end
+end
+if test -z "$MDB_CONF_BACKUP" then MDB_CONF_BACKUP="$MDB_CONF.ish-backups" end
+
+# How the service is run: systemd, brew, or direct (start the binary).
+if test -z "$MDB_SERVICE" then
+  if test "$MDB_OS" = Darwin && test -n "$(sh -c 'command -v brew 2>/dev/null')" then
+    MDB_SERVICE=brew
+  elif test -d /run/systemd/system && test -n "$(sh -c 'command -v systemctl 2>/dev/null')" then
+    MDB_SERVICE=systemd
+  else
+    MDB_SERVICE=direct
+  end
+end
+if test -z "$MDB_UNIT" then
+  MDB_UNIT=mongod
+  if test "$MDB_SERVICE" = systemd && ! sh -c 'systemctl cat mongod.service >/dev/null 2>&1' && sh -c 'systemctl cat mongodb.service >/dev/null 2>&1' then
+    MDB_UNIT=mongodb
+  end
+end
+if test -z "$MDB_BREW" then
+  MDB_BREW=mongodb-community
+  if test "$MDB_SERVICE" = brew then
+    b=$(sh -c "brew services list 2>/dev/null | awk '\$1 ~ /^mongodb-community/ { print \$1; exit }'")
+    if test -n "$b" then MDB_BREW=$b end
+  end
+end
+
+# Elevation: MDB_SUDO=0 never, MDB_SUDO=1 always, unset = only when not root
+# (and not Homebrew, which runs as the user).
+MDB_SUDO_CMD=""
+if test "$MDB_SUDO" = 1 then
+  MDB_SUDO_CMD=sudo
+elif test -z "$MDB_SUDO" && test "$MDB_SERVICE" != brew && test "$(id -u)" != 0 && test -n "$(sh -c 'command -v sudo 2>/dev/null')" then
+  MDB_SUDO_CMD=sudo
+end
+
+# --------------------------------------------------------------- helpers ----
+
+# Run a shell command string, elevated when needed.
+fn _mdb_priv(cmd)
+  if test -n "$MDB_SUDO_CMD" then
+    sudo sh -c "$cmd"
+  else
+    sh -c "$cmd"
+  end
+end
+
+# Run a command string and keep its output and exit status. ish loses the
+# status of a $(...) assignment, so it is carried in a last line; the results
+# are exported as MDB_OUT and MDB_RC.
+fn _mdb_capture(cmd)
+  r=$(_mdb_priv "{ $cmd; } 2>&1; echo __mdb_rc=\$?")
+  export MDB_RC="$(printf '%s\n' "$r" | tail -n 1 | sed 's/^__mdb_rc=//')"
+  export MDB_OUT="$(printf '%s\n' "$r" | sed '$d')"
+end
+
+fn _mdb_err(msg)
+  sh -c 'printf "mdb: %s\n" "$1" >&2' _ "$msg"
+end
+
+fn _mdb_errraw(msg)
+  sh -c 'printf "%s\n" "$1" >&2' _ "$msg"
+end
+
+fn _mdb_redact(s)
+  printf '%s' "$s" | sed 's#://[^/@ ]*@#://***@#g'
+end
+
+fn _mdb_need_bin()
+  if test -z "$MDB_BIN" then
+    _mdb_err "mongod binary not found (install MongoDB, or set MDB_BIN)"
+    return 1
+  end
+  if ! test -x "$MDB_BIN" then
+    _mdb_err "mongod binary is not executable: $MDB_BIN"
+    return 1
+  end
+end
+
+fn _mdb_need_shell()
+  if test -z "$MDB_SHELL" || ! test -x "$MDB_SHELL" then
+    _mdb_err "mongosh not found (install mongosh, or set MDB_SHELL); it is needed to ask the database"
+    return 1
+  end
+end
+
+fn _mdb_readable(p)
+  sh -c 'test -r "$1"' _ "$p"
+end
+
+fn _mdb_lower(s)
+  printf '%s' "$s" | tr 'A-Z' 'a-z'
+end
+
+# Arguments passed on to mdb.js or the shell must be plain words.
+fn _mdb_valid_arg(a)
+  printf '%s' "$a" | grep -Eq '^[A-Za-z0-9_.,:@=%+-]+$'
+end
+
+fn _mdb_valid_name(n)
+  printf '%s' "$n" | grep -Eq '^[A-Za-z0-9_.-]+$'
+end
+
+fn _mdb_valid_path(p)
+  printf '%s' "$p" | grep -Eq '^/[A-Za-z0-9._/@+ -]*$'
+end
+
+fn _mdb_valid_num(n)
+  printf '%s' "$n" | grep -Eq '^[0-9]+$'
+end
+
+fn _mdb_jstr(s)
+  printf '%s' "$s" | sed 's/\\/\\\\/g; s/"/\\"/g'
+end
+
+# Run a mutating shell command, or only print it in a dry run.
+fn _mdb_do(cmd)
+  if test "$dry" = 1 then
+    echo "would run: $cmd"
+    return 0
+  end
+  _mdb_priv "$cmd"
+end
+
+# Custom hook events (mdb:started, mdb:stopped, mdb:restarted, mdb:config,
+# mdb:backup, mdb:killop, mdb:profile). They fire after a real change, never in a
+# dry run. Arguments: the details of the change.
+fn _mdb_event(name, a, b)
+  if test "$dry" = 1 then return 0 end
+  hook run mdb:$name "$a" "$b"
+end
+
+# ------------------------------------------------------------------ config --
+
+# Read a dotted key (storage.dbPath) from the YAML configuration file.
+fn _mdb_conf_get(key)
+  if ! _mdb_readable "$MDB_CONF" then return 0 end
+  awk -v want="$key" '
+    { line = $0; sub(/[ \t]+#.*$/, "", line); if (line ~ /^[ \t]*(#|$)/) next
+      match(line, /^ */); ind = RLENGTH; s = substr(line, ind + 1)
+      if (s ~ /^- /) next
+      k = s; sub(/:.*/, "", k); v = s; sub(/^[^:]*:[ \t]*/, "", v); sub(/[ \t]+$/, "", v)
+      while (depth > 0 && indent_at[depth] >= ind) depth--
+      depth++; indent_at[depth] = ind; key_at[depth] = k
+      path = key_at[1]; for (i = 2; i <= depth; i++) path = path "." key_at[i]
+      if (path == want && v != "") { gsub(/^["\047]|["\047]$/, "", v); print v; exit }
+    }' "$MDB_CONF"
+end
+
+# Print the configuration with the new value for KEY (replaced in place, or
+# inserted under its parent sections, which are created when missing).
+fn _mdb_conf_render(key, value)
+  awk -v want="$key" -v val="$value" '
+    function pathof(i,   p, j) { p = ""; for (j = 1; j <= pdepth[i]; j++) p = p (j > 1 ? "." : "") pkey[i, j]; return p }
+    { L[NR] = $0 }
+    END {
+      n = NR; found = 0
+      # path of each line
+      depth = 0
+      for (i = 1; i <= n; i++) {
+        line = L[i]; sub(/[ \t]+#.*$/, "", line)
+        if (line ~ /^[ \t]*(#|$)/ || line ~ /^[ \t]*- /) { pdepth[i] = -1; continue }
+        match(line, /^ */); ind[i] = RLENGTH; s = substr(line, ind[i] + 1)
+        k = s; sub(/:.*/, "", k); v[i] = s; sub(/^[^:]*:[ \t]*/, "", v[i])
+        while (depth > 0 && indent_at[depth] >= ind[i]) depth--
+        depth++; indent_at[depth] = ind[i]; key_at[depth] = k
+        pdepth[i] = depth
+        for (j = 1; j <= depth; j++) pkey[i, j] = key_at[j]
+      }
+      m = split(want, parts, ".")
+      for (i = 1; i <= n; i++) if (pdepth[i] > 0 && pathof(i) == want) { found = i; break }
+      if (found) {
+        if (v[found] ~ /^[{\[]/ || v[found] == "") { print "mdb-conf: " want " is a section or inline structure, not a plain value" > "/dev/stderr"; exit 3 }
+        for (i = 1; i <= n; i++) {
+          if (i == found) { match(L[i], /^ */); printf "%s%s: %s\n", substr(L[i], 1, RLENGTH), parts[m], val }
+          else print L[i]
+        }
+        exit 0
+      }
+      # deepest existing parent
+      par = 0; plevel = 0
+      for (lv = m - 1; lv >= 1 && !par; lv--) {
+        pp = parts[1]; for (j = 2; j <= lv; j++) pp = pp "." parts[j]
+        for (i = 1; i <= n; i++) if (pdepth[i] > 0 && pathof(i) == pp) { par = i; plevel = lv; break }
+      }
+      if (par && v[par] != "" ) { print "mdb-conf: " pp " holds a value, not a section" > "/dev/stderr"; exit 3 }
+      # end of the parent block: the last line before one with indent <= parent indent
+      last = par
+      if (par) for (i = par + 1; i <= n; i++) {
+        if (pdepth[i] < 0) { continue }
+        if (ind[i] <= ind[par]) break
+        last = i
+      }
+      base = par ? ind[par] + 2 : 0
+      add = ""
+      for (lv = plevel + 1; lv <= m; lv++) {
+        pad = ""; for (j = 0; j < base + 2 * (lv - plevel - 1); j++) pad = pad " "
+        if (lv < m) add = add pad parts[lv] ":\n"; else add = add pad parts[lv] ": " val "\n"
+      }
+      if (!par) {
+        for (i = 1; i <= n; i++) print L[i]
+        printf "%s", add
+      } else {
+        for (i = 1; i <= n; i++) { print L[i]; if (i == last) printf "%s", add }
+      }
+    }' "$MDB_CONF"
+end
+
+fn _mdb_conf_check_lines()
+  if ! _mdb_readable "$MDB_CONF" then
+    echo "fail|configuration file $MDB_CONF is missing or unreadable"
+    return 0
+  end
+  echo "ok|configuration file $MDB_CONF"
+  if grep -q "$(printf '\t')" "$MDB_CONF" then
+    echo "fail|$MDB_CONF contains tab characters (YAML allows only spaces)"
+  end
+  bad=$(awk '{ line = $0; sub(/[ \t]+#.*$/, "", line); if (line ~ /^[ \t]*(#|$)/ || line ~ /^[ \t]*- /) next; if (line !~ /^[ \t]*[A-Za-z_$][A-Za-z0-9_.$-]*:([ \t]|$)/) { print NR; exit } }' "$MDB_CONF")
+  if test -n "$bad" then echo "fail|line $bad of $MDB_CONF is not valid YAML (expected key: value)" end
+  port=$(_mdb_conf_get net.port)
+  if test -n "$port" && ! printf '%s' "$port" | grep -Eq '^[0-9]{1,5}$' then echo "fail|net.port is not a port number: $port" end
+  dbp=$(_mdb_conf_get storage.dbPath)
+  if test -n "$dbp" && ! test -d "$dbp" then echo "fail|storage.dbPath $dbp does not exist" end
+  lp=$(_mdb_conf_get systemLog.path)
+  if test -n "$lp" && ! test -d "$(dirname "$lp")" then echo "fail|the directory of systemLog.path ($lp) does not exist" end
+  if test "$(_mdb_conf_get security.authorization)" != enabled && test -z "$(_mdb_conf_get security.keyFile)" then
+    echo "warn|security.authorization is not enabled"
+  end
+  bind=$(_mdb_conf_get net.bindIp)
+  if test -n "$bind" && test "$bind" != 127.0.0.1 && test "$bind" != localhost && test "$bind" != "127.0.0.1,::1" && test "$bind" != "localhost,127.0.0.1" && test "$(_mdb_conf_get security.authorization)" != enabled then
+    echo "fail|net.bindIp is $bind but authentication is off"
+  end
+  if test "$(_mdb_conf_get net.bindIpAll)" = true && test "$(_mdb_conf_get security.authorization)" != enabled then
+    echo "fail|net.bindIpAll is true but authentication is off"
+  end
+end
+
+# Validate the configuration: our own checks, plus mongod itself (--outputConfig
+# parses the file and exits) on servers that have it. Sets MDB_CHECK to the
+# "level|message" lines; true when nothing failed.
+fn _mdb_conf_ok()
+  lines=$(_mdb_conf_check_lines)
+  if test -n "$MDB_BIN" && test -x "$MDB_BIN" && _mdb_readable "$MDB_CONF" then
+    _mdb_capture "'$MDB_BIN' --config '$MDB_CONF' --outputConfig"
+    if test "$MDB_RC" = 0 then
+      lines=$(printf '%s\n%s\n' "$lines" "ok|mongod accepts the configuration")
+    elif ! printf '%s' "$MDB_OUT" | grep -qi 'unrecognised option\|unrecognized option' then
+      msg=$(printf '%s\n' "$MDB_OUT" | grep -i 'error\|invalid\|unknown\|exception' | head -2 | tr '\n' ' ' | sed 's/ $//')
+      if test -z "$msg" then msg="mongod rejected the configuration" end
+      lines=$(printf '%s\n%s\n' "$lines" "fail|mongod: $msg")
+    end
+  end
+  export MDB_CHECK="$lines"
+  if printf '%s\n' "$lines" | grep -q '^fail|' then return 1 end
+  return 0
+end
+
+fn _mdb_print_levels(lines)
+  printf '%s\n' "$lines" | awk -F'|' '{ t = $1; sub(/^[^|]*\|/, ""); tag = (t == "ok") ? "[ ok ]" : (t == "warn") ? "[warn]" : (t == "fail") ? "[FAIL]" : "[info]"; print "  " tag " " $0 }'
+end
+
+fn _mdb_cmd_check(a1)
+  json=0
+  if test "$1" = --json then json=1 end
+  if _mdb_conf_ok then good=1 else good=0 end
+  if test "$json" = 1 then
+    printf '%s\n' "$MDB_CHECK" | awk -F'|' -v good="$good" 'BEGIN { printf "{\"ok\":%s,\"checks\":[", (good == 1 ? "true" : "false") } { m = $0; sub(/^[^|]*\|/, "", m); gsub(/\\/, "\\\\", m); gsub(/"/, "\\\"", m); printf "%s{\"level\":\"%s\",\"message\":\"%s\"}", (NR > 1 ? "," : ""), $1, m } END { print "]}" }'
+  else
+    _mdb_print_levels "$MDB_CHECK"
+    if test "$good" = 1 then echo "mdb: configuration ok" else _mdb_err "configuration has errors" end
+  end
+  test "$good" = 1
+end
+
+# Config checkpoints: copies of the configuration file before every change.
+fn _mdb_checkpoint(label)
+  if test "$dry" = 1 then return 0 end
+  ts=$(date +%Y%m%d-%H%M%S)
+  _mdb_priv "mkdir -p '$MDB_CONF_BACKUP'"
+  ck="$MDB_CONF_BACKUP/$ts-$label.conf"
+  n=1
+  while test -e "$ck" do
+    n=$((n + 1))
+    ck="$MDB_CONF_BACKUP/$ts-$n-$label.conf"
+  end
+  _mdb_priv "cp -p '$MDB_CONF' '$ck'"
+  if test $? -ne 0 then
+    _mdb_err "could not take a checkpoint in $MDB_CONF_BACKUP"
+    return 1
+  end
+  _mdb_priv "ls -1t '$MDB_CONF_BACKUP'/*.conf 2>/dev/null | tail -n +21 | while read f; do rm -f \"\$f\"; done"
+  echo "$ck"
+end
+
+fn _mdb_cmd_config(a1, a2, a3, a4, a5, a6)
+  sub=$1
+  shift
+  if test "$sub" = get then _mdb_config_get $1 $2
+  elif test "$sub" = set then _mdb_config_set $1 $2 $3 $4
+  elif test "$sub" = show then _mdb_config_show
+  elif test "$sub" = backups then _mdb_config_backups
+  elif test "$sub" = restore then _mdb_config_restore $1 $2
+  else
+    _mdb_err "usage: mdb config show | get KEY | set KEY VALUE [--dry-run] | backups | restore ID|latest"
+    return 1
+  end
+end
+
+fn _mdb_config_show()
+  if ! _mdb_readable "$MDB_CONF" then _mdb_err "cannot read $MDB_CONF"; return 1 end
+  echo "# $MDB_CONF"
+  sed 's/\(^[[:space:]]*[A-Za-z]*[Pp]ass[A-Za-z]*:\).*/\1 <redacted>/' "$MDB_CONF"
+end
+
+fn _mdb_config_get(a1)
+  key=$1
+  if test -z "$key" then _mdb_err "usage: mdb config get KEY (for example net.port)"; return 1 end
+  if printf '%s' "$key" | grep -qi 'pass\|secret\|token' then _mdb_err "refusing to print $key"; return 1 end
+  v=$(_mdb_conf_get "$key")
+  if test -z "$v" then
+    _mdb_err "$key is not set in $MDB_CONF"
+    return 1
+  end
+  echo "$v"
+end
+
+# config set KEY VALUE: checkpoint, edit in place, validate, roll back on failure.
+fn _mdb_config_set(a1, a2, a3, a4)
+  key=""
+  value=""
+  dry=0
+  while test $# -gt 0 do
+    a=$1
+    shift
+    if test -z "$a" then continue
+    elif test "$a" = --dry-run then dry=1
+    elif test -z "$key" then key=$a
+    elif test -z "$value" then value=$a
+    end
+  end
+  if test -z "$key" || test -z "$value" then _mdb_err "usage: mdb config set KEY VALUE [--dry-run]"; return 1 end
+  if ! printf '%s' "$key" | grep -Eq '^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z][A-Za-z0-9]*)*$' then _mdb_err "not a valid configuration key: $key"; return 1 end
+  if printf '%s' "$key" | grep -qi 'pass\|secret\|token' then _mdb_err "refusing to write $key: keep secrets out of shell history, edit the file directly"; return 1 end
+  if ! printf '%s' "$value" | grep -Eq '^[A-Za-z0-9_./:,@+-]+$' then _mdb_err "value must be a plain word (letters, digits and _ . / : , @ + -): $value"; return 1 end
+  if ! _mdb_readable "$MDB_CONF" then _mdb_err "cannot read $MDB_CONF"; return 1 end
+  new=$(_mdb_conf_render "$key" "$value")
+  if test $? -ne 0 || test -z "$new" then
+    _mdb_err "could not place $key in $MDB_CONF"
+    return 1
+  end
+  if test "$dry" = 1 then
+    echo "would change $MDB_CONF ($key: $value); the file would become:"
+    printf '%s\n' "$new" | sed 's/^/    | /'
+    echo "would run: configuration check, restoring the old file if it fails"
+    return 0
+  end
+  ck=$(_mdb_checkpoint config)
+  if test -z "$ck" then return 1 end
+  if test -n "$MDB_SUDO_CMD" then
+    printf '%s\n' "$new" | sudo sh -c "cat > '$MDB_CONF'"
+  else
+    printf '%s\n' "$new" | sh -c "cat > '$MDB_CONF'"
+  end
+  if ! _mdb_conf_ok then
+    _mdb_print_levels "$MDB_CHECK"
+    _mdb_err "configuration check failed; restoring the previous file"
+    _mdb_priv "cat '$ck' > '$MDB_CONF'"
+    return 1
+  end
+  _mdb_event config "$key" "$value"
+  if test -n "$(_mdb_pid)" then
+    echo "mdb: $key set to $value (config ok). mongod reads its configuration at startup: apply it with: mdb restart"
+  else
+    echo "mdb: $key set to $value (config ok; mongod is not running, start it with: mdb start)"
+  end
+end
+
+fn _mdb_config_backups()
+  if ! test -d "$MDB_CONF_BACKUP" then echo "mdb: no configuration checkpoints yet"; return 0 end
+  echo "checkpoints in $MDB_CONF_BACKUP (newest first; each config change takes one):"
+  bl=$(_mdb_priv "ls -1t '$MDB_CONF_BACKUP'/*.conf 2>/dev/null | head -20")
+  printf '%s\n' "$bl" | sed 's#.*/##; s#\.conf$##; s/^/  /'
+end
+
+fn _mdb_config_restore(a1, a2)
+  id=""
+  dry=0
+  while test $# -gt 0 do
+    a=$1
+    shift
+    if test "$a" = --dry-run then dry=1
+    elif test -n "$a" then id=$a
+    end
+  end
+  if test -z "$id" then _mdb_err "usage: mdb config restore ID|latest (see: mdb config backups)"; return 1 end
+  if ! printf '%s' "$id" | grep -Eq '^[A-Za-z0-9._-]+$' then _mdb_err "invalid checkpoint id"; return 1 end
+  if test "$id" = latest then
+    ck=$(_mdb_priv "ls -1t '$MDB_CONF_BACKUP'/*.conf 2>/dev/null | head -1")
+  else
+    ck="$MDB_CONF_BACKUP/$id.conf"
+  end
+  if test -z "$ck" || ! _mdb_priv "test -f '$ck'" then _mdb_err "no such checkpoint: $id"; return 1 end
+  if test "$dry" = 1 then
+    echo "would restore $ck over $MDB_CONF, then check it"
+    return 0
+  end
+  pre=$(_mdb_checkpoint before-restore)
+  if test -z "$pre" then return 1 end
+  _mdb_priv "cat '$ck' > '$MDB_CONF'"
+  if ! _mdb_conf_ok then
+    _mdb_print_levels "$MDB_CHECK"
+    _mdb_err "the restored configuration fails the check; putting the previous file back"
+    _mdb_priv "cat '$pre' > '$MDB_CONF'"
+    return 1
+  end
+  _mdb_event config restore "$(basename "$ck" .conf)"
+  echo "mdb: restored $(basename "$ck" .conf) (config ok). Apply it with: mdb restart"
+end
+
+# ----------------------------------------------------------------- service --
+
+fn _mdb_valid_pid(p)
+  printf '%s' "$p" | grep -Eq '^[0-9]+$' && test -n "$(ps -p $p -o pid= 2>/dev/null | tr -d ' ')"
+end
+
+fn _mdb_pid()
+  p=""
+  if test "$MDB_SERVICE" = systemd && test -z "$MDB_PID" then
+    p=$(sh -c "systemctl show -p MainPID --value $MDB_UNIT 2>/dev/null" | tr -dc 0-9)
+    if test "$p" = 0 then p="" end
+  end
+  if test -z "$p" && test -n "$MDB_PID" && test -f "$MDB_PID" then
+    p=$(_mdb_priv "cat '$MDB_PID' 2>/dev/null | tr -dc 0-9")
+  end
+  if test -z "$p" && test -z "$MDB_PID" then
+    pf=$(_mdb_conf_get processManagement.pidFilePath)
+    if test -n "$pf" && test -f "$pf" then p=$(_mdb_priv "cat '$pf' 2>/dev/null | tr -dc 0-9") end
+  end
+  if test -n "$p" && ! _mdb_valid_pid "$p" then p="" end
+  if test -z "$p" && test -z "$MDB_PID" && test "$MDB_SERVICE" != systemd then
+    p=$(ps -A -o pid=,comm=,args= 2>/dev/null | awk -v conf="$MDB_CONF" '$2 ~ /(^|\/)mongod$/ { if (index($0, conf) > 0) { print $1; found = 1; exit } if (!first) first = $1 } END { if (!found && first) print first }')
+  end
+  echo "$p"
+end
+
+fn _mdb_log_path()
+  l=$MDB_LOG
+  if test -z "$l" then l=$(_mdb_conf_get systemLog.path) end
+  if test -z "$l" then
+    if test "$MDB_SERVICE" = brew then
+      if test -d /opt/homebrew/var/log/mongodb then l=/opt/homebrew/var/log/mongodb/mongo.log else l=/usr/local/var/log/mongodb/mongo.log end
+    else
+      l=/var/log/mongodb/mongod.log
+    end
+  end
+  echo "$l"
+end
+
+fn _mdb_dbpath()
+  d=$(_mdb_conf_get storage.dbPath)
+  if test -z "$d" then
+    if test "$MDB_SERVICE" = brew then
+      if test -d /opt/homebrew/var/mongodb then d=/opt/homebrew/var/mongodb else d=/usr/local/var/mongodb end
+    else
+      d=/var/lib/mongodb
+    end
+  end
+  echo "$d"
+end
+
+fn _mdb_version()
+  "$MDB_BIN" --version 2>/dev/null | sed -n 's/^db version v\{0,1\}//p' | head -1
+end
+
+fn _mdb_rss_mb(pid)
+  ps -p $pid -o rss= 2>/dev/null | awk '{ printf "%d", $1 / 1024 }'
+end
+
+fn _mdb_uptime(pid)
+  ps -p $pid -o etime= 2>/dev/null | tr -d ' '
+end
+
+fn _mdb_start_cmd()
+  if test "$MDB_SERVICE" = systemd then
+    echo "systemctl start $MDB_UNIT"
+  elif test "$MDB_SERVICE" = brew then
+    echo "brew services start $MDB_BREW"
+  else
+    x=""
+    if test -z "$(_mdb_conf_get systemLog.path)" then x="$x --logpath '$(_mdb_log_path)'" end
+    if test -n "$MDB_PID" then x="$x --pidfilepath '$MDB_PID'" end
+    echo "'$MDB_BIN' --config '$MDB_CONF' --fork$x"
+  end
+end
+
+fn _mdb_stop_cmd(pid)
+  if test "$MDB_SERVICE" = systemd then
+    echo "systemctl stop $MDB_UNIT"
+  elif test "$MDB_SERVICE" = brew then
+    echo "brew services stop $MDB_BREW"
+  else
+    echo "kill -TERM $pid"
+  end
+end
+
+# Wait up to ~N half-seconds for mongod to be (or stop being) a process.
+fn _mdb_wait(want)
+  i=0
+  while test $i -lt ${MDB_WAIT:-40} do
+    p=$(_mdb_pid)
+    if test "$want" = up && test -n "$p" then return 0 end
+    if test "$want" = down && test -z "$p" then return 0 end
+    sleep 0.5
+    i=$((i + 1))
+  end
+  return 1
+end
+
+# After the process exists, wait for it to answer (needs mongosh; skipped without).
+fn _mdb_ready()
+  if test -z "$MDB_SHELL" || ! test -x "$MDB_SHELL" || test "$MDB_NO_PING" = 1 then return 0 end
+  i=0
+  while test $i -lt ${MDB_READY_TRIES:-20} do
+    _mdb_js_capture role "" 0 "" 1500
+    if test "$MDB_RC" = 0 then return 0 end
+    sleep 1
+    i=$((i + 1))
+  end
+  return 1
+end
+
+fn _mdb_preflight()
+  if ! _mdb_need_bin then return 1 end
+  if ! _mdb_conf_ok then
+    _mdb_print_levels "$MDB_CHECK"
+    _mdb_err "configuration check failed; not touching the server"
+    return 1
+  end
+end
+
+# Stopping the primary of a replica set triggers an election: ask first.
+fn _mdb_guard_primary(what)
+  if test "$yes" = 1 || test "$dry" = 1 then return 0 end
+  if test -z "$MDB_SHELL" || ! test -x "$MDB_SHELL" then return 0 end
+  _mdb_js_capture role "" 0 "" 1500
+  if test "$MDB_RC" != 0 then return 0 end
+  members=$(printf '%s\n' "$MDB_OUT" | sed -n 's/^members=//p')
+  if printf '%s\n' "$MDB_OUT" | grep -q '^role=primary' && test "${members:-0}" -gt 1 then
+    read -p "This member is the PRIMARY of a $members-member replica set; $what will trigger an election and a short write outage. Continue? [y/N] " ans
+    if test "$ans" != y && test "$ans" != Y && test "$ans" != yes then
+      echo "mdb: not done (step the primary down first, or use --yes)"
+      return 1
+    end
+  end
+end
+
+fn _mdb_cmd_start(a1, a2)
+  dry=0
+  yes=0
+  for a in $1 $2 do
+    if test "$a" = --dry-run then dry=1 end
+  end
+  if ! _mdb_preflight then return 1 end
+  if test -n "$(_mdb_pid)" then
+    echo "mdb: mongod is already running (pid $(_mdb_pid))"
+    return 0
+  end
+  if test "$dry" = 1 then echo "would run: $(_mdb_start_cmd)"; return 0 end
+  if test "$MDB_SERVICE" = direct && test -z "$(_mdb_conf_get systemLog.path)" then
+    _mdb_priv "mkdir -p '$(dirname "$(_mdb_log_path)")'"
+  end
+  _mdb_capture "$(_mdb_start_cmd)"
+  if test "$MDB_RC" != 0 then
+    _mdb_errraw "$MDB_OUT"
+    _mdb_err "mongod did not start"
+    return 1
+  end
+  if _mdb_wait up && _mdb_ready then
+    echo "mdb: mongod started (pid $(_mdb_pid))"
+    _mdb_event started "$(_mdb_pid)"
+  else
+    _mdb_err "mongod did not come up (see: mdb logs --errors)"
+    if test "$MDB_SERVICE" = systemd then _mdb_priv "journalctl -u $MDB_UNIT -n 10 --no-pager" end
+    return 1
+  end
+end
+
+fn _mdb_cmd_stop(a1, a2)
+  dry=0
+  yes=0
+  for a in $1 $2 do
+    if test "$a" = --dry-run then dry=1
+    elif test "$a" = --yes || test "$a" = -y then yes=1
+    elif test -n "$a" then _mdb_err "unknown option: $a"; return 1
+    end
+  end
+  if ! _mdb_need_bin then return 1 end
+  pid=$(_mdb_pid)
+  if test -z "$pid" then
+    echo "mdb: mongod is not running"
+    return 0
+  end
+  if ! _mdb_guard_primary "stopping it" then return 1 end
+  if test "$dry" = 1 then echo "would run: $(_mdb_stop_cmd $pid)"; return 0 end
+  _mdb_capture "$(_mdb_stop_cmd $pid)"
+  if _mdb_wait down then
+    echo "mdb: mongod stopped"
+    _mdb_event stopped "$pid"
+  else
+    _mdb_err "mongod is still running after stop (a clean shutdown can take a while; check: mdb logs)"
+    return 1
+  end
+end
+
+fn _mdb_cmd_restart(a1, a2)
+  dry=0
+  yes=0
+  for a in $1 $2 do
+    if test "$a" = --dry-run then dry=1
+    elif test "$a" = --yes || test "$a" = -y then yes=1
+    elif test -n "$a" then _mdb_err "unknown option: $a"; return 1
+    end
+  end
+  if ! _mdb_preflight then return 1 end
+  pid=$(_mdb_pid)
+  if test -z "$pid" then
+    if test "$dry" = 1 then echo "would run: $(_mdb_start_cmd)"; return 0 end
+    _mdb_cmd_start
+    return $?
+  end
+  if ! _mdb_guard_primary "restarting it" then return 1 end
+  if test "$dry" = 1 then
+    if test "$MDB_SERVICE" = systemd then echo "would run: systemctl restart $MDB_UNIT"
+    elif test "$MDB_SERVICE" = brew then echo "would run: brew services restart $MDB_BREW"
+    else echo "would run: $(_mdb_stop_cmd $pid), then $(_mdb_start_cmd)"
+    end
+    return 0
+  end
+  if test "$MDB_SERVICE" = systemd then
+    _mdb_capture "systemctl restart $MDB_UNIT"
+  elif test "$MDB_SERVICE" = brew then
+    _mdb_capture "brew services restart $MDB_BREW"
+  else
+    _mdb_capture "$(_mdb_stop_cmd $pid)"
+    if ! _mdb_wait down then
+      _mdb_err "mongod did not stop; not starting a second copy"
+      return 1
+    end
+    _mdb_capture "$(_mdb_start_cmd)"
+  end
+  if test "$MDB_RC" != 0 then
+    _mdb_errraw "$MDB_OUT"
+    _mdb_err "restart failed"
+    return 1
+  end
+  if _mdb_wait up && _mdb_ready then
+    echo "mdb: mongod restarted (pid $(_mdb_pid))"
+    _mdb_event restarted "$(_mdb_pid)"
+  else
+    _mdb_err "mongod did not come back (see: mdb logs --errors)"
+    return 1
+  end
+end
+
+# ------------------------------------------------------- talking to mongosh --
+
+# Run mdb.js for COMMAND with ARGS; exports MDB_OUT (stdout) and MDB_RC.
+# JSON is 1 for a JSON document; LOCAL is "level|message" lines for health.
+fn _mdb_js_capture(cmd, args, json, local, timeout)
+  if ! _mdb_need_shell then
+    export MDB_RC=127
+    export MDB_OUT=""
+    return 1
+  end
+  t=$5
+  if test -z "$t" then t=$MDB_TIMEOUT_MS end
+  if test -z "$t" then t=4000 end
+  r=$(sh -c 'MDB_CMD=$1; MDB_ARGS=$2; MDB_JSON=$3; MDB_LOCAL=$4; MDB_TIMEOUT_MS=$5; NODE_NO_WARNINGS=1; export MDB_CMD MDB_ARGS MDB_JSON MDB_LOCAL MDB_TIMEOUT_MS NODE_NO_WARNINGS; e=$(mktemp); "$6" --quiet --nodb --norc "$7" 2>"$e"; rc=$?; if [ $rc -ne 0 ]; then head -n 3 "$e" | sed "s#://[^/@ ]*@#://***@#g; s/^/mdb: /"; fi; rm -f "$e"; echo "__mdb_rc=$rc"' _ "$cmd" "$args" "$json" "$local" "$t" "$MDB_SHELL" "$MDB_JS")
+  export MDB_RC="$(printf '%s\n' "$r" | tail -n 1 | sed 's/^__mdb_rc=//')"
+  export MDB_OUT="$(printf '%s\n' "$r" | sed '$d')"
+end
+
+fn _mdb_js_run(cmd, args, json, local)
+  _mdb_js_capture "$cmd" "$args" "$json" "$local"
+  if test -n "$MDB_OUT" then echo "$MDB_OUT" end
+  return $MDB_RC
+end
+
+# Generic read-only command: mdb CMD [--json] [options and words for mdb.js].
+fn _mdb_query(a0, a1, a2, a3, a4, a5, a6, a7)
+  c=$1
+  shift
+  json=0
+  args=""
+  while test $# -gt 0 do
+    a=$1
+    shift
+    if test -z "$a" then continue
+    elif test "$a" = --json then json=1
+    elif _mdb_valid_arg "$a" then args="$args $a"
+    else
+      _mdb_err "unexpected argument: $a"
+      return 1
+    end
+  end
+  _mdb_js_run "$c" "$args" "$json" ""
+end
+
+# ------------------------------------------------------------------ status --
+
+fn _mdb_cmd_status(a1)
+  json=0
+  if test "$1" = --json then json=1 end
+  if ! _mdb_need_bin then return 1 end
+  pid=$(_mdb_pid)
+  ver=$(_mdb_version)
+  if _mdb_conf_ok then cok=ok else cok=INVALID end
+  db=""
+  dbjson="null"
+  if test -n "$pid" && test -n "$MDB_SHELL" && test -x "$MDB_SHELL" then
+    _mdb_js_capture facts "" 1 ""
+    if test "$MDB_RC" = 0 then dbjson=$MDB_OUT end
+    _mdb_js_capture facts "" 0 ""
+    if test "$MDB_RC" = 0 then db=$MDB_OUT else dberr=$(printf '%s\n' "$MDB_OUT" | head -1) end
+  end
+  if test "$json" = 1 then
+    if test -n "$pid" then run=true else run=false end
+    if test "$cok" = ok then cj=true else cj=false end
+    printf '{"running":%s,"pid":%s,"version":"%s","service":"%s","config":"%s","config_ok":%s,"data_path":"%s","database":%s}\n' "$run" "${pid:-null}" "$(_mdb_jstr "$ver")" "$MDB_SERVICE" "$(_mdb_jstr "$MDB_CONF")" "$cj" "$(_mdb_jstr "$(_mdb_dbpath)")" "$dbjson"
+    test -n "$pid"
+    return $?
+  end
+  if test -n "$pid" then
+    echo "mongod $ver: running (pid $pid, up $(_mdb_uptime $pid), $(_mdb_rss_mb $pid) MB)"
+  else
+    echo "mongod $ver: not running"
+  end
+  echo "config:       $cok ($MDB_CONF)"
+  echo "service:      $MDB_SERVICE"
+  echo "data:         $(_mdb_dbpath)"
+  port=$(_mdb_conf_get net.port)
+  bind=$(_mdb_conf_get net.bindIp)
+  echo "listens on:   ${bind:-127.0.0.1}:${port:-27017}"
+  if test -n "$db" then
+    echo "$db"
+  elif test -n "$pid" && test -z "$MDB_SHELL" then
+    echo "database:     (install mongosh to see role, connections and cache)"
+  elif test -n "$pid" then
+    echo "database:     not reachable ($(_mdb_redact "$dberr"))"
+  end
+  test -n "$pid"
+end
+
+# `info mongodb` provider: key=value facts, also usable as --json.
+fn _mdb_info()
+  pid=$(_mdb_pid)
+  if test -n "$pid" then echo "running=yes"; echo "pid=$pid"; echo "rss_mb=$(_mdb_rss_mb $pid)" else echo "running=no" end
+  if test -n "$MDB_BIN" then echo "binary_version=$(_mdb_version)" end
+  if _mdb_conf_ok then echo "config_ok=yes" else echo "config_ok=no" end
+  if test -n "$pid" && test -n "$MDB_SHELL" && test -x "$MDB_SHELL" then
+    _mdb_js_capture infokv "" 0 "" 1500
+    if test "$MDB_RC" = 0 then echo "$MDB_OUT" end
+  end
+end
+
+# ------------------------------------------------------------------ health --
+
+fn _mdb_local_lines()
+  if ! test -x "$MDB_BIN" then
+    echo "fail|mongod binary not found (set MDB_BIN)"
+    return 0
+  end
+  pid=$(_mdb_pid)
+  if test -n "$pid" then
+    echo "ok|mongod process: pid $pid, up $(_mdb_uptime $pid), $(_mdb_rss_mb $pid) MB resident"
+    lim=$(grep '^Max open files' ${MDB_PROC:-/proc}/$pid/limits 2>/dev/null | awk '{ print $4 }')
+    if test -n "$lim" && printf '%s' "$lim" | grep -Eq '^[0-9]+$' && test "$lim" -lt 64000 then
+      echo "warn|open files limit is $lim (MongoDB recommends 64000 or more)"
+    end
+  else
+    echo "fail|mongod is not running (start it with: mdb start)"
+  end
+  if _mdb_conf_ok then
+    echo "ok|configuration check passes"
+  else
+    echo "$MDB_CHECK" | grep '^fail|' | head -3
+  end
+  thp=${MDB_THP_FILE:-/sys/kernel/mm/transparent_hugepage/enabled}
+  if _mdb_readable "$thp" && grep -q '\[always\]' "$thp" then
+    echo "warn|transparent huge pages are set to always (MongoDB recommends never or madvise)"
+  end
+  lp=$(_mdb_log_path)
+  if _mdb_priv "test -r '$lp'" then
+    tl=$(_mdb_priv "tail -n 500 '$lp'")
+    c=$(printf '%s\n' "$tl" | awk '/"s":"F"/ || / F [A-Z-]+ / { f++ } /"s":"E"/ || / E [A-Z-]+ / { e++ } END { printf "%d %d", f, e }')
+    nfatal=$(printf '%s' "$c" | cut -d' ' -f1)
+    nerr=$(printf '%s' "$c" | cut -d' ' -f2)
+    if test "${nfatal:-0}" -gt 0 then echo "fail|$nfatal fatal entries in the last 500 log lines (mdb logs --errors)"
+    elif test "${nerr:-0}" -gt 0 then echo "warn|$nerr error entries in the last 500 log lines (mdb logs --errors)"
+    else echo "ok|no errors in the last 500 log lines"
+    end
+  end
+end
+
+fn _mdb_cmd_health(a1, a2)
+  json=0
+  strict=""
+  for a in $1 $2 do
+    if test "$a" = --json then json=1
+    elif test "$a" = --strict then strict="--strict"
+    elif test -n "$a" then _mdb_err "unknown option: $a"; return 1
+    end
+  end
+  local=$(_mdb_local_lines)
+  if test -z "$MDB_SHELL" || ! test -x "$MDB_SHELL" then
+    local=$(printf '%s\n%s\n' "$local" "warn|mongosh not found: database checks skipped (install mongosh, or set MDB_SHELL)")
+    _mdb_print_levels "$local"
+    echo ""
+    echo "MongoDB could not be fully checked"
+    if printf '%s\n' "$local" | grep -q '^fail|' then return 2 end
+    return 1
+  end
+  _mdb_js_capture health "$strict" "$json" "$local"
+  echo "$MDB_OUT"
+  return $MDB_RC
+end
+
+# -------------------------------------------------------------------- logs --
+
+fn _mdb_cmd_logs(a1, a2, a3, a4, a5, a6)
+  n=50
+  follow=0
+  errors=0
+  slow=0
+  summary=0
+  while test $# -gt 0 do
+    a=$1
+    shift
+    if test -z "$a" then continue
+    elif test "$a" = -n then n=$1; shift
+    elif test "$a" = -f || test "$a" = --follow then follow=1
+    elif test "$a" = --errors then errors=1
+    elif test "$a" = --slow then slow=1
+    elif test "$a" = --summary then summary=1
+    else _mdb_err "usage: mdb logs [-n N] [-f] [--errors] [--slow] [--summary]"; return 1
+    end
+  end
+  if ! _mdb_valid_num "$n" then _mdb_err "-n needs a number"; return 1 end
+  log=$(_mdb_log_path)
+  if ! _mdb_priv "test -r '$log'" then
+    if test "$MDB_SERVICE" = systemd then
+      echo "mdb: no readable log file at $log; showing the journal"
+      _mdb_priv "journalctl -u $MDB_UNIT -n $n --no-pager"
+      return 0
+    end
+    _mdb_err "cannot read $log (set MDB_LOG)"
+    return 1
+  end
+  if test "$summary" = 1 then
+    _mdb_log_summary "$log" $n
+    return 0
+  end
+  if test "$errors" = 1 then
+    filt='/"s":"[EF]"/ || / [EF] [A-Z-]+ /'
+  elif test "$slow" = 1 then
+    filt='/Slow query/ || /[0-9]ms$/'
+  else
+    filt=""
+  end
+  if test "$follow" = 1 then
+    if test -n "$filt" then _mdb_priv "tail -n $n -f '$log' | awk '$filt'" else _mdb_priv "tail -n $n -f '$log'" end
+  elif test -n "$filt" then
+    _mdb_priv "tail -n 20000 '$log' | awk '$filt' | tail -n $n"
+  else
+    _mdb_priv "tail -n $n '$log'"
+  end
+end
+
+# Severity and component counts of the last N lines (JSON logs of 4.4+, text logs before).
+fn _mdb_log_summary(log, n)
+  if test "$n" = 50 then n=5000 end
+  echo "log: $log (last $n lines)"
+  tl=$(_mdb_priv "tail -n $n '$log'")
+  printf '%s\n' "$tl" | awk '
+    { total++
+      if (match($0, /"s":"[A-Z]"/)) { sev = substr($0, RSTART + 5, 1) } else if (match($0, / [FEWID] [A-Z-]+ /)) { sev = substr($0, RSTART + 1, 1) } else sev = ""
+      if (sev != "") count[sev]++
+      if (sev == "E" || sev == "F") { m = $0; sub(/^.*"msg":"/, "", m); sub(/".*$/, "", m); if (m == $0) { m = $0; sub(/^[^]]*\] */, "", m) } err[substr(m, 1, 90)]++ }
+      if ($0 ~ /Slow query/ || $0 ~ /[0-9]ms$/) slowq++
+      if ($0 ~ /[Aa]uthentication failed/) authf++
+    }
+    END {
+      printf "  lines %d   fatal %d   error %d   warning %d   slow queries %d   failed logins %d\n", total, count["F"], count["E"], count["W"], slowq, authf
+      if (count["E"] + count["F"] > 0) {
+        print "  most frequent errors:"
+        for (k in err) printf "    %5d  %s\n", err[k], k | "sort -rn | head -5"
+        close("sort -rn | head -5")
+      }
+    }'
+end
+
+# ----------------------------------------------------- the two small actions --
+
+fn _mdb_cmd_killop(a1, a2, a3)
+  id=""
+  dry=0
+  yes=0
+  while test $# -gt 0 do
+    a=$1
+    shift
+    if test -z "$a" then continue
+    elif test "$a" = --dry-run then dry=1
+    elif test "$a" = --yes || test "$a" = -y then yes=1
+    else id=$a
+    end
+  end
+  if test -z "$id" then _mdb_err "usage: mdb killop OPID [--yes] [--dry-run] (find ids with: mdb ops)"; return 1 end
+  if ! printf '%s' "$id" | grep -Eq '^[0-9]+$|^[A-Za-z0-9_.-]+:[0-9]+$' then _mdb_err "not an operation id: $id"; return 1 end
+  if test "$dry" = 1 then echo "would run: killOp $id (the operation is aborted; the client sees an error)"; return 0 end
+  if test "$yes" != 1 then
+    read -p "Kill operation $id? The running operation is aborted. [y/N] " ans
+    if test "$ans" != y && test "$ans" != Y && test "$ans" != yes then echo "mdb: not killed"; return 1 end
+  end
+  _mdb_js_run killop "$id" 0 ""
+  rc=$?
+  if test $rc = 0 then _mdb_event killop "$id" end
+  return $rc
+end
+
+# profile DB [off|slow [MS]|all]: no level shows the current one.
+fn _mdb_cmd_profile(a1, a2, a3, a4, a5)
+  dry=0
+  yes=0
+  args=""
+  lvl=""
+  while test $# -gt 0 do
+    a=$1
+    shift
+    if test -z "$a" then continue
+    elif test "$a" = --dry-run then dry=1
+    elif test "$a" = --yes || test "$a" = -y then yes=1
+    elif _mdb_valid_arg "$a" then args="$args $a"
+    else _mdb_err "unexpected argument: $a"; return 1
+    end
+  end
+  if test -z "$args" then _mdb_err "usage: mdb profile DATABASE [off|slow [MS]|all] [--yes] [--dry-run]"; return 1 end
+  p1=$(printf '%s' "$args" | awk '{ print $1 }')
+  p2=$(printf '%s' "$args" | awk '{ print $2 }')
+  p3=$(printf '%s' "$args" | awk '{ print $3 }')
+  if test -n "$p2" then
+    if test "$p2" != off && test "$p2" != slow && test "$p2" != all then _mdb_err "level must be off, slow or all"; return 1 end
+    if test -n "$p3" && ! _mdb_valid_num "$p3" then _mdb_err "the slow threshold must be a number of milliseconds"; return 1 end
+    if test "$dry" = 1 then echo "would run: profile level $p2 on $p1 (only changes the profiler setting)"; return 0 end
+    if test "$p2" = all && test "$yes" != 1 then
+      read -p "Profiling EVERY operation on $p1 adds overhead and fills system.profile. Continue? [y/N] " ans
+      if test "$ans" != y && test "$ans" != Y && test "$ans" != yes then echo "mdb: profiling not changed"; return 1 end
+    end
+  end
+  _mdb_js_run profile "$args" 0 ""
+  rc=$?
+  if test $rc = 0 && test -n "$p2" then _mdb_event profile "$p1" "$p2" end
+  return $rc
+end
+
+# ----------------------------------------------------------------- backups --
+
+fn _mdb_backup_dir()
+  d=$MDB_BACKUP_DIR
+  if test -z "$d" then
+    if test "$(id -u)" = 0 then d=/var/backups/mongodb else d=$HOME/mongodb-backups end
+  end
+  echo "$d"
+end
+
+fn _mdb_cmd_backup(a1, a2, a3, a4, a5, a6)
+  db=""
+  dir=$(_mdb_backup_dir)
+  flags=""
+  dry=0
+  while test $# -gt 0 do
+    a=$1
+    shift
+    if test -z "$a" then continue
+    elif test "$a" = --dry-run then dry=1
+    elif test "$a" = --gzip then flags="$flags --gzip"
+    elif test "$a" = --oplog then flags="$flags --oplog"
+    elif test "$a" = --db then db=$1; shift
+    elif test "$a" = --dir then dir=$1; shift
+    else _mdb_err "usage: mdb backup [--db NAME] [--dir DIR] [--gzip] [--oplog] [--dry-run]"; return 1
+    end
+  end
+  if test -n "$db" && ! _mdb_valid_name "$db" then _mdb_err "invalid database name: $db"; return 1 end
+  if ! _mdb_valid_path "$dir" then _mdb_err "backup directory must be an absolute path of plain characters: $dir"; return 1 end
+  if test -n "$db" && printf '%s' "$flags" | grep -q oplog then _mdb_err "--oplog needs a whole-server backup (drop --db)"; return 1 end
+  name=$(date +%Y%m%d-%H%M%S)
+  if test -n "$db" then name="$name-$db" end
+  out="$dir/$name"
+  dbarg=$db
+  if test -z "$dbarg" then dbarg=- end
+  if test "$dry" = 1 then
+    echo "would run: mongodump of ${db:-all databases}$flags into $out (credentials come from MDB_* variables, never the command line)"
+    return 0
+  end
+  if test -e "$out" then _mdb_err "$out already exists; not overwriting"; return 1 end
+  r=$(sh "$MDB_DUMP_SH" dump "$out" "$dbarg" "$flags" 2>&1; echo "__mdb_rc=$?")
+  rc=$(printf '%s\n' "$r" | tail -n 1 | sed 's/^__mdb_rc=//')
+  if test "$rc" != 0 then
+    printf '%s\n' "$r" | sed '$d' | sed 's#://[^/@ ]*@#://***@#g' | tail -n 5
+    sh -c 'rmdir "$1" 2>/dev/null' _ "$out"
+    _mdb_err "backup failed"
+    return 1
+  end
+  echo "mdb: backup written to $out ($(du -sh "$out" 2>/dev/null | awk '{ print $1 }'))"
+  _mdb_event backup "$out"
+end
+
+fn _mdb_cmd_backups(a1)
+  dir=$(_mdb_backup_dir)
+  if test -n "$1" then dir=$1 end
+  if ! test -d "$dir" then echo "mdb: no backups in $dir"; return 0 end
+  echo "backups in $dir (newest first):"
+  sh -c 'cd "$1" 2>/dev/null || exit 0; for b in $(ls -1t); do [ -d "$b" ] && printf "  %s  %s\n" "$b" "$(du -sh "$b" 2>/dev/null | cut -f1)"; done; exit 0' _ "$dir"
+end
+
+# restore DIR [--db NAME] [--drop]: puts documents back. Never silently drops.
+fn _mdb_cmd_restore(a1, a2, a3, a4, a5)
+  src=""
+  db=""
+  drop=0
+  yes=0
+  dry=0
+  flags=""
+  while test $# -gt 0 do
+    a=$1
+    shift
+    if test -z "$a" then continue
+    elif test "$a" = --dry-run then dry=1
+    elif test "$a" = --yes || test "$a" = -y then yes=1
+    elif test "$a" = --drop then drop=1; flags="$flags --drop"
+    elif test "$a" = --gzip then flags="$flags --gzip"
+    elif test "$a" = --db then db=$1; shift
+    else src=$a
+    end
+  end
+  if test -z "$src" then _mdb_err "usage: mdb restore BACKUP_DIR [--db NAME] [--drop] [--gzip] [--yes] [--dry-run]"; return 1 end
+  if ! _mdb_valid_path "$src" || ! test -d "$src" then _mdb_err "not a backup directory: $src"; return 1 end
+  if test -n "$db" && ! _mdb_valid_name "$db" then _mdb_err "invalid database name: $db"; return 1 end
+  dbarg=$db
+  if test -z "$dbarg" then dbarg=- end
+  if test "$dry" = 1 then
+    echo "would run: mongorestore of $src (database filter: ${db:-none})$flags"
+    if test "$drop" = 1 then echo "  --drop: each collection in the backup would be DROPPED first" end
+    return 0
+  end
+  if test "$drop" = 1 then
+    echo "mdb: --drop deletes every collection that is also in the backup before restoring it."
+    read -p "Type DROP to continue: " ans
+    if test "$ans" != DROP then echo "mdb: not restored"; return 1 end
+  elif test "$yes" != 1 then
+    read -p "Restore $src? Existing documents with the same _id are kept and reported. [y/N] " ans
+    if test "$ans" != y && test "$ans" != Y && test "$ans" != yes then echo "mdb: not restored"; return 1 end
+  end
+  r=$(sh "$MDB_DUMP_SH" restore "$src" "$dbarg" "$flags" 2>&1; echo "__mdb_rc=$?")
+  rc=$(printf '%s\n' "$r" | tail -n 1 | sed 's/^__mdb_rc=//')
+  printf '%s\n' "$r" | sed '$d' | sed 's#://[^/@ ]*@#://***@#g' | tail -n 8
+  if test "$rc" != 0 then _mdb_err "restore failed"; return 1 end
+  _mdb_event restore "$src"
+  echo "mdb: restore finished"
+end
+
+# -------------------------------------------------------------------- help --
+
+fn _mdb_cmd_help()
+  echo "mdb: manage MongoDB from ish (module mongodb)"
+  echo ""
+  echo "Service"
+  echo "  mdb status [--json]           running? version, pid, memory, config, role, connections, cache"
+  echo "  mdb start | stop | restart    [--dry-run] [--yes]; start and restart check the config first,"
+  echo "                                stopping a replica set primary asks first"
+  echo "  mdb check                     validate the configuration file (also: mongod --outputConfig)"
+  echo "  mdb health [--strict] [--json]  process, config, logs, connections, cache, locks, replication, disk, security"
+  echo ""
+  echo "Performance"
+  echo "  mdb perf [--sample SECONDS]   operations/s, network, connections, memory, cache hit ratio, latency"
+  echo "  mdb ops [--min-secs N] [-n N] [--all]   running operations, longest first (never shows query documents)"
+  echo "  mdb slow [DB] [--ms N] [-n N] slowest operations from the profiler (or the log when it is off)"
+  echo "  mdb memory | connections | locks"
+  echo "  mdb profile DB [off|slow [MS]|all]   show or set the profiling level"
+  echo "  mdb killop OPID [--yes]       abort one running operation"
+  echo ""
+  echo "Data and cluster"
+  echo "  mdb repl                      replica set members, lag, oplog window"
+  echo "  mdb dbs                       databases and sizes        mdb colls DB [-n N] [--all]   collection sizes"
+  echo "  mdb indexes DB [COLL]         index usage, size, unused and redundant indexes"
+  echo "  mdb users | roles [--builtin] who can log in and with which roles (never passwords or hashes)"
+  echo "  mdb opts                      the effective server options (secrets redacted)"
+  echo ""
+  echo "Configuration"
+  echo "  mdb config show | get KEY | set KEY VALUE [--dry-run]    every change is checked, and rolled back on failure"
+  echo "  mdb config backups | restore ID|latest"
+  echo ""
+  echo "Logs and backups"
+  echo "  mdb logs [-n N] [-f] [--errors] [--slow] [--summary]"
+  echo "  mdb backup [--db NAME] [--dir DIR] [--gzip] [--oplog] [--dry-run]    mdb backups [DIR]"
+  echo "  mdb restore BACKUP_DIR [--db NAME] [--drop] [--yes]      asks first; --drop needs you to type DROP"
+  echo ""
+  echo "Options that read or change the server: --json prints JSON, --dry-run shows what would happen."
+  echo "Connect with MDB_URI or MDB_HOST/MDB_PORT/MDB_USER/MDB_PASSWORD (or MDB_PASSWORD_FILE); passwords"
+  echo "are passed to mongosh through the environment and never printed."
+  echo "  info mongodb [--json]         the same facts as a table or JSON"
+end
+
+# ------------------------------------------------------------------ dispatch --
+
+fn mdb(a1)
+  c=$1
+  if test -z "$c" then c=help end
+  shift
+  if test "$c" = help || test "$c" = --help || test "$c" = -h then _mdb_cmd_help
+  elif test "$c" = start then _mdb_cmd_start $1 $2
+  elif test "$c" = stop then _mdb_cmd_stop $1 $2
+  elif test "$c" = restart then _mdb_cmd_restart $1 $2
+  elif test "$c" = status then _mdb_cmd_status $1
+  elif test "$c" = check || test "$c" = test then _mdb_cmd_check $1
+  elif test "$c" = health then _mdb_cmd_health $1 $2
+  elif test "$c" = config then _mdb_cmd_config $1 $2 $3 $4 $5 $6
+  elif test "$c" = logs then _mdb_cmd_logs $1 $2 $3 $4 $5 $6
+  elif test "$c" = perf || test "$c" = performance then _mdb_query perf $1 $2 $3 $4 $5 $6
+  elif test "$c" = ops || test "$c" = currentop then _mdb_query ops $1 $2 $3 $4 $5 $6
+  elif test "$c" = slow then _mdb_query slow $1 $2 $3 $4 $5 $6
+  elif test "$c" = memory || test "$c" = mem then _mdb_query memory $1 $2 $3
+  elif test "$c" = connections || test "$c" = conns then _mdb_query connections $1 $2 $3
+  elif test "$c" = locks then _mdb_query locks $1 $2 $3
+  elif test "$c" = repl || test "$c" = replication then _mdb_query repl $1 $2 $3
+  elif test "$c" = dbs || test "$c" = databases then _mdb_query dbs $1 $2 $3
+  elif test "$c" = colls || test "$c" = collections then _mdb_query colls $1 $2 $3 $4 $5
+  elif test "$c" = indexes || test "$c" = indexstats then _mdb_query indexes $1 $2 $3 $4
+  elif test "$c" = users then _mdb_query users $1 $2
+  elif test "$c" = roles then _mdb_query roles $1 $2 $3
+  elif test "$c" = opts || test "$c" = options then _mdb_query opts $1 $2
+  elif test "$c" = killop then _mdb_cmd_killop $1 $2 $3
+  elif test "$c" = profile then _mdb_cmd_profile $1 $2 $3 $4 $5
+  elif test "$c" = backup then _mdb_cmd_backup $1 $2 $3 $4 $5 $6
+  elif test "$c" = backups then _mdb_cmd_backups $1
+  elif test "$c" = restore then _mdb_cmd_restore $1 $2 $3 $4 $5
+  else
+    _mdb_err "unknown command: $c (try: mdb help)"
+    return 1
+  end
+end
+
+info register mongodb _mdb_info

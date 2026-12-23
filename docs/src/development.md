@@ -60,7 +60,7 @@ history, the snapshot store, hooks and info providers.
 | `tests/intentshell_tests.rs` | the Rust test suite (library API) |
 | `tests/features.ish` | end-to-end feature script run by the real binary |
 | `docs/`, `man/` | this book and the man pages |
-| `packaging/` | rpm, deb, arch, aur; `build.sh`, `build-macos.sh`, `build-windows.ps1` |
+| `packaging/` | rpm, deb, arch, aur; `build.sh`, `build-windows.ps1` |
 
 ## Conventions
 
@@ -104,6 +104,15 @@ Built-in providers live in `src/info.rs` (dispatch) and `src/sysinfo.rs`
 (per-platform collection and pure parsers). Keep parsers pure so they can be
 unit-tested without a real machine. Providers that only a module needs belong
 in that module (`info register`).
+
+Space and performance providers (`disks`, `cpuperf`, `diskio`) are in
+`src/sysperf.rs`; the others (`network`, `thermal`, `battery`, `services`,
+`updates`, `logins`, `containers`, `gpu`) in `src/sysextra.rs`. Rates are
+measured by reading a kernel counter twice, `sysperf::sample_ms()` apart. To
+add one: write pure parsers plus tests, add the collector, list it in
+`info::BUILTIN` and `info::collect`, and document its keys in
+`docs/src/modules.md` and `man/ish-modules.7`. Never rename or remove an
+existing key; add new ones.
 
 ### Write a module
 

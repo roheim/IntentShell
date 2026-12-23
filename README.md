@@ -46,8 +46,9 @@ IntentShell combines seamless POSIX/Unix command passthrough with a built-in saf
   - A bundled `nginx` module (`modules/nginx/`, copy it into a module directory) manages NGINX: `ngx start|stop|restart|status|health`, `ngx add|edit|rm|enable|disable DOMAIN` from static/proxy/redirect/load-balancer templates, Let's Encrypt via certbot, per-domain log summaries, a security audit, rate limiting and IP blocking. Every change is tested with `nginx -t` and rolled back on failure; `--dry-run` previews it. See `docs/src/nginx.md`.
   - A bundled `git` module (`modules/git/`) looks after local repositories with the command `gx`: `gx status` (says what to do next), `gx save` (scans staged changes for secrets, huge files and conflict markers before committing), `gx sync`, `gx undo`/`gx restore` (automatic backup before anything destructive), `gx conflicts`, `gx health`, `gx cleanup`, `gx release`, `gx wt`, `gx repos`. `--dry-run` previews any change. See `docs/src/git.md`.
   - `modules/apache/module.ish` manages Apache HTTPD 2.4 (service, virtual hosts, Let's Encrypt, logs, health check): copy it into a module directory and run `apache help`. See [docs/src/apache.md](docs/src/apache.md).
+  - `modules/mongodb/` manages MongoDB (command `mdb`): `mdb start|stop|restart|status|check`, `mdb health`, `mdb perf`, `mdb ops|slow|killop`, `mdb repl`, `mdb dbs|colls|indexes`, `mdb users|roles`, `mdb config set` (checked and rolled back), `mdb logs`, `mdb backup|restore`. Passwords never reach a command line, `--json` and `--dry-run` work throughout. See [docs/src/mongodb.md](docs/src/mongodb.md).
   - Hooks let modules react to the core: `hook add chdir my_fn` (events: `startup`, `prompt`, `preexec`, `postexec`, `chdir`, `exit`).
-  - `info` reads system facts (`os`, `cpu`, `memory`, `load`, `uptime`, `procs`, `disk`) as a table, `--json`, or one bare value (`info memory.used_pct`); modules add providers with `info register`.
+  - `info` reads system facts (`os`, `cpu`, `memory`, `load`, `uptime`, `procs`, `disk`, and `disks` for every mount, `cpuperf` for per-core and total CPU use, `diskio` for throughput, IOPS and latency, `network`, `thermal`, `battery`, `services`, `updates`, `logins`, `containers`, `gpu`) as a table, `--json`, or one bare value (`info memory.used_pct`); modules add providers with `info register`.
 
 - **Modern Interactive REPL (pure `libc` termios on macOS & Linux)**
   - Live syntax highlighting with risk coloring and intent detection
@@ -88,7 +89,6 @@ ish --version                 # Show version
 ```bash
 ./build.sh                  # macOS tarball + Fedora, RHEL, SLES RPMs + a .deb + an Arch package (skips what this machine can't build)
 ./build.sh macos --universal  # arm64 + x86_64 binary
-./build-macos.sh [--universal]  # the macOS build on its own (what build.sh macos runs)
 ./build.sh fedora rhel      # just some targets; ./build.sh --list shows what is available
 ```
 
@@ -156,7 +156,7 @@ Built in an `archlinux` container with `makepkg`; installs the man pages and reg
 
 ### Install a module package
 
-Each module (`modules/<name>/`, such as `nginx`, `apache` and `git`) is packaged separately as `ish-module-<name>`, so you only install the ones you want:
+Each module (`modules/<name>/`, such as `nginx`, `apache`, `git` and `mongodb`) is packaged separately as `ish-module-<name>`, so you only install the ones you want:
 
 ```bash
 ./build.sh modules                    # deb, rpm, arch and macOS packages for every module -> dist/modules/
@@ -195,6 +195,7 @@ The packages depend on `intentshell`, install into the system module directory a
 | `INTENTSHELL_LLM_URL` | Custom OpenAI-compatible chat completions endpoint | unset |
 | `INTENTSHELL_THEME` | Color theme name (see `theme list`) | `default` |
 | `INTENTSHELL_MODULE_PATH` | Extra directories searched for modules | unset |
+| `INTENTSHELL_INFO_SAMPLE_MS` | Sampling interval of the rate-based `info` providers (`cpuperf`, `diskio`, `network`), 20 to 5000 | `250` |
 | `INTENTSHELL_MODULES` | `0`/`off` skips auto-loading enabled modules | `1` (ON) |
 | `NO_COLOR` | Disable ANSI colors | unset |
 
