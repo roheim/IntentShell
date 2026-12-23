@@ -74,6 +74,8 @@ cargo build --release
 ./target/release/ish
 ```
 
+Or use the launcher for your platform, which builds `ish` if it is missing or out of date and then starts it (arguments are passed through): `./start-linux.sh`, `./start-macos.sh`, or `./start-windows.sh` from Git Bash/MSYS2.
+
 ### CLI Usage
 
 ```bash
