@@ -45,8 +45,15 @@ fn info() -> i32 {
         return 0;
     };
     println!("engine={}", e.name);
-    let count = |args: &[&str]| e.capture(args).map(|o| o.lines().filter(|l| !l.trim().is_empty()).count());
-    match (count(&["ps", "-q"]), count(&["ps", "-aq"]), count(&["images", "-q"])) {
+    let count = |args: &[&str]| {
+        e.capture(args)
+            .map(|o| o.lines().filter(|l| !l.trim().is_empty()).count())
+    };
+    match (
+        count(&["ps", "-q"]),
+        count(&["ps", "-aq"]),
+        count(&["images", "-q"]),
+    ) {
         (Ok(running), Ok(all), Ok(images)) => {
             println!("running={running}\ncontainers={all}\nimages={images}");
             0
@@ -61,8 +68,14 @@ fn info() -> i32 {
 /// Fire a custom `dk:` event; the shell reads `ISH_EVENT_FILE` after the command.
 fn fire(event: &str, args: &[String]) {
     use std::io::Write;
-    let Some(path) = std::env::var_os("ISH_EVENT_FILE") else { return };
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+    let Some(path) = std::env::var_os("ISH_EVENT_FILE") else {
+        return;
+    };
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
         let _ = writeln!(f, "{event}\t{}", args.join("\t"));
     }
 }
@@ -148,7 +161,10 @@ impl Engine {
                 .or_else(|| find_in_path("podman"))
                 .ok_or("neither docker nor podman is installed (or set DK_ENGINE)")?,
         };
-        let name = found.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let name = found
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
         Ok(Engine { path: found, name })
     }
 
@@ -214,7 +230,9 @@ fn find_in_path(name: &str) -> Option<PathBuf> {
 #[cfg(unix)]
 fn is_executable(p: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    p.metadata().map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
+    p.metadata()
+        .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
 }
 
 #[cfg(not(unix))]
@@ -223,7 +241,11 @@ fn is_executable(p: &Path) -> bool {
 }
 
 fn format_template(fields: &[&str]) -> String {
-    fields.iter().map(|f| format!("{{{{{f}}}}}")).collect::<Vec<_>>().join(&SEP.to_string())
+    fields
+        .iter()
+        .map(|f| format!("{{{{{f}}}}}"))
+        .collect::<Vec<_>>()
+        .join(&SEP.to_string())
 }
 
 fn parse_rows(text: &str, n: usize) -> Vec<Vec<String>> {
@@ -296,7 +318,11 @@ struct ListOpts {
 }
 
 fn list_opts(args: &[String]) -> Result<ListOpts, String> {
-    let mut o = ListOpts { all: false, json: false, filter: None };
+    let mut o = ListOpts {
+        all: false,
+        json: false,
+        filter: None,
+    };
     for a in args {
         match a.as_str() {
             "-a" | "--all" => o.all = true,
@@ -329,8 +355,11 @@ fn cmd_ps(e: &Engine, args: &[String]) -> Result<i32, String> {
     if o.all {
         a.push("-a");
     }
-    let rows: Vec<_> =
-        e.rows(&a, &PS_FIELDS)?.into_iter().filter(|r| matches_filter(r, &o.filter)).collect();
+    let rows: Vec<_> = e
+        .rows(&a, &PS_FIELDS)?
+        .into_iter()
+        .filter(|r| matches_filter(r, &o.filter))
+        .collect();
     show(
         &["ID", "NAME", "IMAGE", "STATE", "STATUS", "PORTS"],
         &["id", "name", "image", "state", "status", "ports"],
@@ -347,10 +376,16 @@ fn cmd_images(e: &Engine, args: &[String]) -> Result<i32, String> {
         a.push("-a");
     }
     let fields = [".ID", ".Repository", ".Tag", ".Size", ".CreatedSince"];
-    let rows: Vec<_> =
-        e.rows(&a, &fields)?.into_iter().filter(|r| matches_filter(r, &o.filter)).collect();
+    let rows: Vec<_> = e
+        .rows(&a, &fields)?
+        .into_iter()
+        .filter(|r| matches_filter(r, &o.filter))
+        .collect();
     if o.json {
-        println!("{}", json_rows(&["id", "repository", "tag", "size", "created"], &rows));
+        println!(
+            "{}",
+            json_rows(&["id", "repository", "tag", "size", "created"], &rows)
+        );
     } else if rows.is_empty() {
         println!("(none)");
     } else {
@@ -366,7 +401,10 @@ fn cmd_images(e: &Engine, args: &[String]) -> Result<i32, String> {
                 r
             })
             .collect();
-        print!("{}", table(&["ID", "REPOSITORY", "TAG", "SIZE", "CREATED", ""], &marked));
+        print!(
+            "{}",
+            table(&["ID", "REPOSITORY", "TAG", "SIZE", "CREATED", ""], &marked)
+        );
     }
     Ok(0)
 }
@@ -414,7 +452,9 @@ fn log_opts(args: &[String]) -> Result<LogOpts, String> {
     let mut i = 0;
     let value = |i: &mut usize, flag: &str| -> Result<String, String> {
         *i += 1;
-        args.get(*i).cloned().ok_or_else(|| format!("{flag} needs a value"))
+        args.get(*i)
+            .cloned()
+            .ok_or_else(|| format!("{flag} needs a value"))
     };
     while i < args.len() {
         match args[i].as_str() {
@@ -437,7 +477,9 @@ fn log_opts(args: &[String]) -> Result<LogOpts, String> {
         i += 1;
     }
     if o.name.is_empty() {
-        return Err("usage: dk logs NAME [-n N] [-f] [-t] [--since T] [--grep TEXT] [--errors]".into());
+        return Err(
+            "usage: dk logs NAME [-n N] [-f] [-t] [--since T] [--grep TEXT] [--errors]".into(),
+        );
     }
     Ok(o)
 }
@@ -472,7 +514,11 @@ fn cmd_logs(e: &Engine, args: &[String]) -> Result<i32, String> {
         return Ok(e.inherit(&a));
     }
     // Containers write to stdout and stderr; merge both so the filter sees everything.
-    let mut child = merged_command(e, &a).stdout(Stdio::piped()).stdin(Stdio::null()).spawn().map_err(|x| x.to_string())?;
+    let mut child = merged_command(e, &a)
+        .stdout(Stdio::piped())
+        .stdin(Stdio::null())
+        .spawn()
+        .map_err(|x| x.to_string())?;
     let stdout = child.stdout.take().ok_or("no output from the engine")?;
     let mut shown = 0usize;
     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -491,7 +537,11 @@ fn cmd_logs(e: &Engine, args: &[String]) -> Result<i32, String> {
 #[cfg(unix)]
 fn merged_command(e: &Engine, args: &[&str]) -> Command {
     let mut c = Command::new("sh");
-    c.arg("-c").arg("exec \"$@\" 2>&1").arg("dk").arg(&e.path).args(args);
+    c.arg("-c")
+        .arg("exec \"$@\" 2>&1")
+        .arg("dk")
+        .arg(&e.path)
+        .args(args);
     c
 }
 
@@ -508,7 +558,11 @@ fn cmd_sh(e: &Engine, args: &[String]) -> Result<i32, String> {
     if args.len() > 1 {
         a.extend(args[1..].iter().map(String::as_str));
     } else {
-        a.extend(["sh", "-c", "command -v bash >/dev/null 2>&1 && exec bash || exec sh"]);
+        a.extend([
+            "sh",
+            "-c",
+            "command -v bash >/dev/null 2>&1 && exec bash || exec sh",
+        ]);
     }
     Ok(e.inherit(&a))
 }
@@ -519,7 +573,12 @@ fn cmd_lifecycle(e: &Engine, verb: &str, args: &[String]) -> Result<i32, String>
         if verb != "stop" {
             return Err("--all is only for `dk stop`".into());
         }
-        names = e.capture(&["ps", "-q"])?.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+        names = e
+            .capture(&["ps", "-q"])?
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
         if names.is_empty() {
             println!("no running containers");
             return Ok(0);
@@ -544,12 +603,20 @@ fn cmd_rm(e: &Engine, verb: &str, args: &[String]) -> Result<i32, String> {
 
 fn cmd_engine(e: &Engine, args: &[String]) -> Result<i32, String> {
     let json = args.iter().any(|a| a == "--json");
-    let version = e.capture(&["--version"]).map(|v| v.trim().to_string()).unwrap_or_else(|m| format!("(unavailable: {m})"));
+    let version = e
+        .capture(&["--version"])
+        .map(|v| v.trim().to_string())
+        .unwrap_or_else(|m| format!("(unavailable: {m})"));
     if json {
         let v = serde_json::json!({"engine": e.name, "path": e.path.display().to_string(), "version": version});
         println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
     } else {
-        println!("engine:  {}\npath:    {}\nversion: {}", e.name, e.path.display(), version);
+        println!(
+            "engine:  {}\npath:    {}\nversion: {}",
+            e.name,
+            e.path.display(),
+            version
+        );
     }
     Ok(0)
 }
@@ -570,13 +637,19 @@ fn cmd_clean(e: &Engine, args: &[String]) -> Result<i32, String> {
             "-y" | "--yes" => yes = true,
             "--volumes" => volumes = true,
             "--json" => json = true,
-            s => return Err(format!("unknown option '{s}' (usage: dk clean [--volumes] [--yes])")),
+            s => {
+                return Err(format!(
+                    "unknown option '{s}' (usage: dk clean [--volumes] [--yes])"
+                ))
+            }
         }
     }
     let plan = build_plan(e, volumes)?;
     if json {
         let item = |v: &[(String, String)]| -> Vec<serde_json::Value> {
-            v.iter().map(|(id, d)| serde_json::json!({"id": id, "description": d})).collect()
+            v.iter()
+                .map(|(id, d)| serde_json::json!({"id": id, "description": d}))
+                .collect()
         };
         let out = serde_json::json!({
             "removed": yes,
@@ -632,7 +705,10 @@ fn cmd_clean(e: &Engine, args: &[String]) -> Result<i32, String> {
         }
         println!("removed {done} of {} {label}", ids.len());
     }
-    fire("dk:cleaned", &counts.iter().map(|c| c.to_string()).collect::<Vec<_>>());
+    fire(
+        "dk:cleaned",
+        &counts.iter().map(|c| c.to_string()).collect::<Vec<_>>(),
+    );
     Ok(if failed { 1 } else { 0 })
 }
 
@@ -643,24 +719,39 @@ fn ids_of(v: &[(String, String)]) -> Vec<String> {
 fn build_plan(e: &Engine, volumes: bool) -> Result<CleanPlan, String> {
     let mut plan = CleanPlan::default();
     let rows = e.rows(
-        &["ps", "-a", "--filter", "status=exited", "--filter", "status=created"],
+        &[
+            "ps",
+            "-a",
+            "--filter",
+            "status=exited",
+            "--filter",
+            "status=created",
+        ],
         &PS_FIELDS[..5],
     )?;
     plan.containers = containers_from(rows);
-    let rows = e.rows(&["images", "--filter", "dangling=true"], &[".ID", ".Repository", ".Tag", ".Size"])?;
+    let rows = e.rows(
+        &["images", "--filter", "dangling=true"],
+        &[".ID", ".Repository", ".Tag", ".Size"],
+    )?;
     plan.images = rows
         .into_iter()
         .map(|r| (r[0].clone(), format!("{}:{} ({})", r[1], r[2], r[3])))
         .collect();
     if volumes {
         let rows = e.rows(&["volume", "ls", "--filter", "dangling=true"], &[".Name"])?;
-        plan.volumes = rows.into_iter().map(|r| (r[0].clone(), "unused volume".to_string())).collect();
+        plan.volumes = rows
+            .into_iter()
+            .map(|r| (r[0].clone(), "unused volume".to_string()))
+            .collect();
     }
     Ok(plan)
 }
 
 fn containers_from(rows: Vec<Vec<String>>) -> Vec<(String, String)> {
-    rows.into_iter().map(|r| (r[0].clone(), format!("{} ({}, {})", r[1], r[2], r[4]))).collect()
+    rows.into_iter()
+        .map(|r| (r[0].clone(), format!("{} ({}, {})", r[1], r[2], r[4])))
+        .collect()
 }
 
 fn print_plan(plan: &CleanPlan, volumes: bool) {
@@ -677,7 +768,14 @@ fn print_plan(plan: &CleanPlan, volumes: bool) {
     section("dangling images", &plan.images);
     section("unused volumes", &plan.volumes);
     if plan.containers.is_empty() && plan.images.is_empty() && plan.volumes.is_empty() {
-        println!("nothing to clean{}", if volumes { "" } else { " (volumes are only checked with --volumes)" });
+        println!(
+            "nothing to clean{}",
+            if volumes {
+                ""
+            } else {
+                " (volumes are only checked with --volumes)"
+            }
+        );
     }
 }
 
@@ -690,17 +788,29 @@ mod tests {
     #[test]
     fn rows_split_on_separator_and_pad() {
         let t = format!("a{SEP}b{SEP}c\n\nx{SEP}y\n");
-        assert_eq!(parse_rows(&t, 3), vec![vec!["a", "b", "c"], vec!["x", "y", ""]]);
+        assert_eq!(
+            parse_rows(&t, 3),
+            vec![vec!["a", "b", "c"], vec!["x", "y", ""]]
+        );
     }
 
     #[test]
     fn template_joins_fields() {
-        assert_eq!(format_template(&[".ID", ".Names"]), format!("{{{{.ID}}}}{SEP}{{{{.Names}}}}"));
+        assert_eq!(
+            format_template(&[".ID", ".Names"]),
+            format!("{{{{.ID}}}}{SEP}{{{{.Names}}}}")
+        );
     }
 
     #[test]
     fn table_aligns_columns() {
-        let t = table(&["A", "BB"], &[vec!["xxx".into(), "1".into()], vec!["y".into(), "22".into()]]);
+        let t = table(
+            &["A", "BB"],
+            &[
+                vec!["xxx".into(), "1".into()],
+                vec!["y".into(), "22".into()],
+            ],
+        );
         assert_eq!(t, "A    BB\nxxx  1\ny    22\n");
     }
 
@@ -715,9 +825,15 @@ mod tests {
 
     #[test]
     fn log_options() {
-        let a: Vec<String> = ["web", "-n", "5", "-f", "--grep", "x"].iter().map(|s| s.to_string()).collect();
+        let a: Vec<String> = ["web", "-n", "5", "-f", "--grep", "x"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         let o = log_opts(&a).unwrap();
-        assert_eq!((o.name.as_str(), o.tail.as_str(), o.follow), ("web", "5", true));
+        assert_eq!(
+            (o.name.as_str(), o.tail.as_str(), o.follow),
+            ("web", "5", true)
+        );
         assert!(log_opts(&["-n".to_string(), "abc".to_string()]).is_err());
         assert!(log_opts(&[]).is_err());
     }

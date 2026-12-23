@@ -40,13 +40,20 @@ fn home() -> PathBuf {
     PathBuf::from(env::var_os("HOME").unwrap_or_default())
 }
 fn ssh_dir() -> PathBuf {
-    env::var_os("SSHX_DIR").map(PathBuf::from).unwrap_or_else(|| home().join(".ssh"))
+    env::var_os("SSHX_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join(".ssh"))
 }
 fn ish_home() -> PathBuf {
-    env::var_os("INTENTSHELL_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".intentshell"))
+    env::var_os("INTENTSHELL_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join(".intentshell"))
 }
 fn prog(var: &str, default: &str) -> String {
-    env::var(var).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| default.to_string())
+    env::var(var)
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| default.to_string())
 }
 fn config_path() -> PathBuf {
     ssh_dir().join("config")
@@ -54,13 +61,16 @@ fn config_path() -> PathBuf {
 
 fn valid_name(n: &str) -> Res<()> {
     if !n.is_empty()
-        && n.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))
+        && n.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))
         && !n.starts_with('-')
         && !n.starts_with('.')
     {
         Ok(())
     } else {
-        Err(format!("invalid name '{n}' (use letters, digits, '_', '-', '.')"))
+        Err(format!(
+            "invalid name '{n}' (use letters, digits, '_', '-', '.')"
+        ))
     }
 }
 
@@ -80,7 +90,10 @@ fn split_opt(line: &str) -> Option<(String, String)> {
         return None;
     }
     let (k, v) = match t.find(|c: char| c.is_whitespace() || c == '=') {
-        Some(i) => (&t[..i], t[i..].trim_start_matches(|c: char| c.is_whitespace() || c == '=')),
+        Some(i) => (
+            &t[..i],
+            t[i..].trim_start_matches(|c: char| c.is_whitespace() || c == '='),
+        ),
         None => (t, ""),
     };
     Some((k.to_string(), v.trim().trim_matches('"').to_string()))
@@ -94,14 +107,24 @@ fn parse_config(text: &str) -> Vec<Block> {
                 if let Some(b) = out.last_mut() {
                     b.end = i;
                 }
-                out.push(Block { patterns: v.split_whitespace().map(String::from).collect(), opts: vec![], start: i, end: i + 1 });
+                out.push(Block {
+                    patterns: v.split_whitespace().map(String::from).collect(),
+                    opts: vec![],
+                    start: i,
+                    end: i + 1,
+                });
             }
             Some((k, _)) if k.eq_ignore_ascii_case("match") => {
                 if let Some(b) = out.last_mut() {
                     b.end = i;
                 }
                 // Match blocks are kept out of the list; park an unnamed block so edits skip them.
-                out.push(Block { patterns: vec![], opts: vec![], start: i, end: i + 1 });
+                out.push(Block {
+                    patterns: vec![],
+                    opts: vec![],
+                    start: i,
+                    end: i + 1,
+                });
             }
             Some((k, v)) => {
                 if let Some(b) = out.last_mut() {
@@ -153,7 +176,11 @@ fn set_mode(p: &Path, mode: u32) {
 fn set_mode(_p: &Path, _mode: u32) {}
 
 fn opt<'a>(b: &'a Block, key: &str) -> &'a str {
-    b.opts.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v.as_str()).unwrap_or("")
+    b.opts
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(key))
+        .map(|(_, v)| v.as_str())
+        .unwrap_or("")
 }
 
 fn is_wild(p: &str) -> bool {
@@ -170,7 +197,11 @@ fn print_table(head: &[&str], rows: &[Vec<String>]) {
         }
     }
     let line = |cells: Vec<&str>| {
-        let s: Vec<String> = cells.iter().enumerate().map(|(i, c)| format!("{c:<w$}", w = w[i])).collect();
+        let s: Vec<String> = cells
+            .iter()
+            .enumerate()
+            .map(|(i, c)| format!("{c:<w$}", w = w[i]))
+            .collect();
         println!("{}", s.join("  ").trim_end());
     };
     line(head.to_vec());
@@ -184,8 +215,11 @@ fn emit(json: bool, head: &[&str], rows: Vec<Vec<String>>) {
         let arr: Vec<serde_json::Value> = rows
             .iter()
             .map(|r| {
-                let m: serde_json::Map<String, serde_json::Value> =
-                    head.iter().zip(r).map(|(h, c)| (h.to_lowercase(), serde_json::Value::String(c.clone()))).collect();
+                let m: serde_json::Map<String, serde_json::Value> = head
+                    .iter()
+                    .zip(r)
+                    .map(|(h, c)| (h.to_lowercase(), serde_json::Value::String(c.clone())))
+                    .collect();
                 serde_json::Value::Object(m)
             })
             .collect();
@@ -217,7 +251,9 @@ fn take_val(args: &mut Vec<String>, flag: &str) -> Res<Option<String>> {
 
 fn run_status(cmd: &mut Command) -> Res<i32> {
     let name = cmd.get_program().to_string_lossy().into_owned();
-    cmd.status().map(|s| s.code().unwrap_or(1)).map_err(|e| format!("cannot run {name}: {e}"))
+    cmd.status()
+        .map(|s| s.code().unwrap_or(1))
+        .map_err(|e| format!("cannot run {name}: {e}"))
 }
 
 fn expect_args(args: &[String], n: usize, usage: &str) -> Res<()> {
@@ -238,16 +274,33 @@ fn cmd_hosts(mut args: Vec<String>) -> Res<i32> {
         .flat_map(|b| {
             b.patterns.iter().filter(|p| !is_wild(p)).map(move |p| {
                 let h = opt(b, "HostName");
-                vec![p.clone(), if h.is_empty() { p.clone() } else { h.to_string() }, opt(b, "User").into(), opt(b, "Port").into(), opt(b, "IdentityFile").into(), opt(b, "ProxyJump").into()]
+                vec![
+                    p.clone(),
+                    if h.is_empty() {
+                        p.clone()
+                    } else {
+                        h.to_string()
+                    },
+                    opt(b, "User").into(),
+                    opt(b, "Port").into(),
+                    opt(b, "IdentityFile").into(),
+                    opt(b, "ProxyJump").into(),
+                ]
             })
         })
         .collect();
-    emit(json, &["Name", "HostName", "User", "Port", "Key", "Jump"], rows);
+    emit(
+        json,
+        &["Name", "HostName", "User", "Port", "Key", "Jump"],
+        rows,
+    );
     Ok(0)
 }
 
 fn find_block(cfg: &str, name: &str) -> Option<Block> {
-    parse_config(cfg).into_iter().find(|b| b.patterns.iter().any(|p| p == name))
+    parse_config(cfg)
+        .into_iter()
+        .find(|b| b.patterns.iter().any(|p| p == name))
 }
 
 fn cmd_host(mut args: Vec<String>) -> Res<i32> {
@@ -261,17 +314,25 @@ fn cmd_host(mut args: Vec<String>) -> Res<i32> {
             let port = take_val(&mut args, "--port")?;
             let key = take_val(&mut args, "--key")?;
             let jump = take_val(&mut args, "--jump")?;
-            expect_args(&args, 2, "host add NAME HOSTNAME [--user U] [--port P] [--key FILE] [--jump H]")?;
+            expect_args(
+                &args,
+                2,
+                "host add NAME HOSTNAME [--user U] [--port P] [--key FILE] [--jump H]",
+            )?;
             valid_name(&args[0])?;
             if args[1].chars().any(char::is_whitespace) {
                 return Err("HOSTNAME must not contain spaces".into());
             }
             if let Some(p) = &port {
-                p.parse::<u16>().map_err(|_| format!("invalid port '{p}'"))?;
+                p.parse::<u16>()
+                    .map_err(|_| format!("invalid port '{p}'"))?;
             }
             let mut cfg = read_config()?;
             if find_block(&cfg, &args[0]).is_some() {
-                return Err(format!("host '{}' already exists (remove it first)", args[0]));
+                return Err(format!(
+                    "host '{}' already exists (remove it first)",
+                    args[0]
+                ));
             }
             if !cfg.is_empty() && !cfg.ends_with('\n') {
                 cfg.push('\n');
@@ -280,7 +341,12 @@ fn cmd_host(mut args: Vec<String>) -> Res<i32> {
                 cfg.push('\n');
             }
             cfg.push_str(&format!("Host {}\n    HostName {}\n", args[0], args[1]));
-            for (k, v) in [("User", user), ("Port", port), ("IdentityFile", key), ("ProxyJump", jump)] {
+            for (k, v) in [
+                ("User", user),
+                ("Port", port),
+                ("IdentityFile", key),
+                ("ProxyJump", jump),
+            ] {
                 if let Some(v) = v {
                     cfg.push_str(&format!("    {k} {v}\n"));
                 }
@@ -292,7 +358,8 @@ fn cmd_host(mut args: Vec<String>) -> Res<i32> {
         "show" => {
             expect_args(&args, 1, "host show NAME")?;
             let cfg = read_config()?;
-            let b = find_block(&cfg, &args[0]).ok_or_else(|| format!("no such host: {}", args[0]))?;
+            let b =
+                find_block(&cfg, &args[0]).ok_or_else(|| format!("no such host: {}", args[0]))?;
             println!("Host {}", b.patterns.join(" "));
             for (k, v) in &b.opts {
                 println!("    {k} {v}");
@@ -302,9 +369,14 @@ fn cmd_host(mut args: Vec<String>) -> Res<i32> {
         "rm" => {
             expect_args(&args, 1, "host rm NAME")?;
             let cfg = read_config()?;
-            let b = find_block(&cfg, &args[0]).ok_or_else(|| format!("no such host: {}", args[0]))?;
+            let b =
+                find_block(&cfg, &args[0]).ok_or_else(|| format!("no such host: {}", args[0]))?;
             if b.patterns.len() != 1 {
-                return Err(format!("'{}' shares a Host line with other patterns; edit {} by hand", args[0], config_path().display()));
+                return Err(format!(
+                    "'{}' shares a Host line with other patterns; edit {} by hand",
+                    args[0],
+                    config_path().display()
+                ));
             }
             let lines: Vec<&str> = cfg.lines().collect();
             let mut out: Vec<&str> = lines[..b.start].to_vec();
@@ -348,9 +420,21 @@ struct KeyInfo {
 }
 
 fn key_info(pubfile: &Path) -> KeyInfo {
-    let name = pubfile.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let mut k = KeyInfo { name, kind: "?".into(), bits: "?".into(), fingerprint: "?".into(), comment: String::new() };
-    let out = Command::new(prog("SSHX_KEYGEN", "ssh-keygen")).arg("-lf").arg(pubfile).output();
+    let name = pubfile
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut k = KeyInfo {
+        name,
+        kind: "?".into(),
+        bits: "?".into(),
+        fingerprint: "?".into(),
+        comment: String::new(),
+    };
+    let out = Command::new(prog("SSHX_KEYGEN", "ssh-keygen"))
+        .arg("-lf")
+        .arg(pubfile)
+        .output();
     if let Ok(o) = out {
         if o.status.success() {
             // "256 SHA256:abc comment text (ED25519)"
@@ -387,7 +471,11 @@ fn key_info(pubfile: &Path) -> KeyInfo {
 fn cmd_keys(mut args: Vec<String>) -> Res<i32> {
     let json = take_flag(&mut args, "--json");
     let mut pubs: Vec<PathBuf> = match fs::read_dir(ssh_dir()) {
-        Ok(rd) => rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "pub")).collect(),
+        Ok(rd) => rd
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "pub"))
+            .collect(),
         Err(_) => vec![],
     };
     pubs.sort();
@@ -395,11 +483,26 @@ fn cmd_keys(mut args: Vec<String>) -> Res<i32> {
         .iter()
         .map(|p| {
             let k = key_info(p);
-            let private = if p.with_extension("").exists() { "yes" } else { "no" };
-            vec![k.name, k.kind, k.bits, k.fingerprint, private.into(), k.comment]
+            let private = if p.with_extension("").exists() {
+                "yes"
+            } else {
+                "no"
+            };
+            vec![
+                k.name,
+                k.kind,
+                k.bits,
+                k.fingerprint,
+                private.into(),
+                k.comment,
+            ]
         })
         .collect();
-    emit(json, &["Name", "Type", "Bits", "Fingerprint", "Private", "Comment"], rows);
+    emit(
+        json,
+        &["Name", "Type", "Bits", "Fingerprint", "Private", "Comment"],
+        rows,
+    );
     Ok(0)
 }
 
@@ -413,10 +516,16 @@ fn cmd_key(mut args: Vec<String>) -> Res<i32> {
             let kind = take_val(&mut args, "--type")?.unwrap_or_else(|| "ed25519".into());
             let comment = take_val(&mut args, "--comment")?;
             let nopass = take_flag(&mut args, "--no-passphrase");
-            expect_args(&args, 1, "key new NAME [--type T] [--comment C] [--no-passphrase]")?;
+            expect_args(
+                &args,
+                1,
+                "key new NAME [--type T] [--comment C] [--no-passphrase]",
+            )?;
             valid_name(&args[0])?;
             if !["ed25519", "rsa", "ecdsa"].contains(&kind.as_str()) {
-                return Err(format!("unsupported key type '{kind}' (ed25519, rsa, ecdsa)"));
+                return Err(format!(
+                    "unsupported key type '{kind}' (ed25519, rsa, ecdsa)"
+                ));
             }
             let path = ssh_dir().join(&args[0]);
             if path.exists() || path.with_extension("pub").exists() {
@@ -426,7 +535,9 @@ fn cmd_key(mut args: Vec<String>) -> Res<i32> {
             set_mode(&ssh_dir(), 0o700);
             let comment = comment.unwrap_or_else(|| format!("{}@ish", args[0]));
             let mut c = Command::new(prog("SSHX_KEYGEN", "ssh-keygen"));
-            c.args(["-t", &kind, "-f"]).arg(&path).args(["-C", &comment]);
+            c.args(["-t", &kind, "-f"])
+                .arg(&path)
+                .args(["-C", &comment]);
             if kind == "rsa" {
                 c.args(["-b", "4096"]);
             }
@@ -445,7 +556,11 @@ fn cmd_key(mut args: Vec<String>) -> Res<i32> {
                 return Err(format!("no such key: {}", args[0]));
             }
             if !yes {
-                return Err(format!("this deletes {} and {}; repeat with --yes", p.display(), pubf.display()));
+                return Err(format!(
+                    "this deletes {} and {}; repeat with --yes",
+                    p.display(),
+                    pubf.display()
+                ));
             }
             for f in [&p, &pubf] {
                 if f.exists() {
@@ -462,7 +577,12 @@ fn cmd_key(mut args: Vec<String>) -> Res<i32> {
             if !pubf.exists() {
                 return Err(format!("no such key: {}", pubf.display()));
             }
-            run_status(Command::new(prog("SSHX_COPY_ID", "ssh-copy-id")).arg("-i").arg(&pubf).arg(&args[1]))
+            run_status(
+                Command::new(prog("SSHX_COPY_ID", "ssh-copy-id"))
+                    .arg("-i")
+                    .arg(&pubf)
+                    .arg(&args[1]),
+            )
         }
         _ => Err(format!("unknown key command '{sub}'")),
     }
@@ -505,7 +625,12 @@ fn load_tunnels() -> Vec<Tunnel> {
     text.lines()
         .filter_map(|l| {
             let f: Vec<&str> = l.split_whitespace().collect();
-            (f.len() == 4).then(|| Tunnel { name: f[0].into(), flag: f[1].into(), spec: f[2].into(), host: f[3].into() })
+            (f.len() == 4).then(|| Tunnel {
+                name: f[0].into(),
+                flag: f[1].into(),
+                spec: f[2].into(),
+                host: f[3].into(),
+            })
         })
         .collect()
 }
@@ -532,7 +657,10 @@ fn control(t: &Tunnel, op: &str) -> Res<bool> {
 }
 
 fn find_tunnel(name: &str) -> Res<Tunnel> {
-    load_tunnels().into_iter().find(|t| t.name == name).ok_or_else(|| format!("no such tunnel: {name}"))
+    load_tunnels()
+        .into_iter()
+        .find(|t| t.name == name)
+        .ok_or_else(|| format!("no such tunnel: {name}"))
 }
 
 fn cmd_tunnel(mut args: Vec<String>) -> Res<i32> {
@@ -554,7 +682,12 @@ fn cmd_tunnel(mut args: Vec<String>) -> Res<i32> {
             if t.iter().any(|x| x.name == args[0]) {
                 return Err(format!("tunnel '{}' already exists", args[0]));
             }
-            t.push(Tunnel { name: args[0].clone(), flag: args[1].clone(), spec: args[2].clone(), host: args[3].clone() });
+            t.push(Tunnel {
+                name: args[0].clone(),
+                flag: args[1].clone(),
+                spec: args[2].clone(),
+                host: args[3].clone(),
+            });
             save_tunnels(&t)?;
             println!("saved tunnel {}", args[0]);
             Ok(0)
@@ -564,7 +697,13 @@ fn cmd_tunnel(mut args: Vec<String>) -> Res<i32> {
             let mut rows = vec![];
             for t in load_tunnels() {
                 let up = socket(&t.name).exists() && control(&t, "check")?;
-                rows.push(vec![t.name, t.flag, t.spec, t.host, if up { "up" } else { "down" }.into()]);
+                rows.push(vec![
+                    t.name,
+                    t.flag,
+                    t.spec,
+                    t.host,
+                    if up { "up" } else { "down" }.into(),
+                ]);
             }
             emit(json, &["Name", "Type", "Spec", "Host", "State"], rows);
             Ok(0)
@@ -584,12 +723,24 @@ fn cmd_tunnel(mut args: Vec<String>) -> Res<i32> {
             if config_path().exists() {
                 c.arg("-F").arg(config_path());
             }
-            c.args(["-f", "-N", "-M", "-o", "ExitOnForwardFailure=yes", "-o", "BatchMode=yes", "-S"])
-                .arg(socket(&t.name))
-                .args([&t.flag, &t.spec, &t.host]);
+            c.args([
+                "-f",
+                "-N",
+                "-M",
+                "-o",
+                "ExitOnForwardFailure=yes",
+                "-o",
+                "BatchMode=yes",
+                "-S",
+            ])
+            .arg(socket(&t.name))
+            .args([&t.flag, &t.spec, &t.host]);
             let code = run_status(&mut c)?;
             if code == 0 {
-                println!("tunnel {} up ({} {} via {})", t.name, t.flag, t.spec, t.host);
+                println!(
+                    "tunnel {} up ({} {} via {})",
+                    t.name, t.flag, t.spec, t.host
+                );
             }
             Ok(code)
         }
@@ -611,7 +762,10 @@ fn cmd_tunnel(mut args: Vec<String>) -> Res<i32> {
                 let _ = control(&t, "exit");
                 let _ = fs::remove_file(socket(&t.name));
             }
-            let rest: Vec<Tunnel> = load_tunnels().into_iter().filter(|x| x.name != t.name).collect();
+            let rest: Vec<Tunnel> = load_tunnels()
+                .into_iter()
+                .filter(|x| x.name != t.name)
+                .collect();
             save_tunnels(&rest)?;
             println!("removed tunnel {}", t.name);
             Ok(0)
@@ -654,7 +808,9 @@ fn dispatch(mut args: Vec<String>) -> Res<i32> {
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--ish-manifest") {
-        println!("description: Manage SSH hosts, keys and tunnels\nversion: {VERSION}\ncommand: sshx");
+        println!(
+            "description: Manage SSH hosts, keys and tunnels\nversion: {VERSION}\ncommand: sshx"
+        );
         return ExitCode::SUCCESS;
     }
     let r = dispatch(args);

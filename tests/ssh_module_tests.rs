@@ -18,7 +18,11 @@ impl Env {
         std::fs::create_dir_all(root.join("mods")).unwrap();
         std::fs::create_dir_all(root.join("fake")).unwrap();
         std::fs::create_dir_all(root.join("ssh")).unwrap();
-        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_ish-module-ssh"), root.join("mods/ish-module-ssh")).unwrap();
+        std::os::unix::fs::symlink(
+            env!("CARGO_BIN_EXE_ish-module-ssh"),
+            root.join("mods/ish-module-ssh"),
+        )
+        .unwrap();
         let log = root.join("calls.log");
         // Fake ssh: log the call; -O check/exit work off the control socket file; -f creates it.
         script(
@@ -40,7 +44,10 @@ impl Env {
                 log = log.display()
             ),
         );
-        script(&root.join("fake/ssh-copy-id"), &format!("#!/bin/sh\necho \"copyid $*\" >> {}\n", log.display()));
+        script(
+            &root.join("fake/ssh-copy-id"),
+            &format!("#!/bin/sh\necho \"copyid $*\" >> {}\n", log.display()),
+        );
         Env { root }
     }
 
@@ -58,7 +65,11 @@ impl Env {
             .stdin(std::process::Stdio::null())
             .output()
             .unwrap();
-        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
     }
 
     fn log(&self) -> String {
@@ -80,18 +91,28 @@ fn script(p: &Path, body: &str) {
 #[test]
 fn hosts_add_list_show_remove() {
     let e = Env::new("hosts");
-    std::fs::write(e.root.join("ssh/config"), "Host *\n    ServerAliveInterval 30\n\nHost old\n    HostName old.example.com\n").unwrap();
+    std::fs::write(
+        e.root.join("ssh/config"),
+        "Host *\n    ServerAliveInterval 30\n\nHost old\n    HostName old.example.com\n",
+    )
+    .unwrap();
     let out = e.ish(
         "module load ssh\nsshx host add web web.example.com --user deploy --port 2222 --key ~/.ssh/id_web --jump bastion\n\
          sshx hosts\nsshx host show web\nsshx host add web x\nsshx host rm old\nsshx hosts --json",
     );
     assert!(out.contains("added host web"), "{out}");
-    assert!(out.contains("web.example.com") && out.contains("deploy") && out.contains("2222"), "{out}");
+    assert!(
+        out.contains("web.example.com") && out.contains("deploy") && out.contains("2222"),
+        "{out}"
+    );
     assert!(out.contains("    ProxyJump bastion"), "{out}");
     assert!(out.contains("already exists"), "{out}");
     assert!(out.contains("removed host old"), "{out}");
     let cfg = std::fs::read_to_string(e.root.join("ssh/config")).unwrap();
-    assert!(!cfg.contains("old.example.com") && cfg.contains("ServerAliveInterval 30"), "{cfg}");
+    assert!(
+        !cfg.contains("old.example.com") && cfg.contains("ServerAliveInterval 30"),
+        "{cfg}"
+    );
     assert!(e.root.join("ssh/config.ishbak").exists());
     let json = &out[out.find("[\n").unwrap()..=out.rfind(']').unwrap()];
     let v: serde_json::Value = serde_json::from_str(json).unwrap();
@@ -102,7 +123,9 @@ fn hosts_add_list_show_remove() {
 #[test]
 fn host_rejects_bad_input() {
     let e = Env::new("bad");
-    let out = e.ish("module load ssh\nsshx host add -x h\nsshx host add a b --port abc\nsshx host show nope");
+    let out = e.ish(
+        "module load ssh\nsshx host add -x h\nsshx host add a b --port abc\nsshx host show nope",
+    );
     assert!(out.contains("invalid name"), "{out}");
     assert!(out.contains("invalid port"), "{out}");
     assert!(out.contains("no such host: nope"), "{out}");
@@ -115,13 +138,22 @@ fn keys_new_list_copy_remove() {
         "module load ssh\nsshx key new work --comment me@laptop --no-passphrase\nsshx keys\nsshx key copy work web\n\
          sshx key rm work\nsshx key rm work --yes\nsshx keys",
     );
-    assert!(out.contains("SHA256:abcdef") && out.contains("ed25519") && out.contains("me@laptop"), "{out}");
+    assert!(
+        out.contains("SHA256:abcdef") && out.contains("ed25519") && out.contains("me@laptop"),
+        "{out}"
+    );
     assert!(out.contains("repeat with --yes"), "{out}");
     assert!(out.contains("removed key work"), "{out}");
     assert!(out.contains("removed key work\n(none)"), "{out}");
     let log = e.log();
-    assert!(log.contains("keygen -t ed25519 -f") && log.contains("-N"), "{log}");
-    assert!(log.contains("copyid -i") && log.contains("work.pub web"), "{log}");
+    assert!(
+        log.contains("keygen -t ed25519 -f") && log.contains("-N"),
+        "{log}"
+    );
+    assert!(
+        log.contains("copyid -i") && log.contains("work.pub web"),
+        "{log}"
+    );
 }
 
 #[test]
@@ -132,19 +164,26 @@ fn tunnels_lifecycle() {
          sshx tunnel list\nsshx tunnel up db\nsshx tunnel down db\nsshx tunnel list\nsshx tunnel rm db\nsshx tunnel list",
     );
     assert!(out.contains("saved tunnel db"), "{out}");
-    assert!(out.contains("tunnel db up (-L 5433:localhost:5432 via prod)"), "{out}");
+    assert!(
+        out.contains("tunnel db up (-L 5433:localhost:5432 via prod)"),
+        "{out}"
+    );
     assert!(out.contains("already up"), "{out}");
     assert!(out.contains("tunnel db down"), "{out}");
     assert!(out.contains("removed tunnel db\n(none)"), "{out}");
     let states: Vec<&str> = out.lines().filter(|l| l.starts_with("db ")).collect();
-    assert!(states[0].ends_with("down") && states[1].ends_with("up") && states[2].ends_with("down"), "{out}");
+    assert!(
+        states[0].ends_with("down") && states[1].ends_with("up") && states[2].ends_with("down"),
+        "{out}"
+    );
     assert!(e.log().contains("-f -N -M"), "{}", e.log());
 }
 
 #[test]
 fn connect_and_known_hosts_call_the_tools() {
     let e = Env::new("conn");
-    let out = e.ish("module load ssh\nsshx connect web uptime\nsshx known rm web.example.com\nsshx bogus");
+    let out = e
+        .ish("module load ssh\nsshx connect web uptime\nsshx known rm web.example.com\nsshx bogus");
     assert!(out.contains("unknown command 'bogus'"), "{out}");
     let log = e.log();
     assert!(log.contains("ssh web uptime"), "{log}");
