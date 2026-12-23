@@ -407,10 +407,14 @@ inner() {
     # native modules are compiled here, as root, into a directory the builder can read
     NATIVE_OUT=/tmp/ish-native; export NATIVE_OUT
     if [ "$format" != aur ]; then
+        # package the binaries built here, not the host's (another OS or a newer libc)
+        BIN_DIR=/tmp/ish-bins; mkdir -p "$BIN_DIR"
         for name in "$@"; do
-            if [ -f "$MODS/$name/main.rs" ]; then ensure_rust; build_native "$name"; fi
+            if [ -f "$MODS/$name/main.rs" ]; then
+                ensure_rust; build_native "$name"
+                install -m755 "$NATIVE_OUT/$name/module.bin" "$BIN_DIR/ish-module-$name"
+            fi
         done
-        if [ -d "$NATIVE_OUT" ]; then chmod -R a+rX "$NATIVE_OUT"; fi
     fi
     case $format in
         deb|rpm) for name in "$@"; do "build_$format" "$name" "$out"; done ;;
@@ -418,7 +422,7 @@ inner() {
             # makepkg needs a non-root user: re-run this script as 'builder' per module.
             mkdir -p "$out"; chmod 777 "$out"
             for name in "$@"; do
-                sudo -u builder env HOME=/home/builder MODULES_DIR="$mods" MODULE_BIN_DIR=/modbins ISH_MODULE_ARCH="${ISH_MODULE_ARCH:-}" ISH_MODULE_TAG="${ISH_MODULE_TAG:-}" \
+                sudo -u builder env HOME=/home/builder MODULES_DIR="$mods" MODULE_BIN_DIR="$BIN_DIR" ISH_MODULE_ARCH="${ISH_MODULE_ARCH:-}" ISH_MODULE_TAG="${ISH_MODULE_TAG:-}" \
                     ISH_MODULE_CORE_MIN="${ISH_MODULE_CORE_MIN:-}" \
                     bash "$ROOT/packaging/modules/build-modules.sh" --as-builder "$format" "$out" "$name"
             done ;;

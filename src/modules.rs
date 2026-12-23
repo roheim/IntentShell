@@ -303,7 +303,10 @@ pub fn native_manifest(path: &Path) -> Result<(Meta, Vec<String>), String> {
 }
 
 /// Like [`native_manifest`], plus `hook: EVENT`, `info: NAME` and `env: PREFIX_` lines.
-pub fn native_manifest_full(path: &Path) -> Result<(Meta, Vec<String>, Vec<String>, Vec<String>, Vec<String>), String> {
+/// Description and version, then the `command:`, `hook:`, `info:` and `env:` values.
+pub type Manifest = (Meta, Vec<String>, Vec<String>, Vec<String>, Vec<String>);
+
+pub fn native_manifest_full(path: &Path) -> Result<Manifest, String> {
     let out = std::process::Command::new(path)
         .arg("--ish-manifest")
         .stdin(std::process::Stdio::null())
@@ -497,14 +500,6 @@ pub fn load(shell: &mut Shell, spec: &str, auto: bool) -> Result<Loaded, String>
         for c in &cmds {
             shell.native_commands.insert(c.clone(), path.clone());
         }
-        shell.modules.push(ModuleState {
-            name,
-            path,
-            status: 0,
-            functions: vec![],
-            aliases: vec![],
-            commands: cmds,
-        });
         // `hook: EVENT` runs `BIN --ish-hook EVENT ARGS`; `info: NAME` runs `BIN --ish-info NAME`.
         let q = format!("'{}'", path.display().to_string().replace('\'', "'\\''"));
         let prev_owner = shell.current_module.replace(name.clone());
@@ -557,14 +552,6 @@ pub fn load(shell: &mut Shell, spec: &str, auto: bool) -> Result<Loaded, String>
         .collect();
     functions.sort();
     aliases.sort();
-    shell.modules.push(ModuleState {
-        name,
-        path,
-        status,
-        functions,
-        aliases,
-        commands: vec![],
-    });
     shell.modules.push(ModuleState { name, path, status, functions, aliases, commands: vec![], env_prefixes: vec![] });
     Ok(Loaded::Fresh(status))
 }

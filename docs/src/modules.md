@@ -330,25 +330,31 @@ command: mycmd2
 
 Each `command:` becomes a command. Typing `mycmd a b` runs `BIN mycmd a b` with
 `INTENTSHELL_HOME` and `ISH_MODULE_DIR` set, so it works in pipelines and redirections.
-Functions and builtins take precedence over module commands. `module unload` removes the
-commands; `module info NAME` lists them. Native modules do not register hooks or info
-providers yet.
+Shell variables named `NAME_*` (for module `name`) are also passed, so settings work whether or
+not they were exported. Functions and builtins take precedence over module commands.
+`module unload` removes the commands; `module info NAME` lists them.
+
+The manifest can also contain `hook: EVENT` lines and `info: NAME` lines. A hook runs
+`BIN --ish-hook EVENT ARGS...` when the event fires; an info provider runs `BIN --ish-info NAME`
+and prints `key=value` lines. A command can fire custom events (`ns:event`, never core ones) by
+appending lines `EVENT<TAB>ARG<TAB>ARG` to the file named by `ISH_EVENT_FILE`; the shell fires them
+after the command finishes (single commands, not inside a pipeline). A line starting with `!` is
+`ish` script the shell runs afterwards as the module (to `export` a variable, `hook add`, ...).
+`env: PREFIX_` lines name extra shell-variable prefixes passed to the binary (the default is the module
+name). The binary's own path is also run as given, which is how hooks and info providers call it, and
+`ISH_MODULE_BIN` holds that path.
 
 ### Bundled native modules
 
-The `postgres` ([`pgdb`](postgres.md)) and `mysql` ([`mydb`](mysql.md)) modules are native. In
-the repository a native module is a directory under `modules/` with
-
-- `main.rs`, the Rust source, built as `[[bin]] name = "ish-module-NAME"` in the root `Cargo.toml`
-  (standard library plus `serde_json` only; `modules/dbcommon/lib.rs` is shared code that the two
-  database modules include with `#[path]`);
-- `module.ish`, only the `# description:` and `# version:` header comments, which the package
-  tooling and `module list` read when no binary is installed.
+The bundled `math`, `git`, `nginx`, `apache`, `mongodb`, `postgres` and `mysql` modules are
+native. In the repository each is a directory under `modules/` with `main.rs`, the Rust source,
+built as `[[bin]] name = "ish-module-NAME"` in the root `Cargo.toml`. `modules/dbcommon/lib.rs` is
+shared code that the two database modules include with `#[path]`.
 
 `cargo build --release` produces `target/release/ish-module-NAME`; copy it to
 `NAME/module.bin` in a module directory. `./build.sh modules` does the work for packages: it
 compiles each native module (inside the container for deb, rpm and arch, so the binary matches
 that distribution's libc), and the resulting `ish-module-NAME` package is **per CPU
-architecture** (`amd64`/`x86_64`/`aarch64`) and contains just `module.ish` and `module.bin`. Tests
+architecture** (`amd64`/`x86_64`/`aarch64`) and contains `module.bin`. Tests
 for a native module run its binary (`env!("CARGO_BIN_EXE_ish-module-NAME")`) against stub programs,
 see `tests/postgres_module_tests.rs`.

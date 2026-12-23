@@ -348,10 +348,14 @@ fn cleanup_previews_then_removes_merged_branches_and_stale_locks() {
     r.git(&r.work(), &["merge", "-q", "feature/x"]);
     let lock = r.work().join(".git/refs/heads/dead.lock");
     fs::write(&lock, "").unwrap();
-    let _ = Command::new("touch")
-        .args(["-d", "2 hours ago"])
-        .arg(&lock)
-        .status();
+    // `touch -d "2 hours ago"` is GNU only and silently fails on macOS
+    let two_hours_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&lock)
+        .unwrap()
+        .set_modified(two_hours_ago)
+        .unwrap();
     let (out, code) = r.gx("gx cleanup");
     assert_eq!(code, 0, "{out}");
     assert!(
