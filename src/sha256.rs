@@ -9,6 +9,8 @@ pub fn sha256_hex(data: &[u8]) -> String {
     hex
 }
 
+// `as_chunks` would need Rust 1.88; older clippy does not know this lint.
+#[allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,

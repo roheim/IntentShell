@@ -10,6 +10,8 @@
 //! (default `$INTENTSHELL_HOME/math.vars`).
 //!
 //! Standard library only, so it builds with the rest of the crate.
+// The big-number loops index two arrays with one counter; iterators read worse here.
+#![allow(clippy::needless_range_loop)]
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -41,7 +43,11 @@ fn format_g(x: f64, p: usize) -> String {
     }
     let p = p.max(1);
     if x == 0.0 {
-        return if x.is_sign_negative() { "-0".into() } else { "0".into() };
+        return if x.is_sign_negative() {
+            "-0".into()
+        } else {
+            "0".into()
+        };
     }
     let es = format!("{:.*e}", p - 1, x);
     let (mant, exp) = es.split_once('e').unwrap();
@@ -109,7 +115,11 @@ fn atof(s: &str) -> f64 {
     if n == 0 {
         return 0.0;
     }
-    c[..sign + n].iter().collect::<String>().parse().unwrap_or(0.0)
+    c[..sign + n]
+        .iter()
+        .collect::<String>()
+        .parse()
+        .unwrap_or(0.0)
 }
 
 fn fixed(x: f64, d: usize) -> String {
@@ -208,7 +218,12 @@ struct Units {
 
 impl Units {
     fn new() -> Units {
-        let mut u = Units { uf: HashMap::new(), uc: HashMap::new(), lc: HashMap::new(), cats: vec![] };
+        let mut u = Units {
+            uf: HashMap::new(),
+            uc: HashMap::new(),
+            lc: HashMap::new(),
+            cats: vec![],
+        };
         let t: Vec<(&str, f64, &str)> = vec![
             ("length", 1.0, "m|meter|meters|metre|metres"),
             ("length", 1000.0, "km|kilometer|kilometers"),
@@ -332,10 +347,19 @@ impl Units {
         for n in ["c", "celsius", "f", "fahrenheit", "k", "kelvin"] {
             u.uc.insert(n.to_string(), "temperature".to_string());
         }
-        u.cats.push(("temperature".to_string(), "c f k".to_string()));
+        u.cats
+            .push(("temperature".to_string(), "c f k".to_string()));
         for (k, v) in [
-            ("kb", "kB"), ("mb", "MB"), ("gb", "GB"), ("tb", "TB"), ("pb", "PB"),
-            ("kib", "KiB"), ("mib", "MiB"), ("gib", "GiB"), ("tib", "TiB"), ("pib", "PiB"),
+            ("kb", "kB"),
+            ("mb", "MB"),
+            ("gb", "GB"),
+            ("tb", "TB"),
+            ("pb", "PB"),
+            ("kib", "KiB"),
+            ("mib", "MiB"),
+            ("gib", "GiB"),
+            ("tib", "TiB"),
+            ("pib", "PiB"),
         ] {
             u.lc.insert(k.to_string(), v.to_string());
         }
@@ -373,7 +397,11 @@ fn from_kelvin(x: f64, u: &str) -> f64 {
 
 fn bnorm(s: &str) -> String {
     let t = s.trim_start_matches('0');
-    if t.is_empty() { "0".into() } else { t.into() }
+    if t.is_empty() {
+        "0".into()
+    } else {
+        t.into()
+    }
 }
 
 fn bcmp(a: &str, b: &str) -> i32 {
@@ -505,7 +533,11 @@ fn bsplit(s: &str) -> R<(i32, String)> {
 }
 
 fn bsigned(sign: i32, mag: String) -> String {
-    if sign < 0 && mag != "0" { format!("-{mag}") } else { mag }
+    if sign < 0 && mag != "0" {
+        format!("-{mag}")
+    } else {
+        mag
+    }
 }
 
 // ---------------------------------------------------------------- matrices --
@@ -519,7 +551,11 @@ struct Mat {
 
 impl Mat {
     fn new(r: usize, c: usize) -> Mat {
-        Mat { r, c, d: vec![vec![0.0; c]; r] }
+        Mat {
+            r,
+            c,
+            d: vec![vec![0.0; c]; r],
+        }
     }
 }
 
@@ -562,14 +598,25 @@ fn valid_ident(s: &str) -> bool {
 
 impl Ctx {
     fn new() -> Ctx {
-        let prec = std::env::var("MATH_PREC").ok().map(|v| atof(&v)).unwrap_or(12.0);
-        let prec = if !(1.0..=17.0).contains(&prec) { 12 } else { prec as usize };
-        let deg = std::env::var("MATH_ANGLE").map(|v| v == "deg").unwrap_or(false);
+        let prec = std::env::var("MATH_PREC")
+            .ok()
+            .map(|v| atof(&v))
+            .unwrap_or(12.0);
+        let prec = if !(1.0..=17.0).contains(&prec) {
+            12
+        } else {
+            prec as usize
+        };
+        let deg = std::env::var("MATH_ANGLE")
+            .map(|v| v == "deg")
+            .unwrap_or(false);
         let vars_path = match std::env::var("MATH_VARS") {
             Ok(v) if !v.is_empty() => Some(PathBuf::from(v)),
             _ => match std::env::var("INTENTSHELL_HOME") {
                 Ok(h) if !h.is_empty() => Some(PathBuf::from(h).join("math.vars")),
-                _ => std::env::var("HOME").ok().map(|h| PathBuf::from(h).join(".intentshell").join("math.vars")),
+                _ => std::env::var("HOME")
+                    .ok()
+                    .map(|h| PathBuf::from(h).join(".intentshell").join("math.vars")),
             },
         };
         let mut c = Ctx {
@@ -608,7 +655,9 @@ impl Ctx {
     // ----- variables
     fn load_vars(&mut self) {
         let Some(p) = &self.vars_path else { return };
-        let Ok(text) = fs::read_to_string(p) else { return };
+        let Ok(text) = fs::read_to_string(p) else {
+            return;
+        };
         for line in text.lines() {
             let mut f = line.split_whitespace();
             if let (Some(k), Some(v)) = (f.next(), f.next()) {
@@ -679,7 +728,10 @@ impl Ctx {
     }
 
     fn evaluate(&mut self, text: &str) -> R<f64> {
-        let (ss, sp) = (std::mem::replace(&mut self.s, text.chars().collect()), self.p);
+        let (ss, sp) = (
+            std::mem::replace(&mut self.s, text.chars().collect()),
+            self.p,
+        );
         self.p = 0;
         let r = (|| {
             let v = self.p_expr()?;
@@ -826,7 +878,10 @@ impl Ctx {
             return Ok(atof(&tok));
         }
         if !rest.is_empty() && (rest[0].is_ascii_alphabetic() || rest[0] == '_') {
-            let n = rest.iter().take_while(|c| c.is_ascii_alphanumeric() || **c == '_').count();
+            let n = rest
+                .iter()
+                .take_while(|c| c.is_ascii_alphanumeric() || **c == '_')
+                .count();
             let name: String = rest[..n].iter().collect();
             self.p += n;
             if self.peek() == Some('(') {
@@ -860,15 +915,27 @@ impl Ctx {
     }
 
     fn toang(&self, x: f64) -> f64 {
-        if self.deg { x * PI / 180.0 } else { x }
+        if self.deg {
+            x * PI / 180.0
+        } else {
+            x
+        }
     }
     fn fromang(&self, x: f64) -> f64 {
-        if self.deg { x * 180.0 / PI } else { x }
+        if self.deg {
+            x * 180.0 / PI
+        } else {
+            x
+        }
     }
 
     fn ar(&mut self, f: &str, n: usize, lo: usize, hi: usize) -> R<()> {
         if n < lo || n > hi {
-            let want = if lo == hi { lo.to_string() } else { format!("{lo}-{hi}") };
+            let want = if lo == hi {
+                lo.to_string()
+            } else {
+                format!("{lo}-{hi}")
+            };
             return self.perr(&format!("{f}() takes {want} argument(s), got {n}"));
         }
         Ok(())
@@ -909,7 +976,11 @@ impl Ctx {
             }
             "cbrt" => {
                 arity!(1, 1);
-                Ok(if x < 0.0 { -((-x).powf(1.0 / 3.0)) } else { x.powf(1.0 / 3.0) })
+                Ok(if x < 0.0 {
+                    -((-x).powf(1.0 / 3.0))
+                } else {
+                    x.powf(1.0 / 3.0)
+                })
             }
             "root" => {
                 arity!(2, 2);
@@ -930,7 +1001,13 @@ impl Ctx {
             }
             "sign" => {
                 arity!(1, 1);
-                Ok(if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 })
+                Ok(if x > 0.0 {
+                    1.0
+                } else if x < 0.0 {
+                    -1.0
+                } else {
+                    0.0
+                })
             }
             "floor" => {
                 arity!(1, 1);
@@ -1113,7 +1190,11 @@ impl Ctx {
                     "median" => {
                         let mut t = a.to_vec();
                         sort_f(&mut t);
-                        Ok(if n % 2 == 1 { t[(n + 1) / 2 - 1] } else { (t[n / 2 - 1] + t[n / 2]) / 2.0 })
+                        Ok(if n % 2 == 1 {
+                            t[n.div_ceil(2) - 1]
+                        } else {
+                            (t[n / 2 - 1] + t[n / 2]) / 2.0
+                        })
                     }
                     _ => Ok(a.iter().sum::<f64>() / n as f64),
                 }
@@ -1177,7 +1258,11 @@ fn tobase(n: f64, b: f64) -> R<String> {
         n = (n - d) / b;
     }
     s.reverse();
-    Ok(format!("{}{}", if neg { "-" } else { "" }, s.into_iter().collect::<String>()))
+    Ok(format!(
+        "{}{}",
+        if neg { "-" } else { "" },
+        s.into_iter().collect::<String>()
+    ))
 }
 
 fn rnd(x: f64, p: f64, mode: &str) -> R<f64> {
@@ -1185,7 +1270,11 @@ fn rnd(x: f64, p: f64, mode: &str) -> R<f64> {
     let y = atof(&format!("{:.9}", x * m));
     let r = match mode {
         "half-up" | "" => {
-            if y >= 0.0 { (y + 0.5).floor() } else { -((-y + 0.5).floor()) }
+            if y >= 0.0 {
+                (y + 0.5).floor()
+            } else {
+                -((-y + 0.5).floor())
+            }
         }
         "half-even" => {
             let mut r = (y + 0.5).floor();
@@ -1197,7 +1286,11 @@ fn rnd(x: f64, p: f64, mode: &str) -> R<f64> {
         "up" | "ceil" => y.ceil(),
         "down" | "floor" => y.floor(),
         "trunc" => y.trunc(),
-        _ => return Err(format!("unknown rounding mode '{mode}' (half-up, half-even, up, down, trunc)")),
+        _ => {
+            return Err(format!(
+                "unknown rounding mode '{mode}' (half-up, half-even, up, down, trunc)"
+            ))
+        }
     };
     Ok(r / m)
 }
@@ -1227,11 +1320,24 @@ impl Args {
 
 fn parse_args(rest: &[String]) -> R<Args> {
     let vopt: [(&str, &'static str); 12] = [
-        ("-f", "--file"), ("--file", "--file"), ("-c", "--col"), ("--col", "--col"),
-        ("-d", "--delim"), ("--delim", "--delim"), ("-b", "--bins"), ("--bins", "--bins"),
-        ("--width", "--width"), ("--height", "--height"), ("--var", "--var"), ("--mode", "--mode"),
+        ("-f", "--file"),
+        ("--file", "--file"),
+        ("-c", "--col"),
+        ("--col", "--col"),
+        ("-d", "--delim"),
+        ("--delim", "--delim"),
+        ("-b", "--bins"),
+        ("--bins", "--bins"),
+        ("--width", "--width"),
+        ("--height", "--height"),
+        ("--var", "--var"),
+        ("--mode", "--mode"),
     ];
-    let mut a = Args { pos: vec![], opt: HashMap::new(), flag: vec![] };
+    let mut a = Args {
+        pos: vec![],
+        opt: HashMap::new(),
+        flag: vec![],
+    };
     let mut i = 0;
     while i < rest.len() {
         let w = rest[i].as_str();
@@ -1247,7 +1353,10 @@ fn parse_args(rest: &[String]) -> R<Args> {
             }
             i += 1;
             a.opt.insert("--per", rest[i].clone());
-        } else if let Some(f) = ["--json", "--schedule", "--list", "--clear", "--count"].iter().find(|f| **f == w) {
+        } else if let Some(f) = ["--json", "--schedule", "--list", "--clear", "--count"]
+            .iter()
+            .find(|f| **f == w)
+        {
             a.flag.push(f);
         } else {
             a.pos.push(rest[i].clone());
@@ -1279,12 +1388,12 @@ fn is_prime(n: u64) -> bool {
     if n < 4 {
         return true;
     }
-    if n % 2 == 0 || n % 3 == 0 {
+    if n.is_multiple_of(2) || n.is_multiple_of(3) {
         return false;
     }
     let mut i = 5u64;
     while i * i <= n {
-        if n % i == 0 || n % (i + 2) == 0 {
+        if n.is_multiple_of(i) || n.is_multiple_of(i + 2) {
             return false;
         }
         i += 6;
@@ -1324,7 +1433,15 @@ fn do_calc(c: &mut Ctx, args: &[String]) -> R<()> {
     }
     c.vars.insert("ans".into(), v);
     c.save_vars();
-    pr!("{}{}", if name.is_empty() { String::new() } else { format!("{name} = ") }, c.fmt(v));
+    pr!(
+        "{}{}",
+        if name.is_empty() {
+            String::new()
+        } else {
+            format!("{name} = ")
+        },
+        c.fmt(v)
+    );
     Ok(())
 }
 
@@ -1352,14 +1469,19 @@ fn getdata(c: &mut Ctx, a: &Args, from: usize) -> R<Vec<f64>> {
             if delim.is_empty() && !f.is_empty() && f[0].is_empty() {
                 f.remove(0);
             }
-            let v = f.get(col - 1).map(|s| s.trim().to_string()).unwrap_or_default();
+            let v = f
+                .get(col - 1)
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default();
             if isnum(&v) {
                 d.push(atof(&v));
             }
         }
     }
     if d.is_empty() {
-        return Err("no numbers to work with (give numbers, or --file FILE [--col N] [--delim C])".into());
+        return Err(
+            "no numbers to work with (give numbers, or --file FILE [--col N] [--delim C])".into(),
+        );
     }
     Ok(d)
 }
@@ -1453,11 +1575,19 @@ fn do_stats(c: &mut Ctx, a: &Args, what: &str) -> R<()> {
 fn do_hist(c: &mut Ctx, a: &Args) -> R<()> {
     let mut d = getdata(c, a, 1)?;
     sort_f(&mut d);
-    let mut bins = if a.o("--bins").is_empty() { 10.0 } else { atof(a.o("--bins")) };
+    let mut bins = if a.o("--bins").is_empty() {
+        10.0
+    } else {
+        atof(a.o("--bins"))
+    };
     if bins < 1.0 {
         bins = 10.0;
     }
-    let width = if a.o("--width").is_empty() { 40.0 } else { atof(a.o("--width")) };
+    let width = if a.o("--width").is_empty() {
+        40.0
+    } else {
+        atof(a.o("--width"))
+    };
     let (lo, mut hi) = (d[0], d[d.len() - 1]);
     if hi == lo {
         hi = lo + 1.0;
@@ -1474,15 +1604,15 @@ fn do_hist(c: &mut Ctx, a: &Args) -> R<()> {
         cnt[b] += 1;
     }
     let mx = *cnt.iter().max().unwrap_or(&1) as f64;
-    for b in 1..=nb {
+    for (b, &n) in cnt.iter().enumerate().take(nb + 1).skip(1) {
         let lab = format!(
             "[{}, {}{}",
             c.fmt(lo + (b as f64 - 1.0) * w),
             c.fmt(lo + b as f64 * w),
             if b == nb { "]" } else { ")" }
         );
-        let bar = "#".repeat((cnt[b] as f64 / mx * width + 0.5).trunc() as usize);
-        pr!("{} {} {}", padr(&lab, 26), padr(&bar, width as usize), cnt[b]);
+        let bar = "#".repeat((n as f64 / mx * width + 0.5).trunc() as usize);
+        pr!("{} {} {}", padr(&lab, 26), padr(&bar, width as usize), n);
     }
     Ok(())
 }
@@ -1495,7 +1625,11 @@ fn do_spark(c: &mut Ctx, a: &Args) -> R<()> {
     let line: String = d
         .iter()
         .map(|x| {
-            let idx = if hi == lo { 4 } else { ((x - lo) / (hi - lo) * 7.0 + 0.5).trunc() as usize + 1 };
+            let idx = if hi == lo {
+                4
+            } else {
+                ((x - lo) / (hi - lo) * 7.0 + 0.5).trunc() as usize + 1
+            };
             sp[idx - 1]
         })
         .collect();
@@ -1579,7 +1713,10 @@ fn do_base(c: &mut Ctx, a: &Args) -> R<()> {
         }
         v = c.frombase(a.p(1), from)?;
     } else {
-        return Err("usage: math base NUMBER [FROM] TO     e.g. math base ff 16 2, math base 0xff 10".into());
+        return Err(
+            "usage: math base NUMBER [FROM] TO     e.g. math base ff 16 2, math base 0xff 10"
+                .into(),
+        );
     }
     if !(2.0..=36.0).contains(&to) || to != to.trunc() {
         return Err("base must be 2..36".into());
@@ -1630,11 +1767,19 @@ fn human(c: &Ctx, sec: f64) -> String {
     if sec != 0.0 || out.is_empty() {
         out += &format!("{}s ", c.fmt(sec));
     }
-    format!("{}{}", if neg { "-" } else { "" }, out.trim_end_matches(' '))
+    format!(
+        "{}{}",
+        if neg { "-" } else { "" },
+        out.trim_end_matches(' ')
+    )
 }
 
 fn parse_duration(s0: &str) -> R<f64> {
-    let s: String = s0.to_lowercase().chars().filter(|c| *c != ' ' && *c != ',').collect();
+    let s: String = s0
+        .to_lowercase()
+        .chars()
+        .filter(|c| *c != ' ' && *c != ',')
+        .collect();
     let is_clock = {
         let parts: Vec<&str> = s.split(':').collect();
         let digits = |p: &str| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit());
@@ -1642,7 +1787,9 @@ fn parse_duration(s0: &str) -> R<f64> {
             Some((i, f)) => digits(i) && digits(f),
             None => digits(p),
         };
-        parts.len() > 1 && parts[..parts.len() - 1].iter().all(|p| digits(p)) && last_ok(parts[parts.len() - 1])
+        parts.len() > 1
+            && parts[..parts.len() - 1].iter().all(|p| digits(p))
+            && last_ok(parts[parts.len() - 1])
     };
     if is_clock {
         return Ok(s.split(':').fold(0.0, |t, p| t * 60.0 + atof(p)));
@@ -1651,9 +1798,33 @@ fn parse_duration(s0: &str) -> R<f64> {
         return Ok(atof(&s));
     }
     const UNITS: [&str; 27] = [
-        "milliseconds", "millisecond", "microseconds", "microsecond", "weeks", "week", "days", "day", "hours",
-        "hour", "hrs", "hr", "minutes", "minute", "mins", "min", "seconds", "second", "secs", "sec", "ms", "us",
-        "w", "d", "h", "m", "s",
+        "milliseconds",
+        "millisecond",
+        "microseconds",
+        "microsecond",
+        "weeks",
+        "week",
+        "days",
+        "day",
+        "hours",
+        "hour",
+        "hrs",
+        "hr",
+        "minutes",
+        "minute",
+        "mins",
+        "min",
+        "seconds",
+        "second",
+        "secs",
+        "sec",
+        "ms",
+        "us",
+        "w",
+        "d",
+        "h",
+        "m",
+        "s",
     ];
     let err = || format!("cannot read duration '{s0}' (try 1h30m, 2d 3h, 90, 1:30:00)");
     let mut rest: &str = &s;
@@ -1679,7 +1850,11 @@ fn parse_duration(s0: &str) -> R<f64> {
         }
         let num = atof(&rest[..end]);
         let tail = &rest[end..];
-        let unit = UNITS.iter().filter(|u| tail.starts_with(**u)).max_by_key(|u| u.len()).ok_or_else(err)?;
+        let unit = UNITS
+            .iter()
+            .filter(|u| tail.starts_with(**u))
+            .max_by_key(|u| u.len())
+            .ok_or_else(err)?;
         total += if unit.starts_with("milli") || *unit == "ms" {
             num / 1000.0
         } else if unit.starts_with("micro") || *unit == "us" {
@@ -1713,7 +1888,11 @@ fn do_round(c: &mut Ctx, a: &Args) -> R<()> {
     if a.np() < 1 {
         return Err("usage: math round X [PLACES] [--mode half-up|half-even|up|down|trunc]".into());
     }
-    let places = if a.np() >= 2 { c.evaluate(a.p(2))? } else { 0.0 };
+    let places = if a.np() >= 2 {
+        c.evaluate(a.p(2))?
+    } else {
+        0.0
+    };
     if places != places.trunc() {
         return Err("places must be a whole number".into());
     }
@@ -1767,7 +1946,10 @@ fn do_percent(c: &mut Ctx, a: &Args) -> R<()> {
     if np == 3 && (sub == "add" || sub == "sub") {
         let x = c.evaluate(a.p(2))?;
         let p = pctnum(c, a.p(3))? / 100.0;
-        pr!("{}", c.fmt(x * if sub == "add" { 1.0 + p } else { 1.0 - p }));
+        pr!(
+            "{}",
+            c.fmt(x * if sub == "add" { 1.0 + p } else { 1.0 - p })
+        );
         return Ok(());
     }
     if np == 3 && sub == "reverse" {
@@ -1803,7 +1985,11 @@ fn do_loan(c: &mut Ctx, a: &Args) -> R<()> {
     let p0 = c.evaluate(a.p(1))?;
     let rate_year = pctnum(c, a.p(2))?;
     let yrs = c.evaluate(a.p(3))?;
-    let mut m = if a.np() >= 4 { c.evaluate(a.p(4))? } else { 12.0 };
+    let mut m = if a.np() >= 4 {
+        c.evaluate(a.p(4))?
+    } else {
+        12.0
+    };
     if !a.o("--per").is_empty() {
         m = atof(a.o("--per"));
     }
@@ -1812,19 +1998,41 @@ fn do_loan(c: &mut Ctx, a: &Args) -> R<()> {
     }
     let n = (yrs * m + 0.5).trunc();
     let r = rate_year / 100.0 / m;
-    let pay = if r == 0.0 { p0 / n } else { p0 * r / (1.0 - (1.0 + r).powf(-n)) };
+    let pay = if r == 0.0 {
+        p0 / n
+    } else {
+        p0 * r / (1.0 - (1.0 + r).powf(-n))
+    };
     let total = pay * n;
     if a.has("--schedule") {
-        pr!("{}{}{}{}{}", pad("#", 5), pad("payment", 14), pad("interest", 14), pad("principal", 14), pad("balance", 16));
+        pr!(
+            "{}{}{}{}{}",
+            pad("#", 5),
+            pad("payment", 14),
+            pad("interest", 14),
+            pad("principal", 14),
+            pad("balance", 16)
+        );
         let mut bal = p0;
         for i in 1..=(n as u64) {
             let intr = bal * r;
             let prin = pay - intr;
             bal -= prin;
             if i == n as u64 || bal < 0.005 {
-                bal = if bal < 0.005 && bal > -0.005 { 0.0 } else { bal };
+                bal = if bal < 0.005 && bal > -0.005 {
+                    0.0
+                } else {
+                    bal
+                };
             }
-            pr!("{}{}{}{}{}", pad(&i.to_string(), 5), pad(&money(pay), 14), pad(&money(intr), 14), pad(&money(prin), 14), pad(&money(bal), 16));
+            pr!(
+                "{}{}{}{}{}",
+                pad(&i.to_string(), 5),
+                pad(&money(pay), 14),
+                pad(&money(intr), 14),
+                pad(&money(prin), 14),
+                pad(&money(bal), 16)
+            );
         }
         return Ok(());
     }
@@ -1842,10 +2050,18 @@ fn do_afford(c: &mut Ctx, a: &Args) -> R<()> {
     let pay = c.evaluate(a.p(1))?;
     let rate_year = pctnum(c, a.p(2))?;
     let yrs = c.evaluate(a.p(3))?;
-    let m = if a.np() >= 4 { c.evaluate(a.p(4))? } else { 12.0 };
+    let m = if a.np() >= 4 {
+        c.evaluate(a.p(4))?
+    } else {
+        12.0
+    };
     let n = (yrs * m + 0.5).trunc();
     let r = rate_year / 100.0 / m;
-    let p0 = if r == 0.0 { pay * n } else { pay * (1.0 - (1.0 + r).powf(-n)) / r };
+    let p0 = if r == 0.0 {
+        pay * n
+    } else {
+        pay * (1.0 - (1.0 + r).powf(-n)) / r
+    };
     pr!("affordable amount  {}", money(p0));
     pr!("total paid         {}", money(pay * n));
     Ok(())
@@ -1858,7 +2074,11 @@ fn do_interest(c: &mut Ctx, a: &Args) -> R<()> {
     let p0 = c.evaluate(a.p(1))?;
     let rate = pctnum(c, a.p(2))? / 100.0;
     let yrs = c.evaluate(a.p(3))?;
-    let kind = if a.np() >= 4 { a.p(4).to_lowercase() } else { "annual".into() };
+    let kind = if a.np() >= 4 {
+        a.p(4).to_lowercase()
+    } else {
+        "annual".into()
+    };
     let fv = match kind.as_str() {
         "simple" => p0 * (1.0 + rate * yrs),
         "continuous" => p0 * (rate * yrs).exp(),
@@ -1893,7 +2113,11 @@ fn do_invest(c: &mut Ctx, a: &Args) -> R<()> {
     let yrs = c.evaluate(a.p(4))?;
     let r = rate / 12.0;
     let n = (yrs * 12.0 + 0.5).trunc();
-    let fv = if r == 0.0 { p0 + mo * n } else { p0 * (1.0 + r).powf(n) + mo * ((1.0 + r).powf(n) - 1.0) / r };
+    let fv = if r == 0.0 {
+        p0 + mo * n
+    } else {
+        p0 * (1.0 + r).powf(n) + mo * ((1.0 + r).powf(n) - 1.0) / r
+    };
     let contrib = p0 + mo * n;
     pr!("final value  {}", money(fv));
     pr!("contributed  {}", money(contrib));
@@ -1905,7 +2129,11 @@ fn do_cagr(c: &mut Ctx, a: &Args) -> R<()> {
     if a.np() != 3 {
         return Err("usage: math cagr START END YEARS".into());
     }
-    let (s, e, y) = (c.evaluate(a.p(1))?, c.evaluate(a.p(2))?, c.evaluate(a.p(3))?);
+    let (s, e, y) = (
+        c.evaluate(a.p(1))?,
+        c.evaluate(a.p(2))?,
+        c.evaluate(a.p(3))?,
+    );
     if s <= 0.0 || e <= 0.0 || y <= 0.0 {
         return Err("START, END and YEARS must be positive".into());
     }
@@ -1922,7 +2150,11 @@ fn do_double(c: &mut Ctx, a: &Args) -> R<()> {
     if rate <= 0.0 {
         return Err("rate must be positive".into());
     }
-    pr!("{} years to double  (rule of 72: {})", c.fmt(2f64.ln() / (1.0 + rate / 100.0).ln()), c.fmt(72.0 / rate));
+    pr!(
+        "{} years to double  (rule of 72: {})",
+        c.fmt(2f64.ln() / (1.0 + rate / 100.0).ln()),
+        c.fmt(72.0 / rate)
+    );
     Ok(())
 }
 
@@ -1947,7 +2179,10 @@ fn do_primes(c: &mut Ctx, a: &Args) -> R<()> {
     let (lo, hi) = if a.np() == 1 {
         (2u64, needint(c, a.p(1), 0.0)? as u64)
     } else {
-        (needint(c, a.p(1), 0.0)? as u64, needint(c, a.p(2), 0.0)? as u64)
+        (
+            needint(c, a.p(1), 0.0)? as u64,
+            needint(c, a.p(2), 0.0)? as u64,
+        )
     };
     if hi > 5_000_000 {
         return Err("primes limit is 5000000 (use isprime / factor for single numbers)".into());
@@ -1989,7 +2224,10 @@ fn do_primes(c: &mut Ctx, a: &Args) -> R<()> {
 
 fn do_nextprime(c: &mut Ctx, a: &Args, dir: i64) -> R<()> {
     if a.np() != 1 {
-        return Err(format!("usage: math {} N", if dir > 0 { "nextprime" } else { "prevprime" }));
+        return Err(format!(
+            "usage: math {} N",
+            if dir > 0 { "nextprime" } else { "prevprime" }
+        ));
     }
     let mut n = needint(c, a.p(1), 0.0)? as i64 + dir;
     while n >= 2 && !is_prime(n as u64) {
@@ -2016,12 +2254,16 @@ fn do_factor(c: &mut Ctx, a: &Args) -> R<()> {
     let mut p = 2u64;
     while p * p <= n {
         let mut e = 0;
-        while n % p == 0 {
+        while n.is_multiple_of(p) {
             n /= p;
             e += 1;
         }
         if e > 0 {
-            out.push(if e > 1 { format!("{p}^{e}") } else { p.to_string() });
+            out.push(if e > 1 {
+                format!("{p}^{e}")
+            } else {
+                p.to_string()
+            });
         }
         p += if p == 2 { 1 } else { 2 };
     }
@@ -2058,7 +2300,7 @@ fn do_divisors(c: &mut Ctx, a: &Args) -> R<()> {
     let mut d: Vec<u64> = vec![];
     let mut i = 1u64;
     while i * i <= n {
-        if n % i == 0 {
+        if n.is_multiple_of(i) {
             d.push(i);
             if i * i != n {
                 d.push(n / i);
@@ -2067,8 +2309,15 @@ fn do_divisors(c: &mut Ctx, a: &Args) -> R<()> {
         i += 1;
     }
     d.sort_unstable();
-    pr!("{}", d.iter().map(u64::to_string).collect::<Vec<_>>().join(" "));
-    pr!("({} divisors, sum {})", d.len(), c.fmt(d.iter().sum::<u64>() as f64));
+    pr!(
+        "{}",
+        d.iter().map(u64::to_string).collect::<Vec<_>>().join(" ")
+    );
+    pr!(
+        "({} divisors, sum {})",
+        d.len(),
+        c.fmt(d.iter().sum::<u64>() as f64)
+    );
     Ok(())
 }
 
@@ -2138,7 +2387,10 @@ fn do_big(c: &mut Ctx, a: &Args) -> R<()> {
             return Err("exponent too large".into());
         }
         let r = bpow(&ma, e as u64)?;
-        pr!("{}", bsigned(if sa < 0 && (e as u64) % 2 == 1 { -1 } else { 1 }, r));
+        pr!(
+            "{}",
+            bsigned(if sa < 0 && (e as u64) % 2 == 1 { -1 } else { 1 }, r)
+        );
         return Ok(());
     }
     let (mut sb, mb) = bsplit(a.p(3))?;
@@ -2159,7 +2411,13 @@ fn do_big(c: &mut Ctx, a: &Args) -> R<()> {
         "div" => pr!("{}", bsigned(sa * sb, bdivmod(&ma, &mb)?.0)),
         "mod" => pr!("{}", bsigned(sa, bdivmod(&ma, &mb)?.1)),
         "cmp" => {
-            let r = if sa == sb { sa * bcmp(&ma, &mb) } else if ma == "0" && mb == "0" { 0 } else { sa };
+            let r = if sa == sb {
+                sa * bcmp(&ma, &mb)
+            } else if ma == "0" && mb == "0" {
+                0
+            } else {
+                sa
+            };
             pr!("{r}");
         }
         "gcd" => {
@@ -2203,7 +2461,7 @@ fn do_big(c: &mut Ctx, a: &Args) -> R<()> {
 
 fn mparse(c: &mut Ctx, s: &str) -> R<Mat> {
     let mut m = Mat::default();
-    for row in s.split(|ch| ch == ';' || ch == '|') {
+    for row in s.split([';', '|']) {
         let t = row.trim_matches(|ch| ch == ' ' || ch == '\t');
         if t.is_empty() {
             continue;
@@ -2230,15 +2488,30 @@ fn mparse(c: &mut Ctx, s: &str) -> R<Mat> {
 
 fn mprint(c: &Ctx, m: &Mat) {
     let cell = |x: f64| c.fmt(clean(x));
-    let w = m.d.iter().flatten().map(|x| cell(*x).chars().count()).max().unwrap_or(1).max(1);
+    let w =
+        m.d.iter()
+            .flatten()
+            .map(|x| cell(*x).chars().count())
+            .max()
+            .unwrap_or(1)
+            .max(1);
     for row in &m.d {
-        pr!("{}", row.iter().map(|x| pad(&cell(*x), w)).collect::<Vec<_>>().join("  "));
+        pr!(
+            "{}",
+            row.iter()
+                .map(|x| pad(&cell(*x), w))
+                .collect::<Vec<_>>()
+                .join("  ")
+        );
     }
 }
 
 fn mmul(a: &Mat, b: &Mat) -> R<Mat> {
     if a.c != b.r {
-        return Err(format!("cannot multiply a {}x{} matrix by a {}x{} matrix", a.r, a.c, b.r, b.c));
+        return Err(format!(
+            "cannot multiply a {}x{} matrix by a {}x{} matrix",
+            a.r, a.c, b.r, b.c
+        ));
     }
     let mut r = Mat::new(a.r, b.c);
     for i in 0..a.r {
@@ -2375,12 +2648,19 @@ fn do_matrix(c: &mut Ctx, a: &Args) -> R<()> {
         }
         "solve" => {
             if a.np() != 3 {
-                return Err("usage: math matrix solve \"A\" \"b\"      e.g. solve \"2 1;1 3\" \"5;10\"".into());
+                return Err(
+                    "usage: math matrix solve \"A\" \"b\"      e.g. solve \"2 1;1 3\" \"5;10\""
+                        .into(),
+                );
             }
             let mut b = mparse(c, a.p(3))?;
             if b.c != 1 && b.r == 1 {
                 let col: Vec<Vec<f64>> = b.d[0].iter().map(|x| vec![*x]).collect();
-                b = Mat { r: col.len(), c: 1, d: col };
+                b = Mat {
+                    r: col.len(),
+                    c: 1,
+                    d: col,
+                };
             }
             let n = m.r;
             if m.c != n {
@@ -2455,7 +2735,11 @@ impl Ctx {
     }
 
     fn setup_fn(&mut self, a: &Args, s: &str) {
-        self.var = if a.o("--var").is_empty() { "x".into() } else { a.o("--var").to_string() };
+        self.var = if a.o("--var").is_empty() {
+            "x".into()
+        } else {
+            a.o("--var").to_string()
+        };
         let ch: Vec<char> = s.chars().collect();
         let mut found = None;
         for i in 0..ch.len().saturating_sub(2) {
@@ -2465,7 +2749,11 @@ impl Ctx {
             }
         }
         self.fexpr = match found {
-            Some(eq) => format!("({}) - ({})", ch[..eq].iter().collect::<String>(), ch[eq + 1..].iter().collect::<String>()),
+            Some(eq) => format!(
+                "({}) - ({})",
+                ch[..eq].iter().collect::<String>(),
+                ch[eq + 1..].iter().collect::<String>()
+            ),
             None => s.to_string(),
         };
     }
@@ -2476,7 +2764,11 @@ fn do_solve(c: &mut Ctx, a: &Args) -> R<()> {
         return Err("usage: math solve \"x^2 - 4 = 0\" [LOW HIGH]   (searches LOW..HIGH, default -100..100)".into());
     }
     c.setup_fn(a, a.p(1));
-    let (lo, hi) = if a.np() >= 3 { (c.evaluate(a.p(2))?, c.evaluate(a.p(3))?) } else { (-100.0, 100.0) };
+    let (lo, hi) = if a.np() >= 3 {
+        (c.evaluate(a.p(2))?, c.evaluate(a.p(3))?)
+    } else {
+        (-100.0, 100.0)
+    };
     if hi <= lo {
         return Err("HIGH must be larger than LOW".into());
     }
@@ -2517,7 +2809,13 @@ fn do_solve(c: &mut Ctx, a: &Args) -> R<()> {
             }
             // tangent roots: |f| has a local minimum that is (nearly) zero
             if let Some((x2, f2)) = prev {
-                if i >= 2 && v0.abs() < v1.abs() && v0.abs() <= f2.abs() && v0 * v1 > 0.0 && v0 * f2 > 0.0 && v0 != 0.0 {
+                if i >= 2
+                    && v0.abs() < v1.abs()
+                    && v0.abs() <= f2.abs()
+                    && v0 * v1 > 0.0
+                    && v0 * f2 > 0.0
+                    && v0 != 0.0
+                {
                     let (mut a_, mut b_) = (x2, x1);
                     for _ in 0..200 {
                         let g = a_ + (b_ - a_) / 3.0;
@@ -2535,10 +2833,7 @@ fn do_solve(c: &mut Ctx, a: &Args) -> R<()> {
                 }
             }
         }
-        prev = match f0 {
-            Some(v) => Some((x0, v)),
-            None => None,
-        };
+        prev = f0.map(|v| (x0, v));
         x0 = x1;
         f0 = f1;
     }
@@ -2560,7 +2855,11 @@ fn do_quad(c: &mut Ctx, a: &Args) -> R<()> {
     if a.np() != 3 {
         return Err("usage: math quad A B C        (solves A x^2 + B x + C = 0)".into());
     }
-    let (qa, qb, qc) = (c.evaluate(a.p(1))?, c.evaluate(a.p(2))?, c.evaluate(a.p(3))?);
+    let (qa, qb, qc) = (
+        c.evaluate(a.p(1))?,
+        c.evaluate(a.p(2))?,
+        c.evaluate(a.p(3))?,
+    );
     if qa == 0.0 {
         if qb == 0.0 {
             return Err("not an equation (A and B are both zero)".into());
@@ -2585,7 +2884,9 @@ fn do_quad(c: &mut Ctx, a: &Args) -> R<()> {
 
 fn do_deriv(c: &mut Ctx, a: &Args) -> R<()> {
     if a.np() != 2 {
-        return Err("usage: math deriv \"EXPR\" AT        (variable x; --var NAME to change)".into());
+        return Err(
+            "usage: math deriv \"EXPR\" AT        (variable x; --var NAME to change)".into(),
+        );
     }
     c.setup_fn(a, a.p(1));
     let x = c.evaluate(a.p(2))?;
@@ -2598,7 +2899,9 @@ fn do_deriv(c: &mut Ctx, a: &Args) -> R<()> {
 
 fn do_integral(c: &mut Ctx, a: &Args) -> R<()> {
     if a.np() != 3 {
-        return Err("usage: math integral \"EXPR\" A B        (variable x; --var NAME to change)".into());
+        return Err(
+            "usage: math integral \"EXPR\" A B        (variable x; --var NAME to change)".into(),
+        );
     }
     c.setup_fn(a, a.p(1));
     let (lo, hi) = (c.evaluate(a.p(2))?, c.evaluate(a.p(3))?);
@@ -2618,7 +2921,11 @@ fn do_table(c: &mut Ctx, a: &Args) -> R<()> {
     }
     c.setup_fn(a, a.p(1));
     let (lo, hi) = (c.evaluate(a.p(2))?, c.evaluate(a.p(3))?);
-    let st = if a.np() >= 4 { c.evaluate(a.p(4))? } else { 1.0 };
+    let st = if a.np() >= 4 {
+        c.evaluate(a.p(4))?
+    } else {
+        1.0
+    };
     if st <= 0.0 {
         return Err("STEP must be positive".into());
     }
@@ -2626,7 +2933,11 @@ fn do_table(c: &mut Ctx, a: &Args) -> R<()> {
     let mut x = lo;
     while x <= hi + st * 1e-9 {
         let y = c.fx(x)?;
-        pr!("{}-> {}", padr(&format!("{} = {}", c.var, c.fmt(x)), 18), c.fmt(y));
+        pr!(
+            "{}-> {}",
+            padr(&format!("{} = {}", c.var, c.fmt(x)), 18),
+            c.fmt(y)
+        );
         n += 1.0;
         x = lo + n * st;
     }
@@ -2638,18 +2949,32 @@ fn do_plot(c: &mut Ctx, a: &Args) -> R<()> {
         return Err("usage: math plot \"EXPR\" [LOW HIGH] [--width 60] [--height 20]".into());
     }
     c.setup_fn(a, a.p(1));
-    let (lo, hi) = if a.np() >= 3 { (c.evaluate(a.p(2))?, c.evaluate(a.p(3))?) } else { (-10.0, 10.0) };
+    let (lo, hi) = if a.np() >= 3 {
+        (c.evaluate(a.p(2))?, c.evaluate(a.p(3))?)
+    } else {
+        (-10.0, 10.0)
+    };
     if hi <= lo {
         return Err("HIGH must be larger than LOW".into());
     }
-    let w = if a.o("--width").is_empty() { 60.0 } else { atof(a.o("--width")) }.max(10.0) as usize;
-    let h = if a.o("--height").is_empty() { 20.0 } else { atof(a.o("--height")) }.max(5.0) as usize;
+    let w = if a.o("--width").is_empty() {
+        60.0
+    } else {
+        atof(a.o("--width"))
+    }
+    .max(10.0) as usize;
+    let h = if a.o("--height").is_empty() {
+        20.0
+    } else {
+        atof(a.o("--height"))
+    }
+    .max(5.0) as usize;
     c.fx(lo)?;
     let mut ys: Vec<Option<f64>> = vec![];
     let (mut ymin, mut ymax, mut have) = (0.0f64, 0.0f64, false);
     for col in 0..w {
         let x = lo + (hi - lo) * col as f64 / (w as f64 - 1.0);
-        let y = c.fx(x).ok().filter(|y| y == y && y.abs() < 1e15);
+        let y = c.fx(x).ok().filter(|y| y.abs() < 1e15);
         if let Some(y) = y {
             if !have {
                 ymin = y;
@@ -2669,12 +2994,18 @@ fn do_plot(c: &mut Ctx, a: &Args) -> R<()> {
         ymin -= 1.0;
     }
     let mut g = vec![vec![' '; w]; h];
-    let zr = if ymin <= 0.0 && ymax >= 0.0 { (ymax / (ymax - ymin) * (h as f64 - 1.0) + 0.5).trunc() as usize + 1 } else { 0 };
-    let zc = if lo <= 0.0 && hi >= 0.0 { ((0.0 - lo) / (hi - lo) * (w as f64 - 1.0) + 0.5).trunc() as usize + 1 } else { 0 };
+    let zr = if ymin <= 0.0 && ymax >= 0.0 {
+        (ymax / (ymax - ymin) * (h as f64 - 1.0) + 0.5).trunc() as usize + 1
+    } else {
+        0
+    };
+    let zc = if lo <= 0.0 && hi >= 0.0 {
+        ((0.0 - lo) / (hi - lo) * (w as f64 - 1.0) + 0.5).trunc() as usize + 1
+    } else {
+        0
+    };
     if zr > 0 {
-        for col in 0..w {
-            g[zr - 1][col] = '-';
-        }
+        g[zr - 1][..w].fill('-');
     }
     if zc > 0 {
         for row in g.iter_mut() {
@@ -2699,7 +3030,12 @@ fn do_plot(c: &mut Ctx, a: &Args) -> R<()> {
         };
         pr!("{} {}", pad(&lab, 10), row.iter().collect::<String>());
     }
-    pr!("{} {}{}", pad("", 10), padr(&c.fmt(lo), w / 2), pad(&c.fmt(hi), w - w / 2));
+    pr!(
+        "{} {}{}",
+        pad("", 10),
+        padr(&c.fmt(lo), w / 2),
+        pad(&c.fmt(hi), w - w / 2)
+    );
     Ok(())
 }
 
@@ -2791,11 +3127,11 @@ fn run(c: &mut Ctx, args: &[String]) -> R<()> {
     match cmd {
         "set" => do_set(c, &a),
         "vars" => do_vars(c, &a),
-        "unset" => {
-            do_unset(c, &a)
-        }
+        "unset" => do_unset(c, &a),
         "stats" => do_stats(c, &a, ""),
-        "sum" | "mean" | "median" | "min" | "max" | "count" | "range" | "mode" => do_stats(c, &a, cmd),
+        "sum" | "mean" | "median" | "min" | "max" | "count" | "range" | "mode" => {
+            do_stats(c, &a, cmd)
+        }
         "avg" | "average" => do_stats(c, &a, "mean"),
         "var" | "variance" => do_stats(c, &a, "var"),
         "pvar" => do_stats(c, &a, "pvar"),
@@ -2838,7 +3174,11 @@ fn run(c: &mut Ctx, args: &[String]) -> R<()> {
         "divisors" => do_divisors(c, &a),
         "totient" | "phi" => do_totient(c, &a),
         "fib" => {
-            let b = Args { pos: vec!["fib".into(), a.p(1).to_string()], opt: HashMap::new(), flag: vec![] };
+            let b = Args {
+                pos: vec!["fib".into(), a.p(1).to_string()],
+                opt: HashMap::new(),
+                flag: vec![],
+            };
             do_big(c, &b)
         }
         "big" => do_big(c, &a),
@@ -2863,7 +3203,11 @@ fn main() {
         return;
     }
     // Invoked by the shell as `BIN COMMAND ARGS...`; `calc ARGS` is `math calc ARGS`.
-    let invoked = if argv.is_empty() { "math".to_string() } else { argv.remove(0) };
+    let invoked = if argv.is_empty() {
+        "math".to_string()
+    } else {
+        argv.remove(0)
+    };
     if invoked == "calc" {
         argv.insert(0, "calc".into());
     }

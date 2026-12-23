@@ -46,7 +46,11 @@ fn module_dir(spec: &Embedded) -> PathBuf {
     }
     let dir = std::env::temp_dir().join(format!("ish-module-{}-{h:x}", spec.name));
     if !dir.is_dir() {
-        let tmp = std::env::temp_dir().join(format!("ish-module-{}-{h:x}.{}", spec.name, std::process::id()));
+        let tmp = std::env::temp_dir().join(format!(
+            "ish-module-{}-{h:x}.{}",
+            spec.name,
+            std::process::id()
+        ));
         if fs::create_dir_all(&tmp).is_ok() {
             for (n, c) in spec.files {
                 let _ = fs::write(tmp.join(n), c);
@@ -66,8 +70,12 @@ fn make_shell(spec: &Embedded) -> Shell {
     if let Ok(f) = std::env::var("ISH_EVENT_FILE") {
         shell.event_sink = Some(PathBuf::from(f));
     }
-    shell.vars.insert("MODULE_DIR".into(), module_dir(spec).display().to_string());
-    shell.vars.insert("MODULE_NAME".into(), spec.name.to_string());
+    shell
+        .vars
+        .insert("MODULE_DIR".into(), module_dir(spec).display().to_string());
+    shell
+        .vars
+        .insert("MODULE_NAME".into(), spec.name.to_string());
     shell
 }
 
@@ -93,7 +101,9 @@ pub fn run(spec: &Embedded) -> i32 {
         }
         Some("--ish-info") => {
             let provider = argv.get(1).cloned().unwrap_or_default();
-            let Some((_, f)) = spec.info.iter().find(|(p, _)| *p == provider) else { return 2 };
+            let Some((_, f)) = spec.info.iter().find(|(p, _)| *p == provider) else {
+                return 2;
+            };
             let mut shell = make_shell(spec);
             eval_script(&mut shell, spec.script);
             shell.return_signal = None;
@@ -106,13 +116,19 @@ pub fn run(spec: &Embedded) -> i32 {
     }
     // Invoked by the shell as `BIN COMMAND ARGS...`.
     let Some(cmd) = argv.first() else {
-        eprintln!("ish-module-{}: not meant to be run directly; load it with `module load`", spec.name);
+        eprintln!(
+            "ish-module-{}: not meant to be run directly; load it with `module load`",
+            spec.name
+        );
         return 2;
     };
     let mut shell = make_shell(spec);
     eval_script(&mut shell, spec.script);
     shell.return_signal = None;
-    let line = std::iter::once(cmd.clone()).chain(argv[1..].iter().map(|a| quote(a))).collect::<Vec<_>>().join(" ");
+    let line = std::iter::once(cmd.clone())
+        .chain(argv[1..].iter().map(|a| quote(a)))
+        .collect::<Vec<_>>()
+        .join(" ");
     let code = eval_script(&mut shell, &line);
     crate::ioctx::flush();
     shell.should_exit.unwrap_or(code)

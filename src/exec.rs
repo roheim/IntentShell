@@ -348,22 +348,36 @@ fn native_rewrite(
         Some(bin) => {
             let mut v = vec![bin.display().to_string(), args[0].clone()];
             v.extend_from_slice(&args[1..]);
-            (bin.clone(), v, shell.modules.iter().find(|m| m.commands.contains(&args[0])))
+            (
+                bin.clone(),
+                v,
+                shell.modules.iter().find(|m| m.commands.contains(&args[0])),
+            )
         }
         None => {
-            let m = shell.modules.iter().find(|m| crate::modules::is_native(&m.path) && m.path.display().to_string() == args[0])?;
+            let m = shell.modules.iter().find(|m| {
+                crate::modules::is_native(&m.path) && m.path.display().to_string() == args[0]
+            })?;
             (m.path.clone(), args.to_vec(), Some(m))
         }
     };
     let mut nassigns = assigns.to_vec();
-    nassigns.push(("INTENTSHELL_HOME".to_string(), shell.intentshell_home.display().to_string()));
+    nassigns.push((
+        "INTENTSHELL_HOME".to_string(),
+        shell.intentshell_home.display().to_string(),
+    ));
     // Settings: shell variables named MODULE_* (e.g. MATH_PREC for module `math`)
     // reach the module even when they were not exported.
     if let Some(m) = module {
-        let mut prefixes = vec![format!("{}_", m.name.to_uppercase().replace(['-', '.'], "_"))];
+        let mut prefixes = vec![format!(
+            "{}_",
+            m.name.to_uppercase().replace(['-', '.'], "_")
+        )];
         prefixes.extend(m.env_prefixes.iter().cloned());
         for (k, v) in &shell.vars {
-            if prefixes.iter().any(|p| k.starts_with(p.as_str())) && !nassigns.iter().any(|(n, _)| n == k) {
+            if prefixes.iter().any(|p| k.starts_with(p.as_str()))
+                && !nassigns.iter().any(|(n, _)| n == k)
+            {
                 nassigns.push((k.clone(), v.clone()));
             }
         }

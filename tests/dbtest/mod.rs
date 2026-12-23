@@ -63,7 +63,11 @@ impl Run {
 /// Run `bin` with `args` and `env`, in an otherwise clean environment.
 pub fn run(bin: &str, args: &[&str], env: &[(&str, String)], stdin: Option<&str>) -> Run {
     let mut c = Command::new(bin);
-    c.args(args).env_clear().env("PATH", "/usr/bin:/bin").env("HOME", std::env::temp_dir()).env("NO_COLOR", "1");
+    c.args(args)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", std::env::temp_dir())
+        .env("NO_COLOR", "1");
     for (k, v) in env {
         c.env(k, v);
     }
@@ -77,7 +81,11 @@ pub fn run(bin: &str, args: &[&str], env: &[(&str, String)], stdin: Option<&str>
         child.stdin.take().unwrap().write_all(s.as_bytes()).unwrap();
     }
     let o = child.wait_with_output().unwrap();
-    Run { code: o.status.code().unwrap_or(-1), out: String::from_utf8_lossy(&o.stdout).to_string(), err: String::from_utf8_lossy(&o.stderr).to_string() }
+    Run {
+        code: o.status.code().unwrap_or(-1),
+        out: String::from_utf8_lossy(&o.stdout).to_string(),
+        err: String::from_utf8_lossy(&o.stderr).to_string(),
+    }
 }
 
 pub fn exists(p: &Path) -> bool {

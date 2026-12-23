@@ -44,7 +44,14 @@ fn setup(tag: &str) -> PathBuf {
             c = calls.display()
         ),
     );
-    stub(&d, "journalctl", &format!("echo \"journalctl $*\" >> {c}\necho logline", c = calls.display()));
+    stub(
+        &d,
+        "journalctl",
+        &format!(
+            "echo \"journalctl $*\" >> {c}\necho logline",
+            c = calls.display()
+        ),
+    );
     stub(
         &d,
         "launchctl",
@@ -54,7 +61,14 @@ fn setup(tag: &str) -> PathBuf {
         ),
     );
     stub(&d, "id", "echo 501");
-    stub(&d, "log", &format!("echo \"log $*\" >> {c}\necho l1\necho l2\necho l3", c = calls.display()));
+    stub(
+        &d,
+        "log",
+        &format!(
+            "echo \"log $*\" >> {c}\necho l1\necho l2\necho l3",
+            c = calls.display()
+        ),
+    );
     d
 }
 
@@ -73,7 +87,11 @@ fn ish(d: &Path, backend: &str, script: &str) -> String {
         .stdin(std::process::Stdio::null())
         .output()
         .unwrap();
-    format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
 }
 
 fn calls(d: &Path) -> String {
@@ -83,9 +101,16 @@ fn calls(d: &Path) -> String {
 #[test]
 fn systemd_failed_list_json_and_pipeline() {
     let d = setup("sd1");
-    let out = ish(&d, "systemd", "module load services\nsvc failed\nsvc failed --json | cat\nsvc --running");
+    let out = ish(
+        &d,
+        "systemd",
+        "module load services\nsvc failed\nsvc failed --json | cat\nsvc --running",
+    );
     let _ = std::fs::remove_dir_all(&d);
-    assert!(out.contains("foo.service") && out.contains("bar.service"), "{out}");
+    assert!(
+        out.contains("foo.service") && out.contains("bar.service"),
+        "{out}"
+    );
     assert!(out.contains("\"name\":\"foo.service\""), "{out}");
     assert!(out.contains("ssh.service"), "{out}");
 }
@@ -97,9 +122,15 @@ fn systemd_logs_and_restart() {
     let c = calls(&d);
     let _ = std::fs::remove_dir_all(&d);
     assert!(out.contains("logline"), "{out}");
-    assert!(c.contains("journalctl --no-pager -u nginx.service -n 5 --since today"), "{c}");
+    assert!(
+        c.contains("journalctl --no-pager -u nginx.service -n 5 --since today"),
+        "{c}"
+    );
     assert!(c.contains("systemctl restart nginx.service"), "{c}");
-    assert!(c.contains("systemctl restart foo.service") && c.contains("systemctl restart bar.service"), "{c}");
+    assert!(
+        c.contains("systemctl restart foo.service") && c.contains("systemctl restart bar.service"),
+        "{c}"
+    );
     assert!(c.contains("systemctl --user stop x.service"), "{c}");
 }
 
@@ -109,11 +140,23 @@ fn launchd_failed_restart_and_logs() {
     let out = ish(&d, "launchd", "module load services\nsvc failed\nsvc restart broken\nsvc logs web -n 2\nsvc stop --system web");
     let c = calls(&d);
     let _ = std::fs::remove_dir_all(&d);
-    assert!(out.contains("com.example.broken") && !out.contains("no failed"), "{out}");
-    assert!(c.contains("launchctl kickstart -k gui/501/com.example.broken"), "{c}");
+    assert!(
+        out.contains("com.example.broken") && !out.contains("no failed"),
+        "{out}"
+    );
+    assert!(
+        c.contains("launchctl kickstart -k gui/501/com.example.broken"),
+        "{c}"
+    );
     assert!(c.contains("--predicate process == \"web\""), "{c}");
-    assert!(out.contains("l2") && out.contains("l3") && !out.contains("l1"), "{out}");
-    assert!(c.contains("launchctl kill SIGTERM system/com.example.web"), "{c}");
+    assert!(
+        out.contains("l2") && out.contains("l3") && !out.contains("l1"),
+        "{out}"
+    );
+    assert!(
+        c.contains("launchctl kill SIGTERM system/com.example.web"),
+        "{c}"
+    );
 }
 
 #[test]

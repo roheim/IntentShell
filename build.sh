@@ -68,7 +68,7 @@ can_run() {
                 command -v lipo >/dev/null 2>&1 || { echo "lipo not found (install Xcode command line tools)"; return 1; }
             fi ;;
         modules-*)
-            [ -n "$(ls "$ROOT"/modules/*/module.ish 2>/dev/null)" ] || { echo "no modules under modules/"; return 1; }
+            [ -n "$(ls -d "$ROOT"/modules/*/module.ish "$ROOT"/modules/*/main.rs 2>/dev/null)" ] || { echo "no modules under modules/"; return 1; }
             case $1 in modules-macos)
                 if [ -n "$(ls "$ROOT"/modules/*/main.rs 2>/dev/null)" ]; then command -v cargo >/dev/null 2>&1 || { echo "cargo not found (native modules need Rust: https://rustup.rs)"; return 1; }; fi ;;
             *)

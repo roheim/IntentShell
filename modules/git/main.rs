@@ -35,7 +35,10 @@ fn err(msg: &str) {
 }
 
 fn env_num(name: &str, default: u64) -> u64 {
-    std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).unwrap_or(default)
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(default)
 }
 
 // ---------------------------------------------------------------- git calls --
@@ -48,11 +51,19 @@ fn base_cmd(args: &[&str]) -> Command {
 
 /// stdout of a successful git call, trailing newlines removed (like `$(...)`).
 fn out(args: &[&str]) -> Option<String> {
-    let o = base_cmd(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    let o = base_cmd(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
     if !o.status.success() {
         return None;
     }
-    Some(String::from_utf8_lossy(&o.stdout).trim_end_matches('\n').to_string())
+    Some(
+        String::from_utf8_lossy(&o.stdout)
+            .trim_end_matches('\n')
+            .to_string(),
+    )
 }
 
 /// stdout whatever the status.
@@ -61,36 +72,68 @@ fn out_s(args: &[&str]) -> String {
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim_end_matches('\n').to_string())
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim_end_matches('\n')
+                .to_string()
+        })
         .unwrap_or_default()
 }
 
 fn ok(args: &[&str]) -> bool {
-    base_cmd(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+    base_cmd(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
 }
 
 /// Run with the terminal's stdio; returns the exit status.
 fn run(args: &[&str]) -> i32 {
-    base_cmd(args).status().map(|s| s.code().unwrap_or(1)).unwrap_or(127)
+    base_cmd(args)
+        .status()
+        .map(|s| s.code().unwrap_or(1))
+        .unwrap_or(127)
 }
 
 fn run_quiet(args: &[&str]) -> i32 {
-    base_cmd(args).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.code().unwrap_or(1)).unwrap_or(127)
+    base_cmd(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.code().unwrap_or(1))
+        .unwrap_or(127)
 }
 
 fn lines(s: &str) -> Vec<String> {
-    s.lines().filter(|l| !l.is_empty()).map(str::to_string).collect()
+    s.lines()
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 fn count_lines(s: &str) -> usize {
-    if s.is_empty() { 0 } else { s.lines().count() }
+    if s.is_empty() {
+        0
+    } else {
+        s.lines().count()
+    }
 }
 
 /// Ask the shell to fire a custom event after this command ends.
 fn event(name: &str, args: &[&str]) {
     if let Ok(f) = std::env::var("ISH_EVENT_FILE") {
         if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(f) {
-            let _ = writeln!(file, "{}", std::iter::once(name).chain(args.iter().copied()).collect::<Vec<_>>().join("\t"));
+            let _ = writeln!(
+                file,
+                "{}",
+                std::iter::once(name)
+                    .chain(args.iter().copied())
+                    .collect::<Vec<_>>()
+                    .join("\t")
+            );
         }
     }
 }
@@ -131,7 +174,10 @@ impl Gx {
             keep_backups: env_num("GX_KEEP_BACKUPS", 30),
             stash_days: env_num("GX_STASH_DAYS", 30),
             big_repo_mb: env_num("GX_BIG_REPO_MB", 500),
-            protected: std::env::var("GX_PROTECTED").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "main master".into()),
+            protected: std::env::var("GX_PROTECTED")
+                .ok()
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| "main master".into()),
         }
     }
 }
@@ -194,7 +240,12 @@ fn base() -> String {
         return b;
     }
     for c in ["main", "master", "trunk", "develop"] {
-        if ok(&["show-ref", "--verify", "--quiet", &format!("refs/heads/{c}")]) {
+        if ok(&[
+            "show-ref",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{c}"),
+        ]) {
             return c.into();
         }
     }
@@ -208,7 +259,11 @@ fn is_protected(g: &Gx, b: &str) -> bool {
 fn conflict_count() -> usize {
     out_s(&["status", "--porcelain"])
         .lines()
-        .filter(|l| ["UU", "AA", "DD", "AU", "UA", "DU", "UD"].iter().any(|p| l.starts_with(p)))
+        .filter(|l| {
+            ["UU", "AA", "DD", "AU", "UA", "DU", "UD"]
+                .iter()
+                .any(|p| l.starts_with(p))
+        })
         .count()
 }
 
@@ -227,24 +282,40 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 
 /// `YYYYmmdd-HHMMSS` (UTC, so backup names sort in time order everywhere).
 fn timestamp() -> String {
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO).as_secs() as i64;
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or(Duration::ZERO)
+        .as_secs() as i64;
     let (y, m, d) = civil_from_days(secs.div_euclid(86400));
     let t = secs.rem_euclid(86400);
-    format!("{y:04}{m:02}{d:02}-{:02}{:02}{:02}", t / 3600, (t % 3600) / 60, t % 60)
+    format!(
+        "{y:04}{m:02}{d:02}-{:02}{:02}{:02}",
+        t / 3600,
+        (t % 3600) / 60,
+        t % 60
+    )
 }
 
 fn now_secs() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO).as_secs() as i64
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or(Duration::ZERO)
+        .as_secs() as i64
 }
 
 // ------------------------------------------------------- safety backups, undo --
 
 fn backup_refs() -> Vec<String> {
     // newest first, without the -wip companions
-    lines(&out_s(&["for-each-ref", "--sort=-refname", "--format=%(refname)", "refs/ish/backup"]))
-        .into_iter()
-        .filter(|r| !r.ends_with("-wip"))
-        .collect()
+    lines(&out_s(&[
+        "for-each-ref",
+        "--sort=-refname",
+        "--format=%(refname)",
+        "refs/ish/backup",
+    ]))
+    .into_iter()
+    .filter(|r| !r.ends_with("-wip"))
+    .collect()
 }
 
 /// Record a backup of HEAD and uncommitted work; returns its id ("" when dry or no commits).
@@ -254,7 +325,10 @@ fn backup(g: &Gx, label: &str) -> String {
     }
     let ts = timestamp();
     let prefix = format!("refs/ish/backup/{ts}-");
-    let seq = backup_refs().iter().filter(|r| r.starts_with(&prefix)).count();
+    let seq = backup_refs()
+        .iter()
+        .filter(|r| r.starts_with(&prefix))
+        .count();
     let id = format!("{ts}-{:02}-{label}", seq + 1);
     run_quiet(&["update-ref", &format!("refs/ish/backup/{id}"), "HEAD"]);
     let w = out_s(&["stash", "create", &format!("gx backup {id}")]);
@@ -278,7 +352,11 @@ fn cmd_backups() -> i32 {
         let id = r.strip_prefix("refs/ish/backup/").unwrap_or(&r);
         let sha = out_s(&["rev-parse", "--short", &r]);
         let subj = out_s(&["log", "-1", "--format=%s", &r]);
-        let w = if ok(&["show-ref", "--verify", "--quiet", &format!("{r}-wip")]) { "  +uncommitted changes" } else { "" };
+        let w = if ok(&["show-ref", "--verify", "--quiet", &format!("{r}-wip")]) {
+            "  +uncommitted changes"
+        } else {
+            ""
+        };
         pr!("{id}  {sha}  {subj}{w}");
     }
     0
@@ -294,15 +372,29 @@ fn cmd_restore(g: &Gx, a: &[String]) -> i32 {
         return 1;
     }
     if id == "latest" {
-        id = backup_refs().first().map(|r| r.strip_prefix("refs/ish/backup/").unwrap_or(r).to_string()).unwrap_or_default();
+        id = backup_refs()
+            .first()
+            .map(|r| r.strip_prefix("refs/ish/backup/").unwrap_or(r).to_string())
+            .unwrap_or_default();
     }
-    if id.is_empty() || !ok(&["show-ref", "--verify", "--quiet", &format!("refs/ish/backup/{id}")]) {
-        err(&format!("no such backup: {id} (list them with: gx backups)"));
+    if id.is_empty()
+        || !ok(&[
+            "show-ref",
+            "--verify",
+            "--quiet",
+            &format!("refs/ish/backup/{id}"),
+        ])
+    {
+        err(&format!(
+            "no such backup: {id} (list them with: gx backups)"
+        ));
         return 1;
     }
     let op = operation();
     if !op.is_empty() {
-        err(&format!("a {op} is in progress; finish or abort it first (gx conflicts)"));
+        err(&format!(
+            "a {op} is in progress; finish or abort it first (gx conflicts)"
+        ));
         return 1;
     }
     backup(g, "before-restore");
@@ -313,7 +405,9 @@ fn cmd_restore(g: &Gx, a: &[String]) -> i32 {
             pr!("gx: restored {id} (commits and uncommitted changes)");
         } else {
             run_quiet(&["stash", "apply", &wip]);
-            pr!("gx: restored {id} (uncommitted changes applied without the staged/unstaged split)");
+            pr!(
+                "gx: restored {id} (uncommitted changes applied without the staged/unstaged split)"
+            );
         }
     } else {
         pr!("gx: restored {id}");
@@ -329,7 +423,12 @@ fn cmd_undo(g: &Gx, a: &[String]) -> i32 {
     let what = a.first().map(String::as_str).unwrap_or("");
     if what == "reflog" || what == "log" {
         let n = a.get(1).cloned().unwrap_or_else(|| "20".into());
-        run(&["reflog", "-n", &n, "--format=%C(yellow)%h%C(reset) %gd  %gs  %C(dim)%cr%C(reset)"]);
+        run(&[
+            "reflog",
+            "-n",
+            &n,
+            "--format=%C(yellow)%h%C(reset) %gd  %gs  %C(dim)%cr%C(reset)",
+        ]);
         pr!("");
         pr!("go back to one with: gx undo to HEAD@{{N}}");
         return 0;
@@ -346,10 +445,18 @@ fn cmd_undo(g: &Gx, a: &[String]) -> i32 {
         }
         let id = backup(g, "undo-to");
         run_quiet(&["reset", "--hard", &r]);
-        pr!("gx: moved {} to {} (backup {id}, undo with: gx restore {id})", branch(), out_s(&["rev-parse", "--short", "HEAD"]));
+        pr!(
+            "gx: moved {} to {} (backup {id}, undo with: gx restore {id})",
+            branch(),
+            out_s(&["rev-parse", "--short", "HEAD"])
+        );
         return 0;
     }
-    let n = if !what.is_empty() && what != "commit" { what.to_string() } else { "1".to_string() };
+    let n = if !what.is_empty() && what != "commit" {
+        what.to_string()
+    } else {
+        "1".to_string()
+    };
     if n.is_empty() || !n.chars().all(|c| c.is_ascii_digit()) {
         err("usage: gx undo [N | reflog | to REF]");
         return 1;
@@ -419,7 +526,10 @@ fn cmd_recover(g: &Gx, a: &[String]) -> i32 {
         err("usage: gx recover SHA [BRANCH]   (find SHAs with: gx lost, gx undo reflog)");
         return 1;
     };
-    let name = a.get(1).cloned().unwrap_or_else(|| format!("recovered-{sha}"));
+    let name = a
+        .get(1)
+        .cloned()
+        .unwrap_or_else(|| format!("recovered-{sha}"));
     if !ok(&["rev-parse", "-q", "--verify", &format!("{sha}^{{commit}}")]) {
         err(&format!("not a commit: {sha}"));
         return 1;
@@ -429,7 +539,10 @@ fn cmd_recover(g: &Gx, a: &[String]) -> i32 {
         return 0;
     }
     run(&["branch", &name, sha]);
-    pr!("gx: created branch {name} at {}", out_s(&["rev-parse", "--short", sha]));
+    pr!(
+        "gx: created branch {name} at {}",
+        out_s(&["rev-parse", "--short", sha])
+    );
     0
 }
 
@@ -446,7 +559,10 @@ fn cmd_amend(g: &Gx, a: &[String]) -> i32 {
         return 1;
     }
     if g.dry {
-        pr!("would amend the last commit ({})", out_s(&["log", "-1", "--format=%h %s"]));
+        pr!(
+            "would amend the last commit ({})",
+            out_s(&["log", "-1", "--format=%h %s"])
+        );
         return 0;
     }
     let id = backup(g, "amend");
@@ -478,8 +594,14 @@ fn cmd_status(a: &[String]) -> i32 {
         ahead = it.next().unwrap_or(0);
     }
     let porcelain = out_s(&["status", "--porcelain"]);
-    let staged = porcelain.lines().filter(|l| l.starts_with(['M', 'A', 'D', 'R', 'C'])).count();
-    let modified = porcelain.lines().filter(|l| matches!(l.chars().nth(1), Some('M') | Some('D'))).count();
+    let staged = porcelain
+        .lines()
+        .filter(|l| l.starts_with(['M', 'A', 'D', 'R', 'C']))
+        .count();
+    let modified = porcelain
+        .lines()
+        .filter(|l| matches!(l.chars().nth(1), Some('M') | Some('D')))
+        .count();
     let untracked = porcelain.lines().filter(|l| l.starts_with("??")).count();
     let conflicts = conflict_count();
     let stashes = count_lines(&out_s(&["stash", "list"]));
@@ -497,7 +619,10 @@ fn cmd_status(a: &[String]) -> i32 {
         pr!("branch     {b}  (no upstream)");
     }
     if has_commits() {
-        pr!("last       {}", out_s(&["log", "-1", "--format=%h %s (%cr)"]));
+        pr!(
+            "last       {}",
+            out_s(&["log", "-1", "--format=%h %s (%cr)"])
+        );
     }
     pr!("changes    {staged} staged, {modified} modified, {untracked} untracked");
     if conflicts != 0 {
@@ -527,7 +652,11 @@ fn cmd_log(a: &[String]) -> i32 {
     }
     let n = a.first().cloned().unwrap_or_else(|| "15".into());
     run(&[
-        "log", "-n", &n, "--graph", "--decorate=short",
+        "log",
+        "-n",
+        &n,
+        "--graph",
+        "--decorate=short",
         "--format=%C(yellow)%h%C(reset) %s %C(dim)(%an, %cr)%C(reset)%C(auto)%d%C(reset)",
     ])
 }
@@ -575,7 +704,11 @@ fn is_aws(l: &str) -> bool {
     let mut from = 0;
     while let Some(i) = l[from..].find("AKIA") {
         let rest = &l[from + i + 4..];
-        let n = rest.chars().take(16).take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit()).count();
+        let n = rest
+            .chars()
+            .take(16)
+            .take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+            .count();
         if n == 16 {
             return true;
         }
@@ -603,7 +736,9 @@ fn is_slack(l: &str) -> bool {
 }
 
 fn is_sk(l: &str) -> bool {
-    has_run(l, "sk-", 20, false, |c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    has_run(l, "sk-", 20, false, |c| {
+        c.is_ascii_alphanumeric() || c == '_' || c == '-'
+    })
 }
 
 /// (api[_-]?key|secret|pass(wor)?d|token)[A-Za-z0-9_]*\s*[:=]\s*["'][^"' ]{8,}["']  (letters in any case)
@@ -629,7 +764,10 @@ fn is_credential(l: &str) -> bool {
             return false;
         }
         i += 1;
-        let n = b[i..].iter().take_while(|c| **c != b'"' && **c != b'\'' && **c != b' ').count();
+        let n = b[i..]
+            .iter()
+            .take_while(|c| **c != b'"' && **c != b'\'' && **c != b' ')
+            .count();
         n >= 8 && i + n < b.len() && (b[i + n] == b'"' || b[i + n] == b'\'')
     };
     for (i, _) in low.char_indices() {
@@ -672,12 +810,26 @@ fn is_marker(l: &str) -> bool {
 }
 
 fn sensitive_name(b: &str) -> bool {
-    let exact = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".netrc", ".npmrc", ".pypirc", "credentials", "credentials.json"];
+    let exact = [
+        "id_rsa",
+        "id_dsa",
+        "id_ecdsa",
+        "id_ed25519",
+        ".netrc",
+        ".npmrc",
+        ".pypirc",
+        "credentials",
+        "credentials.json",
+    ];
     let hit = b == ".env"
         || b.starts_with(".env.")
-        || [".pem", ".p12", ".pfx", ".key", ".keystore", ".jks"].iter().any(|e| b.ends_with(e))
+        || [".pem", ".p12", ".pfx", ".key", ".keystore", ".jks"]
+            .iter()
+            .any(|e| b.ends_with(e))
         || exact.contains(&b);
-    hit && ![".example", ".sample", ".template"].iter().any(|e| b.ends_with(e))
+    hit && ![".example", ".sample", ".template"]
+        .iter()
+        .any(|e| b.ends_with(e))
 }
 
 /// Look at what is staged: one finding per issue, sorted and de-duplicated.
@@ -686,17 +838,35 @@ fn scan(max_mb: u64) -> Vec<Finding> {
     let mut add = |k: &str, f: &str, d: &str| {
         set.insert(format!("{k}|{f}|{d}"));
     };
-    let names = lines(&out_s(&["diff", "--cached", "--name-only", "--diff-filter=AM"]));
+    let names = lines(&out_s(&[
+        "diff",
+        "--cached",
+        "--name-only",
+        "--diff-filter=AM",
+    ]));
     for f in &names {
-        let b = Path::new(f).file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let b = Path::new(f)
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
         if sensitive_name(&b) {
             add("file", f, "looks like a credentials file");
         }
     }
     for f in &names {
-        let sz: u64 = out_s(&["cat-file", "-s", &format!(":{f}")]).trim().parse().unwrap_or(0);
+        let sz: u64 = out_s(&["cat-file", "-s", &format!(":{f}")])
+            .trim()
+            .parse()
+            .unwrap_or(0);
         if sz > max_mb * 1024 * 1024 {
-            add("large", f, &format!("{} MB (limit {max_mb} MB; set GX_MAX_MB to change)", sz / 1024 / 1024));
+            add(
+                "large",
+                f,
+                &format!(
+                    "{} MB (limit {max_mb} MB; set GX_MAX_MB to change)",
+                    sz / 1024 / 1024
+                ),
+            );
         }
     }
     let diff = base_cmd(&["diff", "--cached", "-U0", "--no-color", "--no-ext-diff"])
@@ -714,7 +884,9 @@ fn scan(max_mb: u64) -> Vec<Finding> {
         if l.starts_with("+++ ") {
             continue;
         }
-        let Some(t) = l.strip_prefix('+') else { continue };
+        let Some(t) = l.strip_prefix('+') else {
+            continue;
+        };
         if is_marker(t) {
             add("marker", &file, "conflict marker left in the file");
         }
@@ -741,7 +913,11 @@ fn scan(max_mb: u64) -> Vec<Finding> {
     set.into_iter()
         .map(|s| {
             let mut p = s.splitn(3, '|');
-            (p.next().unwrap_or("").into(), p.next().unwrap_or("").into(), p.next().unwrap_or("").into())
+            (
+                p.next().unwrap_or("").into(),
+                p.next().unwrap_or("").into(),
+                p.next().unwrap_or("").into(),
+            )
         })
         .collect()
 }
@@ -752,7 +928,8 @@ fn cmd_save(g: &Gx, a: &[String]) -> i32 {
     if !need_repo() {
         return 1;
     }
-    let (mut msg, mut all, mut tracked, mut auto, mut push, mut want_msg) = (String::new(), false, false, false, false, false);
+    let (mut msg, mut all, mut tracked, mut auto, mut push, mut want_msg) =
+        (String::new(), false, false, false, false, false);
     for x in a {
         if want_msg {
             msg = x.clone();
@@ -908,13 +1085,25 @@ fn cmd_switch(g: &Gx, a: &[String]) -> i32 {
         pr!("would switch to {t} (carrying uncommitted changes along, or stashing them)");
         return 0;
     }
-    if base_cmd(&["switch", t]).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false) {
+    if base_cmd(&["switch", t])
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+    {
         return 0;
     }
     if changes() == 0 {
         return run(&["switch", t]);
     }
-    run(&["stash", "push", "-q", "-u", "-m", &format!("gx: carried to {t}")]);
+    run(&[
+        "stash",
+        "push",
+        "-q",
+        "-u",
+        "-m",
+        &format!("gx: carried to {t}"),
+    ]);
     if run(&["switch", t]) == 0 {
         if run(&["stash", "pop", "-q"]) == 0 {
             pr!("gx: switched to {t} with your changes");
@@ -939,7 +1128,12 @@ fn cmd_stash(a: &[String]) -> i32 {
         "pop" => run(&["stash", "pop"]),
         "show" => run(&["stash", "show", "-p", &format!("stash@{{{second}}}")]),
         "drop" => {
-            let sha = out_s(&["rev-parse", "-q", "--verify", &format!("stash@{{{second}}}")]);
+            let sha = out_s(&[
+                "rev-parse",
+                "-q",
+                "--verify",
+                &format!("stash@{{{second}}}"),
+            ]);
             if sha.is_empty() {
                 err(&format!("no such stash: {second}"));
                 return 1;
@@ -968,7 +1162,9 @@ fn cmd_ignore(g: &Gx, a: &[String]) -> i32 {
         if g.dry {
             pr!("would add {p} to .gitignore");
         } else {
-            let present = fs::read_to_string(&file).map(|t| t.lines().any(|l| l == p)).unwrap_or(false);
+            let present = fs::read_to_string(&file)
+                .map(|t| t.lines().any(|l| l == p))
+                .unwrap_or(false);
             if present {
                 pr!("gx: {p} is already in .gitignore");
             } else {
@@ -989,7 +1185,11 @@ fn cmd_ignore(g: &Gx, a: &[String]) -> i32 {
 // --------------------------------------------------------------------- sync --
 
 fn stash_note(stashed: bool) -> &'static str {
-    if stashed { ". Your uncommitted changes wait in the stash (gx stash pop afterwards)" } else { "" }
+    if stashed {
+        ". Your uncommitted changes wait in the stash (gx stash pop afterwards)"
+    } else {
+        ""
+    }
 }
 
 fn cmd_sync(g: &Gx, a: &[String]) -> i32 {
@@ -1015,7 +1215,9 @@ fn cmd_sync(g: &Gx, a: &[String]) -> i32 {
     }
     let op = operation();
     if !op.is_empty() {
-        err(&format!("a {op} is in progress; finish it first (gx conflicts)"));
+        err(&format!(
+            "a {op} is in progress; finish it first (gx conflicts)"
+        ));
         return 1;
     }
     let b = branch();
@@ -1039,12 +1241,22 @@ fn cmd_sync(g: &Gx, a: &[String]) -> i32 {
     let ahead = out_s(&["rev-list", "--count", "@{u}..HEAD"]);
     let behind = out_s(&["rev-list", "--count", "HEAD..@{u}"]);
     if behind == "0" {
-        pr!("gx: {b} is up to date with {}", out_s(&["rev-parse", "--abbrev-ref", "@{u}"]));
+        pr!(
+            "gx: {b} is up to date with {}",
+            out_s(&["rev-parse", "--abbrev-ref", "@{u}"])
+        );
     } else {
         let mut stashed = false;
         if changes() != 0 {
             if auto {
-                run(&["stash", "push", "-q", "-u", "-m", "gx: autostash before sync"]);
+                run(&[
+                    "stash",
+                    "push",
+                    "-q",
+                    "-u",
+                    "-m",
+                    "gx: autostash before sync",
+                ]);
                 stashed = true;
             } else {
                 err("you have uncommitted changes; commit them (gx save), or use gx sync --autostash");
@@ -1094,7 +1306,9 @@ fn cmd_sync(g: &Gx, a: &[String]) -> i32 {
 // ---------------------------------------------------------------- conflicts --
 
 fn markers(f: &str) -> usize {
-    fs::read_to_string(f).map(|t| t.lines().filter(|l| l.starts_with("<<<<<<< ")).count()).unwrap_or(0)
+    fs::read_to_string(f)
+        .map(|t| t.lines().filter(|l| l.starts_with("<<<<<<< ")).count())
+        .unwrap_or(0)
 }
 
 fn cmd_conflicts(a: &[String]) -> i32 {
@@ -1126,7 +1340,15 @@ fn cmd_conflicts(a: &[String]) -> i32 {
             return 1;
         }
         // during a rebase git swaps the sides; keep the words meaning "my work" / "their work"
-        let real = if op == "rebase" { if side == "ours" { "theirs" } else { "ours" } } else { side };
+        let real = if op == "rebase" {
+            if side == "ours" {
+                "theirs"
+            } else {
+                "ours"
+            }
+        } else {
+            side
+        };
         if run(&["checkout", &format!("--{real}"), "--", f]) == 0 {
             run(&["add", "--", f]);
         }
@@ -1144,8 +1366,13 @@ fn cmd_conflicts(a: &[String]) -> i32 {
             return 1;
         }
         for f in lines(&out_s(&["diff", "--cached", "--name-only"])) {
-            if fs::read_to_string(&f).map(|t| t.lines().any(|l| l.starts_with("<<<<<<< "))).unwrap_or(false) {
-                err(&format!("{f} still has conflict markers (<<<<<<<); edit it, then git add {f}"));
+            if fs::read_to_string(&f)
+                .map(|t| t.lines().any(|l| l.starts_with("<<<<<<< ")))
+                .unwrap_or(false)
+            {
+                err(&format!(
+                    "{f} still has conflict markers (<<<<<<<); edit it, then git add {f}"
+                ));
                 return 1;
             }
         }
@@ -1153,7 +1380,11 @@ fn cmd_conflicts(a: &[String]) -> i32 {
             "merge" | "rebase" | "cherry-pick" | "revert" => op.clone(),
             _ => return 0,
         };
-        return base_cmd(&[&verb, "--continue"]).env("GIT_EDITOR", "true").status().map(|s| s.code().unwrap_or(1)).unwrap_or(1);
+        return base_cmd(&[&verb, "--continue"])
+            .env("GIT_EDITOR", "true")
+            .status()
+            .map(|s| s.code().unwrap_or(1))
+            .unwrap_or(1);
     }
     let files = lines(&out_s(&["diff", "--name-only", "--diff-filter=U"]));
     if files.is_empty() {
@@ -1184,8 +1415,21 @@ fn cmd_branches() -> i32 {
     }
     let base = base();
     let cur = out_s(&["symbolic-ref", "--short", "-q", "HEAD"]);
-    let merged: Vec<String> = lines(&out_s(&["branch", "--format=%(refname:short)", "--merged", &base]));
-    pr!("{:<2} {:<28} {:<24} {:<14} {:<8} {}", "", "BRANCH", "UPSTREAM", "STATE", "MERGED", "LAST COMMIT");
+    let merged: Vec<String> = lines(&out_s(&[
+        "branch",
+        "--format=%(refname:short)",
+        "--merged",
+        &base,
+    ]));
+    pr!(
+        "{:<2} {:<28} {:<24} {:<14} {:<8} {}",
+        "",
+        "BRANCH",
+        "UPSTREAM",
+        "STATE",
+        "MERGED",
+        "LAST COMMIT"
+    );
     let rows = out_s(&[
         "for-each-ref", "--sort=-committerdate",
         "--format=%(refname:short)|%(upstream:short)|%(upstream:track,nobracket)|%(committerdate:relative)|%(subject)",
@@ -1202,8 +1446,22 @@ fn cmd_branches() -> i32 {
         );
         let mark = if name == cur { "*" } else { " " };
         let upv = if up.is_empty() { "-" } else { up };
-        let st = if track.is_empty() { if up.is_empty() { "local" } else { "in sync" } } else { track };
-        let mg = if name == base { "base" } else if merged.iter().any(|m| m == name) { "yes" } else { "no" };
+        let st = if track.is_empty() {
+            if up.is_empty() {
+                "local"
+            } else {
+                "in sync"
+            }
+        } else {
+            track
+        };
+        let mg = if name == base {
+            "base"
+        } else if merged.iter().any(|m| m == name) {
+            "yes"
+        } else {
+            "no"
+        };
         let subj50: String = subj.chars().take(50).collect();
         pr!("{mark:<2} {name:<28} {upv:<24} {st:<14} {mg:<8} {subj50} ({date})");
     }
@@ -1259,7 +1517,11 @@ fn old_stashes(days: u64) -> Vec<(String, i64)> {
             (age >= days as i64).then(|| (r.to_string(), age))
         })
         .collect();
-    let idx = |r: &str| r.split_once('{').and_then(|(_, n)| n.trim_end_matches('}').parse::<i64>().ok()).unwrap_or(0);
+    let idx = |r: &str| {
+        r.split_once('{')
+            .and_then(|(_, n)| n.trim_end_matches('}').parse::<i64>().ok())
+            .unwrap_or(0)
+    };
     v.sort_by_key(|(r, _)| std::cmp::Reverse(idx(r)));
     v
 }
@@ -1274,16 +1536,36 @@ fn cmd_cleanup(g: &Gx, a: &[String]) -> i32 {
     let cur = branch();
     let mut total = 0usize;
 
-    let skip = |b: &str| b == base || (!cur.is_empty() && b == cur) || ["develop", "main", "master", "trunk"].contains(&b);
-    let merged: Vec<String> = lines(&out_s(&["branch", "--format=%(refname:short)", "--merged", &base])).into_iter().filter(|b| !skip(b)).collect();
-    let gone: Vec<String> = out_s(&["for-each-ref", "--format=%(refname:short) %(upstream:track)", "refs/heads"])
-        .lines()
-        .filter_map(|l| l.strip_suffix(" [gone]").map(str::to_string))
-        .filter(|b| cur.is_empty() || *b != cur)
-        .collect();
+    let skip = |b: &str| {
+        b == base
+            || (!cur.is_empty() && b == cur)
+            || ["develop", "main", "master", "trunk"].contains(&b)
+    };
+    let merged: Vec<String> = lines(&out_s(&[
+        "branch",
+        "--format=%(refname:short)",
+        "--merged",
+        &base,
+    ]))
+    .into_iter()
+    .filter(|b| !skip(b))
+    .collect();
+    let gone: Vec<String> = out_s(&[
+        "for-each-ref",
+        "--format=%(refname:short) %(upstream:track)",
+        "refs/heads",
+    ])
+    .lines()
+    .filter_map(|l| l.strip_suffix(" [gone]").map(str::to_string))
+    .filter(|b| cur.is_empty() || *b != cur)
+    .collect();
     let both: BTreeSet<String> = merged.iter().chain(gone.iter()).cloned().collect();
     for b in &both {
-        let why = if gone.contains(b) { "its remote branch is gone".to_string() } else { format!("merged into {base}") };
+        let why = if gone.contains(b) {
+            "its remote branch is gone".to_string()
+        } else {
+            format!("merged into {base}")
+        };
         if apply {
             let sha = out_s(&["rev-parse", &format!("refs/heads/{b}")]);
             run(&["update-ref", &format!("refs/ish/deleted/{b}"), &sha]);
@@ -1318,7 +1600,10 @@ fn cmd_cleanup(g: &Gx, a: &[String]) -> i32 {
     }
 
     for r in lines(&out_s(&["remote"])) {
-        let pr_n = out_s(&["remote", "prune", &r, "--dry-run"]).lines().filter(|l| l.contains("would prune")).count();
+        let pr_n = out_s(&["remote", "prune", &r, "--dry-run"])
+            .lines()
+            .filter(|l| l.contains("would prune"))
+            .count();
         if pr_n != 0 {
             if apply {
                 run_quiet(&["remote", "prune", &r]);
@@ -1355,11 +1640,19 @@ fn cmd_cleanup(g: &Gx, a: &[String]) -> i32 {
 fn dir_kb(dir: &Path) -> u64 {
     let mut files = vec![];
     walk_files(dir, &mut files);
-    files.iter().filter_map(|f| fs::metadata(f).ok()).map(|m| (m.len() + 1023) / 1024).sum()
+    files
+        .iter()
+        .filter_map(|f| fs::metadata(f).ok())
+        .map(|m| m.len().div_ceil(1024))
+        .sum()
 }
 
 fn large_tracked(mb: u64) -> Vec<String> {
-    let o = base_cmd(&["ls-files", "-z"]).stdin(Stdio::null()).stderr(Stdio::null()).output().ok();
+    let o = base_cmd(&["ls-files", "-z"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok();
     let Some(o) = o else { return vec![] };
     String::from_utf8_lossy(&o.stdout)
         .split('\0')
@@ -1379,7 +1672,10 @@ fn cmd_health(g: &Gx, a: &[String]) -> i32 {
     let top = out_s(&["rev-parse", "--show-toplevel"]);
     pr!("health of {top}");
 
-    let (name, email) = (out_s(&["config", "user.name"]), out_s(&["config", "user.email"]));
+    let (name, email) = (
+        out_s(&["config", "user.name"]),
+        out_s(&["config", "user.email"]),
+    );
     if name.is_empty() || email.is_empty() {
         pr!("  WARN  identity: user.name or user.email is not set (commits will fail)");
         warns += 1;
@@ -1402,7 +1698,11 @@ fn cmd_health(g: &Gx, a: &[String]) -> i32 {
         pr!("  OK    size: .git is {mb} MB");
     }
 
-    let loose: u64 = out_s(&["count-objects"]).split_whitespace().next().and_then(|n| n.parse().ok()).unwrap_or(0);
+    let loose: u64 = out_s(&["count-objects"])
+        .split_whitespace()
+        .next()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0);
     if loose > 6000 {
         pr!("  WARN  loose objects: {loose} (run gx cleanup --gc)");
         warns += 1;
@@ -1419,7 +1719,10 @@ fn cmd_health(g: &Gx, a: &[String]) -> i32 {
 
     let locks = stale_locks();
     if !locks.is_empty() {
-        pr!("  WARN  stale lock files: {} (gx cleanup --yes removes them)", locks.len());
+        pr!(
+            "  WARN  stale lock files: {} (gx cleanup --yes removes them)",
+            locks.len()
+        );
         warns += 1;
     }
 
@@ -1473,7 +1776,11 @@ fn cmd_health(g: &Gx, a: &[String]) -> i32 {
     if st != 0 {
         let old = old_stashes(g.stash_days);
         if !old.is_empty() {
-            pr!("  WARN  {st} stash(es), {} older than {} days (gx cleanup)", old.len(), g.stash_days);
+            pr!(
+                "  WARN  {st} stash(es), {} older than {} days (gx cleanup)",
+                old.len(),
+                g.stash_days
+            );
             warns += 1;
         } else {
             pr!("  OK    {st} stash(es)");
@@ -1481,8 +1788,23 @@ fn cmd_health(g: &Gx, a: &[String]) -> i32 {
     }
 
     let base = base();
-    if !b.is_empty() && ok(&["show-ref", "--verify", "--quiet", &format!("refs/heads/{base}")]) {
-        let m = lines(&out_s(&["branch", "--format=%(refname:short)", "--merged", &base])).into_iter().filter(|x| *x != base && *x != b).count();
+    if !b.is_empty()
+        && ok(&[
+            "show-ref",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{base}"),
+        ])
+    {
+        let m = lines(&out_s(&[
+            "branch",
+            "--format=%(refname:short)",
+            "--merged",
+            &base,
+        ]))
+        .into_iter()
+        .filter(|x| *x != base && *x != b)
+        .count();
         if m != 0 {
             pr!("  WARN  {m} branch(es) already merged into {base} (gx cleanup)");
             warns += 1;
@@ -1517,7 +1839,11 @@ fn cmd_tags() -> i32 {
     if !need_repo() {
         return 1;
     }
-    let t = out_s(&["tag", "--sort=-v:refname", "--format=%(refname:short)  %(creatordate:short)  %(subject)"]);
+    let t = out_s(&[
+        "tag",
+        "--sort=-v:refname",
+        "--format=%(refname:short)  %(creatordate:short)  %(subject)",
+    ]);
     for l in t.lines().take(20) {
         pr!("{l}");
     }
@@ -1528,7 +1854,12 @@ fn changelog_text(from: &str) -> String {
     if from.is_empty() {
         out_s(&["log", "--no-merges", "--format=- %s (%h)"])
     } else {
-        out_s(&["log", &format!("{from}..HEAD"), "--no-merges", "--format=- %s (%h)"])
+        out_s(&[
+            "log",
+            &format!("{from}..HEAD"),
+            "--no-merges",
+            "--format=- %s (%h)",
+        ])
     }
 }
 
@@ -1554,8 +1885,14 @@ fn next_version(kind: &str, last: &str) -> String {
         last = "0.0.0".into();
         pre = "v".into();
     }
-    let mut p = last.split('.').map(|x| x.trim().parse::<u64>().unwrap_or(0));
-    let (mut maj, mut min, mut pat) = (p.next().unwrap_or(0), p.next().unwrap_or(0), p.next().unwrap_or(0));
+    let mut p = last
+        .split('.')
+        .map(|x| x.trim().parse::<u64>().unwrap_or(0));
+    let (mut maj, mut min, mut pat) = (
+        p.next().unwrap_or(0),
+        p.next().unwrap_or(0),
+        p.next().unwrap_or(0),
+    );
     match kind {
         "major" => {
             maj += 1;
@@ -1574,14 +1911,17 @@ fn next_version(kind: &str, last: &str) -> String {
 fn is_semver(s: &str) -> bool {
     let s = s.strip_prefix('v').unwrap_or(s);
     let p: Vec<&str> = s.split('.').collect();
-    p.len() == 3 && p.iter().all(|x| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit()))
+    p.len() == 3
+        && p.iter()
+            .all(|x| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit()))
 }
 
 fn cmd_release(g: &Gx, a: &[String]) -> i32 {
     if !need_repo() {
         return 1;
     }
-    let (mut kind, mut push, mut want, mut note) = ("patch".to_string(), false, false, String::new());
+    let (mut kind, mut push, mut want, mut note) =
+        ("patch".to_string(), false, false, String::new());
     for x in a {
         if want {
             note = x.clone();
@@ -1605,7 +1945,10 @@ fn cmd_release(g: &Gx, a: &[String]) -> i32 {
     let b = branch();
     let base = base();
     if b != base && !g.force {
-        err(&format!("releases are cut from {base}, you are on {} (use --force to override)", if b.is_empty() { "a detached HEAD" } else { &b }));
+        err(&format!(
+            "releases are cut from {base}, you are on {} (use --force to override)",
+            if b.is_empty() { "a detached HEAD" } else { &b }
+        ));
         return 1;
     }
     let last = last_tag();
@@ -1623,13 +1966,20 @@ fn cmd_release(g: &Gx, a: &[String]) -> i32 {
     }
     let log = changelog_text(&last);
     if log.is_empty() {
-        err(&format!("no new commits since {}; nothing to release", if last.is_empty() { "the start" } else { &last }));
+        err(&format!(
+            "no new commits since {}; nothing to release",
+            if last.is_empty() { "the start" } else { &last }
+        ));
         return 1;
     }
     if note.is_empty() {
         note = format!("Release {tag}");
     }
-    let last_show = if last.is_empty() { "none".to_string() } else { last.clone() };
+    let last_show = if last.is_empty() {
+        "none".to_string()
+    } else {
+        last.clone()
+    };
     if g.dry {
         pr!("would create tag {tag} (last: {last_show}) with:");
         for l in log.lines().take(20) {
@@ -1638,7 +1988,10 @@ fn cmd_release(g: &Gx, a: &[String]) -> i32 {
         return 0;
     }
     run(&["tag", "-a", &tag, "-m", &format!("{note}\n\n{log}")]);
-    pr!("gx: created {tag} (previous: {last_show}), {} change(s)", count_lines(&log));
+    pr!(
+        "gx: created {tag} (previous: {last_show}), {} change(s)",
+        count_lines(&log)
+    );
     event("gx:released", &[&tag]);
     if push {
         match out_s(&["remote"]).lines().next() {
@@ -1667,12 +2020,23 @@ fn cmd_wt(g: &Gx, a: &[String]) -> i32 {
                 err("usage: gx wt add BRANCH [PATH]");
                 return 1;
             };
-            let path = a.get(2).cloned().unwrap_or_else(|| format!("{}-{}", out_s(&["rev-parse", "--show-toplevel"]), br.replace('/', "-")));
+            let path = a.get(2).cloned().unwrap_or_else(|| {
+                format!(
+                    "{}-{}",
+                    out_s(&["rev-parse", "--show-toplevel"]),
+                    br.replace('/', "-")
+                )
+            });
             if g.dry {
                 pr!("would add worktree {path} for {br}");
                 return 0;
             }
-            if ok(&["show-ref", "--verify", "--quiet", &format!("refs/heads/{br}")]) {
+            if ok(&[
+                "show-ref",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/{br}"),
+            ]) {
                 run(&["worktree", "add", &path, br])
             } else {
                 run(&["worktree", "add", "-b", br, &path])
@@ -1687,7 +2051,11 @@ fn cmd_wt(g: &Gx, a: &[String]) -> i32 {
                 pr!("would remove worktree {p}");
                 return 0;
             }
-            if g.force { run(&["worktree", "remove", "--force", p]) } else { run(&["worktree", "remove", p]) }
+            if g.force {
+                run(&["worktree", "remove", "--force", p])
+            } else {
+                run(&["worktree", "remove", p])
+            }
         }
         "prune" => run(&["worktree", "prune", "-v"]),
         _ => {
@@ -1719,7 +2087,9 @@ fn repo_paths(dir: &str) -> Vec<String> {
     let mut gits = vec![];
     rec(dir, 1, &mut gits);
     gits.sort();
-    gits.into_iter().map(|g| g.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or(g)).collect()
+    gits.into_iter()
+        .map(|g| g.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or(g))
+        .collect()
 }
 
 fn git_c(r: &str, args: &[&str]) -> String {
@@ -1737,7 +2107,14 @@ fn cmd_repos(a: &[String]) -> i32 {
             d = x.clone();
         }
     }
-    pr!("{:<34} {:<18} {:<8} {:<9} {}", "REPO", "BRANCH", "CHANGES", "SYNC", "STASH");
+    pr!(
+        "{:<34} {:<18} {:<8} {:<9} {}",
+        "REPO",
+        "BRANCH",
+        "CHANGES",
+        "SYNC",
+        "STASH"
+    );
     for r in repo_paths(&d) {
         if fetch {
             run_quiet(&["-C", &r, "fetch", "--quiet", "--all", "--prune"]);
@@ -1753,7 +2130,11 @@ fn cmd_repos(a: &[String]) -> i32 {
             let lr = git_c(&r, &["rev-list", "--left-right", "--count", "@{u}...HEAD"]);
             let mut it = lr.split_whitespace();
             let (behind, ahead) = (it.next().unwrap_or("0"), it.next().unwrap_or("0"));
-            sync = if ahead == "0" && behind == "0" { "ok".into() } else { format!("+{ahead}/-{behind}") };
+            sync = if ahead == "0" && behind == "0" {
+                "ok".into()
+            } else {
+                format!("+{ahead}/-{behind}")
+            };
         }
         let name = r.strip_prefix(&format!("{d}/")).unwrap_or(&r);
         pr!("{name:<34} {br:<18} {ch:<8} {sync:<9} {st}");
@@ -1802,7 +2183,11 @@ fn cmd_all(g: &Gx, a: &[String]) -> i32 {
         }
     }
     pr!("gx: {} repositories, {bad} with problems", paths.len());
-    if bad != 0 { 1 } else { 0 }
+    if bad != 0 {
+        1
+    } else {
+        0
+    }
 }
 
 // ------------------------------------------------------------- info, prompt --
@@ -1825,14 +2210,21 @@ fn prompt_hook() {
             b = out_s(&["rev-parse", "--short", "HEAD"]);
         }
         let mark = if changes() != 0 { "*" } else { "" };
-        shell_script(&format!("export PROMPT_EXTRA={}", sq(&format!(" ({b}{mark})"))));
+        shell_script(&format!(
+            "export PROMPT_EXTRA={}",
+            sq(&format!(" ({b}{mark})"))
+        ));
     } else {
         shell_script("export PROMPT_EXTRA=''");
     }
 }
 
 fn hook_command() -> String {
-    let bin = std::env::var("ISH_MODULE_BIN").unwrap_or_else(|_| std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default());
+    let bin = std::env::var("ISH_MODULE_BIN").unwrap_or_else(|_| {
+        std::env::current_exe()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default()
+    });
     format!("{} --ish-hook prompt", sq(&bin))
 }
 
@@ -1907,7 +2299,12 @@ fn cmd_help() -> i32 {
 
 fn dispatch(args: &[String]) -> i32 {
     let mut g = Gx::new();
-    let c = args.first().map(String::as_str).filter(|c| !c.is_empty()).unwrap_or("help").to_string();
+    let c = args
+        .first()
+        .map(String::as_str)
+        .filter(|c| !c.is_empty())
+        .unwrap_or("help")
+        .to_string();
     let mut r: Vec<String> = vec![];
     for a in args.iter().skip(1) {
         match a.as_str() {

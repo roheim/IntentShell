@@ -303,7 +303,10 @@ pub fn native_manifest(path: &Path) -> Result<(Meta, Vec<String>), String> {
 }
 
 /// Like [`native_manifest`], plus `hook: EVENT`, `info: NAME` and `env: PREFIX_` lines.
-pub fn native_manifest_full(path: &Path) -> Result<(Meta, Vec<String>, Vec<String>, Vec<String>, Vec<String>), String> {
+/// Description and version, then the `command:`, `hook:`, `info:` and `env:` values.
+pub type Manifest = (Meta, Vec<String>, Vec<String>, Vec<String>, Vec<String>);
+
+pub fn native_manifest_full(path: &Path) -> Result<Manifest, String> {
     let out = std::process::Command::new(path)
         .arg("--ish-manifest")
         .stdin(std::process::Stdio::null())
@@ -334,7 +337,13 @@ pub fn native_manifest_full(path: &Path) -> Result<(Meta, Vec<String>, Vec<Strin
             "command" if valid_name(v) => cmds.push(v.to_string()),
             "hook" if crate::hooks::valid_event(v) => hooks.push(v.to_string()),
             "info" if crate::info::valid_name(v) => infos.push(v.to_string()),
-            "env" if !v.is_empty() && v.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') => envs.push(v.to_string()),
+            "env"
+                if !v.is_empty()
+                    && v.chars()
+                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') =>
+            {
+                envs.push(v.to_string())
+            }
             _ => {}
         }
     }
@@ -497,14 +506,6 @@ pub fn load(shell: &mut Shell, spec: &str, auto: bool) -> Result<Loaded, String>
         for c in &cmds {
             shell.native_commands.insert(c.clone(), path.clone());
         }
-        shell.modules.push(ModuleState {
-            name,
-            path,
-            status: 0,
-            functions: vec![],
-            aliases: vec![],
-            commands: cmds,
-        });
         // `hook: EVENT` runs `BIN --ish-hook EVENT ARGS`; `info: NAME` runs `BIN --ish-info NAME`.
         let q = format!("'{}'", path.display().to_string().replace('\'', "'\\''"));
         let prev_owner = shell.current_module.replace(name.clone());
@@ -515,7 +516,15 @@ pub fn load(shell: &mut Shell, spec: &str, auto: bool) -> Result<Loaded, String>
             let _ = crate::info::register(shell, n, &format!("{q} --ish-info {n}"));
         }
         shell.current_module = prev_owner;
-        shell.modules.push(ModuleState { name, path, status: 0, functions: vec![], aliases: vec![], commands: cmds, env_prefixes: envs });
+        shell.modules.push(ModuleState {
+            name,
+            path,
+            status: 0,
+            functions: vec![],
+            aliases: vec![],
+            commands: cmds,
+            env_prefixes: envs,
+        });
         return Ok(Loaded::Fresh(0));
     }
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -564,8 +573,8 @@ pub fn load(shell: &mut Shell, spec: &str, auto: bool) -> Result<Loaded, String>
         functions,
         aliases,
         commands: vec![],
+        env_prefixes: vec![],
     });
-    shell.modules.push(ModuleState { name, path, status, functions, aliases, commands: vec![], env_prefixes: vec![] });
     Ok(Loaded::Fresh(status))
 }
 

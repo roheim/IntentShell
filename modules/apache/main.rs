@@ -12,8 +12,7 @@ fn main() {
         commands: &["apache"],
         info: &[("apache", "apache_facts")],
         env_prefix: "APACHE_",
-        files: &[
-        ],
+        files: &[],
     });
     std::process::exit(code);
 }

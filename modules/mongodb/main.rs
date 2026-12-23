@@ -13,8 +13,8 @@ fn main() {
         info: &[("mongodb", "_mdb_info")],
         env_prefix: "MDB_",
         files: &[
-        ("mdb.js", include_str!("mdb.js")),
-        ("dump.sh", include_str!("dump.sh")),
+            ("mdb.js", include_str!("mdb.js")),
+            ("dump.sh", include_str!("dump.sh")),
         ],
     });
     std::process::exit(code);
