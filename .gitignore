@@ -31,3 +31,4 @@ rustc-ice-*.txt
 
 # mdBook output
 /docs/book/
+modules/redis/target
