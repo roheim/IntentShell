@@ -1,0 +1,59 @@
+//! Native (binary) modules: an executable that answers `--ish-manifest` and
+//! provides commands. The test module here is a tiny shell script, but any
+//! language works (Rust, C, C++, Go).
+#![cfg(unix)]
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::process::Command;
+
+fn setup(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("ish-native-{}-{tag}", std::process::id()));
+    let m = d.join("modules").join("demo");
+    std::fs::create_dir_all(&m).unwrap();
+    let bin = m.join("module.bin");
+    std::fs::write(
+        &bin,
+        "#!/bin/sh\n\
+         if [ \"$1\" = --ish-manifest ]; then\n\
+           printf 'description: demo native module\\nversion: 1.2.3\\ncommand: demo\\ncommand: demo2\\n'; exit 0; fi\n\
+         echo \"$1:$2:$INTENTSHELL_HOME\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    d
+}
+
+fn ish(home: &PathBuf, script: &str) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_ish"))
+        .arg("-c")
+        .arg(script)
+        .env("INTENTSHELL_HOME", home)
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+}
+
+#[test]
+fn native_module_runs_commands_in_pipelines_and_unloads() {
+    let home = setup("a");
+    let out = ish(&home, "module load demo\ndemo hi | cat\nmodule info demo\nmodule unload demo\ndemo hi");
+    let _ = std::fs::remove_dir_all(&home);
+    assert!(out.contains(&format!("demo:hi:{}", home.display())), "{out}");
+    assert!(out.contains("commands:  demo demo2"), "{out}");
+    assert!(out.contains("1.2.3"), "{out}");
+    assert!(out.contains("command not found: demo"), "{out}");
+}
+
+#[test]
+fn native_module_listed_and_loaded_by_path() {
+    let home = setup("b");
+    let out = ish(&home, "module list");
+    assert!(out.contains("demo native module"), "{out}");
+    let path = home.join("modules/demo");
+    let out = ish(&home, &format!("module load {}\ndemo2 x", path.display()));
+    let _ = std::fs::remove_dir_all(&home);
+    assert!(out.contains("demo2:x:"), "{out}");
+}

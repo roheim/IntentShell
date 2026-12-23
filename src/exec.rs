@@ -280,6 +280,11 @@ fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
         return run_builtin_with_redirects(shell, bin, &args[1..], &cmd.redirects);
     }
 
+    // Command provided by a native (binary) module
+    if let Some((nargs, nassigns)) = native_rewrite(shell, &args, &assigns) {
+        return exec_external(shell, &nargs, &nassigns, &cmd.redirects);
+    }
+
     // External command?
     if Shell::find_executable(bin).is_some() {
         return exec_external(shell, &args, &assigns, &cmd.redirects);
@@ -313,6 +318,28 @@ fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
         paint("(tip: prefix with '?' for intent mode)", DIM)
     );
     127
+}
+
+/// A command provided by a native module runs as `BIN COMMAND ARGS...` with
+/// `INTENTSHELL_HOME` and `ISH_MODULE_DIR` set. Functions and builtins win.
+fn native_rewrite(
+    shell: &Shell,
+    args: &[String],
+    assigns: &[(String, String)],
+) -> Option<(Vec<String>, Vec<(String, String)>)> {
+    if shell.functions.contains_key(&args[0]) || is_builtin(&args[0]) {
+        return None;
+    }
+    let bin = shell.native_commands.get(&args[0])?;
+    let mut nargs = vec![bin.display().to_string(), args[0].clone()];
+    nargs.extend_from_slice(&args[1..]);
+    let mut nassigns = assigns.to_vec();
+    nassigns.push(("INTENTSHELL_HOME".to_string(), shell.intentshell_home.display().to_string()));
+    nassigns.push((
+        "ISH_MODULE_DIR".to_string(),
+        bin.parent().map(|p| p.display().to_string()).unwrap_or_default(),
+    ));
+    Some((nargs, nassigns))
 }
 
 /// The redirections of one command, opened in order.
@@ -604,6 +631,7 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[SimpleCommand]) -> i32 {
             continue;
         }
 
+        let (args, assigns) = native_rewrite(shell, &args, &assigns).unwrap_or((args, assigns));
         let prepared =
             match prepare_external(shell, &args, &assigns, &cmd.redirects, prev.take(), !is_last) {
                 Ok(p) => p,

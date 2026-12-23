@@ -311,3 +311,25 @@ they learned the hard way, for the next author:
   and split them in an `sh` helper.
 - Test against stubs and a fake of the tool you wrap (see `tests/`), so a test
   never depends on what is installed, running or mounted on the machine.
+
+## Native (binary) modules
+
+A module can also be a compiled executable, written in Rust (preferred), C, C++ or Go.
+Put it at `NAME/module.bin` (`module.bin.exe` on Windows) or `ish-module-NAME` in any module
+directory. It is a separate process: nothing is loaded into the shell, and the same
+trust and permission rules as for scripts apply. A native module wins over a script of the same name.
+
+On `module load` the shell runs `BIN --ish-manifest`, which must print lines of
+
+```text
+description: One line
+version: 1.0.0
+command: mycmd
+command: mycmd2
+```
+
+Each `command:` becomes a command. Typing `mycmd a b` runs `BIN mycmd a b` with
+`INTENTSHELL_HOME` and `ISH_MODULE_DIR` set, so it works in pipelines and redirections.
+Functions and builtins take precedence over module commands. `module unload` removes the
+commands; `module info NAME` lists them. Native modules do not register hooks or info
+providers yet.

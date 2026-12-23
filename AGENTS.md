@@ -26,7 +26,7 @@ to a temp dir.
   document it in `docs/src/builtins.md` and `man/ish-builtins.7`.
 - New `INTENTSHELL_*` variable: document in `docs/src/configuration.md` and
   `man/ish-config.5`.
-- Modules are `ish` scripts. No native plugins.
+- Modules are `ish` scripts or native executables (Rust preferred; C/C++/Go allowed), see `docs/src/modules.md`. Never `dlopen`.
 - **Hooks: if a module needs new core behavior, add a new hook in
   `src/hooks.rs` (`EVENTS` plus a `hooks::run` call). Never rename, move or
   change the arguments of an existing hook. Make each new hook as flexible as

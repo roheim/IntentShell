@@ -97,6 +97,8 @@ pub struct Shell {
     pub providers: HashMap<String, crate::info::ProviderEntry>,
     /// Modules loaded in this shell, in load order.
     pub modules: Vec<crate::modules::ModuleState>,
+    /// Commands provided by native (binary) modules: command name -> executable.
+    pub native_commands: HashMap<String, std::path::PathBuf>,
     /// The module being loaded right now; things registered meanwhile belong to it.
     pub current_module: Option<String>,
     /// Per-user module directories, most specific first (see `modules::standard_dirs`).
@@ -145,6 +147,7 @@ impl Shell {
             hooks: HashMap::new(),
             providers: HashMap::new(),
             modules: Vec::new(),
+            native_commands: HashMap::new(),
             current_module: None,
             in_hook: false,
             user_module_dirs: Vec::new(),

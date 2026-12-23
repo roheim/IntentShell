@@ -13,7 +13,7 @@ this page for agents.
   planner are hand-written. Extend existing modules instead of adding crates.
 - It must build and pass its tests on Linux, macOS and Windows (CI runs all
   three). Keep platform-specific code out of the core, see below.
-- Extensions are `ish` scripts, never native plugins.
+- Extensions are `ish` scripts or native module executables (separate processes, never `dlopen`).
 - If a module needs something from the core, **add a new hook; never change an
   existing one**, and make the new hook as flexible as possible. See
   [Adding a new core event](hooks.md#adding-a-new-core-event).
