@@ -4,7 +4,7 @@
 #   ./build.sh [options] [target ...]
 #
 # Targets (default: all of them):
-#   macos    native release build on a Mac (tarball: ish, LICENSE, README, man pages) -> dist/macos/ish-<version>-macos-<arch>.tar.gz
+#   macos    native release build on a Mac (tarball: ish, LICENSE, README, man pages, plus a .dmg holding an installer .pkg) -> dist/macos/ish-<version>-macos-<arch>.{tar.gz,dmg}
 #   fedora   RPMs built in a Docker Fedora 44 container -> dist/rpm/fedora-44/rpms/
 #   rhel     RPMs built in an AlmaLinux 9 container -> dist/rpm/rhel-9/rpms/
 #   sles     RPMs built in an openSUSE Leap 15.6 container -> dist/rpm/sles-15.6/rpms/
@@ -105,7 +105,25 @@ build_macos() {
         mkdir -p "$DIST/macos"
         tarball=$DIST/macos/ish-$version-macos-$arch.tar.gz
         tar -czf "$tarball" -C "$stage" ish LICENSE README.md man
-        printf '%s\n' "$tarball" >"$stage.artifact"
+        # Installer package (installs under /usr/local), shipped inside a disk image.
+        local root=$stage/pkgroot dmgdir=$stage/dmg dmg pkgname
+        pkgname="Install IntentShell.pkg"
+        install -d "$root/usr/local/bin" "$root/usr/local/share/doc/ish" "$root/usr/local/share/man"
+        install -m 0755 "$stage/ish" "$root/usr/local/bin/ish"
+        install -m 0644 LICENSE README.md "$root/usr/local/share/doc/ish/"
+        for section in 1 5 7; do
+            install -d "$root/usr/local/share/man/man$section"
+            install -m 0644 man/*."$section" "$root/usr/local/share/man/man$section/"
+        done
+        xattr -cr "$root" 2>/dev/null || true
+        mkdir -p "$dmgdir"
+        COPYFILE_DISABLE=1 pkgbuild --root "$root" --identifier org.intentshell.ish --version "$version" \
+            --install-location / "$dmgdir/$pkgname"
+        cp LICENSE "$dmgdir/LICENSE"
+        dmg=$DIST/macos/ish-$version-macos-$arch.dmg
+        rm -f "$dmg"
+        hdiutil create -quiet -volname "IntentShell $version" -srcfolder "$dmgdir" -format UDZO -ov "$dmg"
+        printf '%s\n' "$dmg" >"$stage.artifact"
     )
     local rc=$?
     [ $rc -eq 0 ] && ARTIFACT=$(cat "$stage.artifact")

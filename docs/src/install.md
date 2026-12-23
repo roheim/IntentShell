@@ -5,7 +5,7 @@ All packages install the man pages too (see [Man pages](man-pages.md)).
 
 | System | How |
 |---|---|
-| macOS (Apple silicon or Intel) | [Tarball](#macos) |
+| macOS (Apple silicon or Intel) | [Disk image or tarball](#macos) |
 | Fedora, RHEL, Rocky, AlmaLinux, CentOS Stream | [RPM](#fedora-rhel-and-suse-rpm) |
 | SLES, openSUSE Leap, Tumbleweed | [RPM](#fedora-rhel-and-suse-rpm) |
 | Debian, Ubuntu, Linux Mint, LMDE | [DEB](#debian-ubuntu-and-linux-mint-deb) |
@@ -40,8 +40,17 @@ and `reg delete`. You can also run the Linux package inside WSL2.
 ## macOS
 
 `./build.sh macos` on a Mac with Rust installed writes
-`dist/macos/ish-<version>-macos-<arch>.tar.gz`. The tarball holds the `ish`
-binary, the licence, the README and the man pages.
+`dist/macos/ish-<version>-macos-<arch>.dmg` and
+`dist/macos/ish-<version>-macos-<arch>.tar.gz`.
+
+The disk image holds `Install IntentShell.pkg`. Open the image and run the
+installer; it puts `ish` in `/usr/local/bin`, the man pages in
+`/usr/local/share/man` and the licence and README in `/usr/local/share/doc/ish`.
+The package is unsigned, so Gatekeeper asks you to confirm it the first time
+(right-click, Open, or System Settings, Privacy & Security, Open Anyway).
+
+The tarball holds the `ish` binary, the licence, the README and the man pages,
+for a manual install:
 
 ```console
 $ tar -xzf ish-0.4.0-macos-arm64.tar.gz

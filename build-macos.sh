@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Build the macOS artifacts: the release tarball and the module packages.
+# Build the macOS artifacts: the .dmg installer, the release tarball and the module packages.
 #
 #   ./build-macos.sh [options] [target ...]
 #
 # A thin wrapper around build.sh. With no target it builds "macos"
-# (dist/macos/ish-<version>-macos-<arch>.tar.gz) and "modules-macos"
+# (dist/macos/ish-<version>-macos-<arch>.dmg and .tar.gz) and "modules-macos"
 # (dist/modules/macos/). Any option or target build.sh accepts is passed
 # through, e.g. --universal for an arm64 + x86_64 binary, or --help.
 # Needs a Mac with a Rust toolchain.
