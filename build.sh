@@ -15,8 +15,8 @@
 #   arch     .pkg.tar.zst for Arch Linux and derivatives, built in an archlinux container
 #            in Docker -> dist/arch/pkgs/
 #   modules  every module as its own package (the four targets below; "modules" is shorthand)
-#   modules-deb    ish-module-<name>_<ver>-1_all.deb per directory under modules/ -> dist/modules/deb/
-#   modules-rpm    ish-module-<name>-<ver>-1.noarch.rpm (Fedora, RHEL family, SUSE) -> dist/modules/rpm/
+#   modules-deb    ish-module-<name>_<ver>-1_all.deb (_<arch>.deb for native modules) per directory under modules/ -> dist/modules/deb/
+#   modules-rpm    ish-module-<name>-<ver>-1.noarch.rpm (.<arch>.rpm for native modules; Fedora, RHEL family, SUSE) -> dist/modules/rpm/
 #   modules-arch   ish-module-<name> .pkg.tar.zst -> dist/modules/arch/
 #   modules-macos  ish-module-<name>-<ver>-macos.tar.gz (+ .pkg on a Mac) -> dist/modules/macos/
 #   modules-aur    PKGBUILD + .SRCINFO per module for the AUR (opt-in, never published) -> dist/modules/aur/
@@ -34,7 +34,8 @@
 # "all" builds macos, fedora, rhel, sles, deb, arch and the four modules-* targets
 # (debian, ubuntu and modules-aur are opt-in).
 # RPM, deb and arch targets package `git archive HEAD`, so commit your changes first.
-# modules-* targets package the working tree and need no Rust: each module is a script.
+# modules-* targets package the working tree. Script modules need no Rust; native ones (postgres,
+# mysql) are compiled with cargo (in the container for deb, rpm and arch) and their packages are per CPU architecture.
 # Exit status is non-zero if any selected target failed.
 set -uo pipefail
 
@@ -67,8 +68,10 @@ can_run() {
                 command -v lipo >/dev/null 2>&1 || { echo "lipo not found (install Xcode command line tools)"; return 1; }
             fi ;;
         modules-*)
-            [ -n "$(ls "$ROOT"/modules/*/module.ish "$ROOT"/modules/*/main.rs 2>/dev/null)" ] || { echo "no modules under modules/"; return 1; }
-            case $1 in modules-macos) ;; *)
+            [ -n "$(ls "$ROOT"/modules/*/module.ish 2>/dev/null)" ] || { echo "no modules under modules/"; return 1; }
+            case $1 in modules-macos)
+                if [ -n "$(ls "$ROOT"/modules/*/main.rs 2>/dev/null)" ]; then command -v cargo >/dev/null 2>&1 || { echo "cargo not found (native modules need Rust: https://rustup.rs)"; return 1; }; fi ;;
+            *)
                 command -v docker >/dev/null 2>&1 || { echo "needs docker"; return 1; } ;;
             esac ;;
         fedora|rhel|sles|deb|debian|ubuntu|arch)

@@ -46,7 +46,10 @@
 #   ISH_MODULE_TAG        git tag the AUR package downloads (default v<Cargo.toml version>)
 #
 # Container formats need Docker and work from macOS or Linux. The sources are
-# read from the working tree, not from `git archive`.
+# read from the working tree, not from `git archive`. Native modules are built
+# inside the container (a Rust toolchain is installed with rustup when the
+# container has none) and so match its libc: the deb is built on Ubuntu 22.04
+# and runs on Debian 12+/Ubuntu 22.04+, the rpm on AlmaLinux 9 and newer.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -131,6 +134,39 @@ load_meta() {
         || die "$name: version '$version' must look like 1.2.3 (digits and dots; no '-')"
     [ -n "$desc" ] || desc="IntentShell module $name"
     desc=${desc//$'\r'/}
+    native=0
+    [ -f "$MODS/$name/main.rs" ] && native=1
+    return 0
+}
+
+# ---- native modules -----------------------------------------------------------
+NATIVE_OUT=${NATIVE_OUT:-}   # where built module.bin files are collected: NATIVE_OUT/NAME/module.bin
+
+# cargo_ok: a cargo new enough for the modules (1.78+) is on PATH.
+cargo_ok() { cargo --version 2>/dev/null | awk '{split($2,v,"."); exit !(v[1]>1 || v[2]>=78)}'; }
+
+ensure_rust() {
+    cargo_ok && return 0
+    echo "installing a Rust toolchain with rustup" >&2
+    export CARGO_HOME=${CARGO_HOME:-$HOME/.cargo} RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}
+    curl -fsSL "https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init" -o /tmp/rustup-init
+    chmod +x /tmp/rustup-init
+    /tmp/rustup-init -y --profile minimal --default-toolchain stable >/dev/null
+    export PATH="$CARGO_HOME/bin:$PATH"
+    cargo_ok || die "no usable cargo"
+}
+
+# build_native NAME: compile bin ish-module-NAME into $NATIVE_OUT/NAME/module.bin. The
+# tree is copied first because /src is read-only in the containers.
+build_native() {
+    local name=$1 src
+    [ -x "$NATIVE_OUT/$name/module.bin" ] && return 0
+    src=$(mktemp -d)
+    ( cd "$ROOT" && tar --exclude=./target --exclude=./.git --exclude=./dist -cf - . ) | tar -xf - -C "$src"
+    ( cd "$src" && cargo build --release --locked --bin "ish-module-$name" ) || die "cargo build failed for module $name"
+    mkdir -p "$NATIVE_OUT/$name"
+    install -m755 "$src/target/release/ish-module-$name" "$NATIVE_OUT/$name/module.bin"
+    rm -rf "$src"
 }
 
 core_dep_deb()  { if [ -n "${ISH_MODULE_CORE_MIN:-}" ]; then echo "intentshell (>= $ISH_MODULE_CORE_MIN)"; else echo intentshell; fi; }
@@ -142,9 +178,18 @@ core_dep_arch() { if [ -n "${ISH_MODULE_CORE_MIN:-}" ]; then echo "intentshell>=
 stage_tree() {
     local name=$1 root=$2 sub=$3
     mkdir -p "$root/$sub"
-    cp -R "$MODS/$name" "$root/$sub/$name"
+    if [ "${native:-0}" = 1 ]; then
+        # only the header file and the binary: the Rust sources stay out of the package
+        mkdir -p "$root/$sub/$name"
+        cp "$MODS/$name/module.ish" "$root/$sub/$name/module.ish"
+        cp "$NATIVE_OUT/$name/module.bin" "$root/$sub/$name/module.bin"
+    else
+        cp -R "$MODS/$name" "$root/$sub/$name"
+    fi
     find "$root/$sub/$name" -type d -exec chmod 755 {} +
     find "$root/$sub/$name" -type f -exec chmod 644 {} +
+    [ -f "$root/$sub/$name/module.bin" ] && chmod 755 "$root/$sub/$name/module.bin"
+    return 0
 }
 
 # stage_module NAME ROOTDIR SUBDIR: a native module installs its binary as NAME/module.bin
@@ -170,7 +215,8 @@ build_deb() {
     [ "$kind" = native ] && debarch=$(deb_arch)
     install -Dm644 "$ROOT/LICENSE" "$w/root/usr/share/doc/$pkg/copyright"
     mkdir -p "$w/root/DEBIAN"
-    local kb
+    local kb debarch=all
+    [ "$native" = 1 ] && debarch=$(dpkg --print-architecture)
     kb=$(du -sk "$w/root/usr" | cut -f1)
     cat > "$w/root/DEBIAN/control" <<EOF
 Package: $pkg
@@ -194,8 +240,9 @@ EOF
 }
 
 build_rpm() {
-    local name=$1 out=$2 w
+    local name=$1 out=$2 w buildarch=
     load_meta "$name"
+    [ "$native" = 1 ] || buildarch="BuildArch:      noarch"
     w=$(mktemp -d)
     stage_module "$name" "$w/stage" "$LIBDIR"
     cp "$ROOT/LICENSE" "$w/LICENSE"
@@ -313,8 +360,9 @@ build_aur() {
 }
 
 build_macos() {
-    local name=$1 out=$2 w tarball tarflags=()
+    local name=$1 out=$2 w tarball tarflags=() suffix=macos
     load_meta "$name"
+    [ "$native" = 1 ] && suffix=macos-$(uname -m)
     w=$(mktemp -d)
     stage_module "$name" "$w/root" "$MACDIR"
     local sfx=""
@@ -348,14 +396,22 @@ inner() {
     BIN_DIR=/modbins
     export DEBIAN_FRONTEND=noninteractive
     case $format in
-        deb) apt-get update -qq && apt-get install -y --no-install-recommends dpkg-dev xz-utils >/dev/null ;;
-        rpm) dnf install -y rpm-build >/dev/null ;;
+        deb) apt-get update -qq && apt-get install -y --no-install-recommends dpkg-dev xz-utils curl ca-certificates gcc libc6-dev >/dev/null ;;
+        rpm) dnf install -y rpm-build gcc >/dev/null ;;
         arch|aur)
-            pacman --disable-sandbox -Syu --noconfirm --needed base-devel sudo >/dev/null
+            pacman --disable-sandbox -Syu --noconfirm --needed base-devel sudo rust >/dev/null
             useradd -m builder
             ;;
     esac
     local name
+    # native modules are compiled here, as root, into a directory the builder can read
+    NATIVE_OUT=/tmp/ish-native; export NATIVE_OUT
+    if [ "$format" != aur ]; then
+        for name in "$@"; do
+            if [ -f "$MODS/$name/main.rs" ]; then ensure_rust; build_native "$name"; fi
+        done
+        if [ -d "$NATIVE_OUT" ]; then chmod -R a+rX "$NATIVE_OUT"; fi
+    fi
     case $format in
         deb|rpm) for name in "$@"; do "build_$format" "$name" "$out"; done ;;
         arch|aur)
@@ -405,7 +461,17 @@ main() {
     out=$(cd "$out" && pwd)
 
     if [ "$format" = macos ]; then
-        for n in "${found[@]}"; do build_macos "$n" "$out"; done
+        for n in "${found[@]}"; do
+            if [ -f "$MODS/$n/main.rs" ] && [ -z "$NATIVE_OUT" ]; then
+                command -v cargo >/dev/null 2>&1 || die "module $n is native: need cargo (https://rustup.rs)"
+                NATIVE_OUT=$(mktemp -d)
+            fi
+        done
+        for n in "${found[@]}"; do
+            [ -f "$MODS/$n/main.rs" ] && build_native "$n"
+            build_macos "$n" "$out"
+        done
+        if [ -n "$NATIVE_OUT" ]; then rm -rf "$NATIVE_OUT"; fi
     else
         command -v docker >/dev/null 2>&1 || die "need docker for --format $format"
         local image platform=()

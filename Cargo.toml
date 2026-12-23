@@ -16,23 +16,11 @@ serde_json = "1.0"
 name = "ish"
 path = "src/main.rs"
 
-# Native (binary) modules: one `ish-module-NAME` executable each.
+# Native (binary) modules, each packaged separately as ish-module-NAME (see modules/)
 [[bin]]
-name = "ish-module-math"
-path = "modules/math/main.rs"
+name = "ish-module-postgres"
+path = "modules/postgres/main.rs"
 
 [[bin]]
-name = "ish-module-git"
-path = "modules/git/main.rs"
-
-[[bin]]
-name = "ish-module-nginx"
-path = "modules/nginx/main.rs"
-
-[[bin]]
-name = "ish-module-apache"
-path = "modules/apache/main.rs"
-
-[[bin]]
-name = "ish-module-mongodb"
-path = "modules/mongodb/main.rs"
+name = "ish-module-mysql"
+path = "modules/mysql/main.rs"
