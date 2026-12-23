@@ -79,6 +79,9 @@ redact any setting whose name contains `password`, `secret` or `token`.
   touch a server with a broken one.
 - Stopping or restarting the **primary of a replica set** (which causes an
   election and a short write outage) asks first.
+- `mdb start`, `stop` and `restart` act on this machine's server. They are
+  refused when `MDB_HOST` or `MDB_URI` names another host, or a port that differs
+  from `net.port` in the configuration file.
 - Operation listings never show query documents, only the type, namespace and
   plan, because those documents contain your data.
 
