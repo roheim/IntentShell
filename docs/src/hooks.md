@@ -96,7 +96,7 @@ end
 ```
 
 Anyone can then `hook add bar:refreshed their_fn`. Use your module's name as
-the namespace. The bundled modules do this: `modules/apache/module.ish` fires
+the namespace. The bundled modules do this: `modules/apache/` fires
 `apache:changed ACTION DOMAIN` and `apache:service ACTION STATUS` (see
 [Apache HTTPD module](apache.md)).
 `modules/mongodb` fires `mdb:started`, `mdb:config` and other `mdb:` events (see

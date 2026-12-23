@@ -311,3 +311,44 @@ they learned the hard way, for the next author:
   and split them in an `sh` helper.
 - Test against stubs and a fake of the tool you wrap (see `tests/`), so a test
   never depends on what is installed, running or mounted on the machine.
+
+## Native (binary) modules
+
+A module can also be a compiled executable, written in Rust (preferred), C, C++ or Go.
+Put it at `NAME/module.bin` (`module.bin.exe` on Windows) or `ish-module-NAME` in any module
+directory. It is a separate process: nothing is loaded into the shell, and the same
+trust and permission rules as for scripts apply. A native module wins over a script of the same name.
+
+On `module load` the shell runs `BIN --ish-manifest`, which must print lines of
+
+```text
+description: One line
+version: 1.0.0
+command: mycmd
+command: mycmd2
+```
+
+Each `command:` becomes a command. Typing `mycmd a b` runs `BIN mycmd a b` with
+`INTENTSHELL_HOME` and `ISH_MODULE_DIR` set, so it works in pipelines and redirections.
+Functions and builtins take precedence over module commands. `module unload` removes the
+commands; `module info NAME` lists them. Native modules do not register hooks or info
+providers yet.
+
+### Bundled native modules
+
+The `postgres` ([`pgdb`](postgres.md)) and `mysql` ([`mydb`](mysql.md)) modules are native. In
+the repository a native module is a directory under `modules/` with
+
+- `main.rs`, the Rust source, built as `[[bin]] name = "ish-module-NAME"` in the root `Cargo.toml`
+  (standard library plus `serde_json` only; `modules/dbcommon/lib.rs` is shared code that the two
+  database modules include with `#[path]`);
+- `module.ish`, only the `# description:` and `# version:` header comments, which the package
+  tooling and `module list` read when no binary is installed.
+
+`cargo build --release` produces `target/release/ish-module-NAME`; copy it to
+`NAME/module.bin` in a module directory. `./build.sh modules` does the work for packages: it
+compiles each native module (inside the container for deb, rpm and arch, so the binary matches
+that distribution's libc), and the resulting `ish-module-NAME` package is **per CPU
+architecture** (`amd64`/`x86_64`/`aarch64`) and contains just `module.ish` and `module.bin`. Tests
+for a native module run its binary (`env!("CARGO_BIN_EXE_ish-module-NAME")`) against stub programs,
+see `tests/postgres_module_tests.rs`.

@@ -1,5 +1,6 @@
 use crate::ast::{
-    List, ListOp, Pipeline, Redirect, RedirectKind, Script, SimpleCommand, Statement, StmtKind, Word,
+    List, ListOp, Pipeline, Redirect, RedirectKind, Script, SimpleCommand, Statement, StmtKind,
+    Word,
 };
 use crate::lexer::{tokenize, SpannedToken, Token};
 
@@ -79,7 +80,10 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_statements(&mut self, stop_keywords: &[&'static str]) -> Result<Vec<Statement>, ParseError> {
+    fn parse_statements(
+        &mut self,
+        stop_keywords: &[&'static str],
+    ) -> Result<Vec<Statement>, ParseError> {
         let saved_stops = self.block_stops.clone();
         self.block_stops = stop_keywords.to_vec();
         let mut stmts = Vec::new();
@@ -407,7 +411,13 @@ impl<'a> Parser<'a> {
                     end_byte = st.end;
                     self.pos += 1;
                 }
-                Token::Gt | Token::GtGt | Token::Lt | Token::TwoGt | Token::TwoGtGt | Token::AmpGt | Token::AmpGtGt => {
+                Token::Gt
+                | Token::GtGt
+                | Token::Lt
+                | Token::TwoGt
+                | Token::TwoGtGt
+                | Token::AmpGt
+                | Token::AmpGtGt => {
                     let kind = match st.token {
                         Token::Gt => RedirectKind::StdoutTrunc,
                         Token::GtGt => RedirectKind::StdoutAppend,

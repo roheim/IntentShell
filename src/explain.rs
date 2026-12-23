@@ -52,7 +52,10 @@ pub fn explain_command(input: &str) -> String {
     }
 
     if !risk.reasons.is_empty() {
-        out.push_str(&format!("\n  {}\n", paint("Safety Notes:", &format!("{BOLD}{YELLOW}"))));
+        out.push_str(&format!(
+            "\n  {}\n",
+            paint("Safety Notes:", &format!("{BOLD}{YELLOW}"))
+        ));
         for r in &risk.reasons {
             out.push_str(&format!("    • {r}\n"));
         }
@@ -101,8 +104,10 @@ fn explain_stage(stage: &str, out: &mut String) {
 
     let canon = crate::winvocab::canonicalize(&tokens[idx], args);
     let summary = match &canon {
-        Some(c) => crate::winvocab::describe(&c.original).unwrap_or_else(|| describe_binary(c.bin, &c.args)),
-        None => crate::winvocab::describe(&bin.to_ascii_lowercase()).unwrap_or_else(|| describe_binary(bin, args)),
+        Some(c) => crate::winvocab::describe(&c.original)
+            .unwrap_or_else(|| describe_binary(c.bin, &c.args)),
+        None => crate::winvocab::describe(&bin.to_ascii_lowercase())
+            .unwrap_or_else(|| describe_binary(bin, args)),
     };
     out.push_str(&format!(
         "  {} {} — {}\n",
@@ -114,7 +119,7 @@ fn explain_stage(stage: &str, out: &mut String) {
         out.push_str(&format!(
             "      {} {}\n",
             paint("≈ Unix equivalent:", DIM),
-            paint(&format!("{} {}", c.bin, c.args.join(" ")).trim().to_string(), DIM)
+            paint(format!("{} {}", c.bin, c.args.join(" ")).trim(), DIM)
         ));
     }
 
@@ -134,12 +139,19 @@ fn explain_stage(stage: &str, out: &mut String) {
                 "&>>" => "redirect stdout & stderr (append)",
                 _ => "redirect",
             };
-            out.push_str(&format!("      {} {} → {desc}\n", paint(&format!("{a} {target}"), YELLOW), ""));
+            out.push_str(&format!(
+                "      {} {} → {desc}\n",
+                paint(&format!("{a} {target}"), YELLOW),
+                ""
+            ));
             i += 2;
             continue;
         }
         if a == "2>&1" {
-            out.push_str(&format!("      {} → merge stderr into stdout\n", paint(a, YELLOW)));
+            out.push_str(&format!(
+                "      {} → merge stderr into stdout\n",
+                paint(a, YELLOW)
+            ));
             i += 1;
             continue;
         }
@@ -256,7 +268,9 @@ fn describe_binary(bin: &str, args: &[String]) -> &'static str {
 
 fn describe_flag(bin: &str, flag: &str) -> Option<&'static str> {
     match (bin, flag) {
-        ("rm", "-r") | ("rm", "-R") | ("rm", "--recursive") => Some("remove directories and their contents recursively"),
+        ("rm", "-r") | ("rm", "-R") | ("rm", "--recursive") => {
+            Some("remove directories and their contents recursively")
+        }
         ("rm", "-f") | ("rm", "--force") => Some("ignore missing files and never prompt"),
         ("rm", "-i") => Some("prompt before every removal"),
         ("rm", "-v") => Some("verbose: print each removed file"),
@@ -271,7 +285,9 @@ fn describe_flag(bin: &str, flag: &str) -> Option<&'static str> {
         ("cp" | "mv", "-f") => Some("force overwrite without prompting"),
         ("cp" | "mv", "-v") => Some("verbose output of copied/moved paths"),
         ("cp" | "mv", "-n") => Some("no-clobber: do not overwrite existing files"),
-        ("chmod" | "chown", "-R") | ("chmod" | "chown", "--recursive") => Some("apply recursively to all files in directory"),
+        ("chmod" | "chown", "-R") | ("chmod" | "chown", "--recursive") => {
+            Some("apply recursively to all files in directory")
+        }
         ("grep" | "rg", "-i") => Some("case-insensitive search"),
         ("grep" | "rg", "-r") | ("grep", "-R") => Some("search directories recursively"),
         ("grep" | "rg", "-n") => Some("show line numbers"),

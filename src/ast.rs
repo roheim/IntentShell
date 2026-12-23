@@ -72,14 +72,14 @@ pub struct Redirect {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RedirectKind {
-    StdoutTrunc,   // >
-    StdoutAppend,  // >>
-    Stdin,         // <
-    StderrTrunc,   // 2>
-    StderrAppend,  // 2>>
-    StderrToOut,   // 2>&1
-    BothTrunc,     // &>
-    BothAppend,    // &>>
+    StdoutTrunc,  // >
+    StdoutAppend, // >>
+    Stdin,        // <
+    StderrTrunc,  // 2>
+    StderrAppend, // 2>>
+    StderrToOut,  // 2>&1
+    BothTrunc,    // &>
+    BothAppend,   // &>>
 }
 
 #[derive(Debug, Clone, PartialEq)]

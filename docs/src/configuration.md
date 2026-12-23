@@ -94,6 +94,7 @@ end
 | `ANTHROPIC_API_KEY` | API key for the Anthropic Messages API. | unset |
 | `OLLAMA_HOST` | Base URL of an Ollama server. | `http://127.0.0.1:11434` when the `ollama` provider is chosen |
 | `INTENTSHELL_THEME` | Color theme: `default`, `dracula`, `nord`, `solarized-dark`, `solarized-light`, `gruvbox`, `monokai`, `tokyo-night`, `catppuccin` or `one-dark`. Unknown names are ignored. | `default` |
+| `ISH_EVENT_FILE` | Set by the shell for [native modules](modules.md#native-binary-modules): a file the module appends events and `!` script lines to. Not meant to be set by hand. | set per call |
 | `INTENTSHELL_MODULE_PATH` | Extra directories to search for [modules](modules.md), after the per-user directories and before the system-wide ones. Colon-separated (semicolon on Windows). | unset |
 | `INTENTSHELL_INFO_SAMPLE_MS` | Sampling interval in milliseconds (20 to 5000) of the rate-based `info` providers `cpuperf`, `diskio` and `network`. | 250 |
 | `INTENTSHELL_MODULES` | Set to `0`, `false` or `off` to skip auto-loading enabled modules for this run. | on |

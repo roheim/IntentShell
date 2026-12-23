@@ -14,8 +14,8 @@
 
 use crate::shell::Shell;
 use crate::sysinfo::{self, Kv};
-use crate::{sysextra, sysperf};
 use crate::table::{format_bytes, Table};
+use crate::{sysextra, sysperf};
 
 pub const BUILTIN: &[(&str, &str)] = &[
     ("os", "operating system, kernel, architecture, hostname"),
@@ -26,15 +26,24 @@ pub const BUILTIN: &[(&str, &str)] = &[
     ("procs", "process count and the busiest process"),
     ("disk", "usage of the root file system"),
     ("disks", "space on every mounted file system, in bytes"),
-    ("cpuperf", "CPU utilisation in total and per core, clock speed"),
+    (
+        "cpuperf",
+        "CPU utilisation in total and per core, clock speed",
+    ),
     ("diskio", "disk throughput, IOPS, latency and busy time"),
-    ("network", "interfaces, addresses, traffic rates, listening ports"),
+    (
+        "network",
+        "interfaces, addresses, traffic rates, listening ports",
+    ),
     ("thermal", "temperatures and fan speeds"),
     ("battery", "charge, state and health of the battery"),
     ("services", "failed or stopped system services"),
     ("updates", "pending package updates and reboot required"),
     ("logins", "signed-in users and failed login attempts"),
-    ("containers", "running Docker or Podman containers and their usage"),
+    (
+        "containers",
+        "running Docker or Podman containers and their usage",
+    ),
     ("gpu", "GPU load and memory"),
 ];
 
@@ -51,7 +60,9 @@ pub fn is_builtin(name: &str) -> bool {
 pub fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.chars().next().is_some_and(|c| c.is_ascii_lowercase())
-        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
 }
 
 /// Collect every fact of one provider.
@@ -76,9 +87,10 @@ pub fn collect(shell: &mut Shell, name: &str) -> Result<Kv, String> {
         "containers" => sysextra::containers_facts(),
         "gpu" => sysextra::gpu_facts(),
         _ => {
-            let entry = shell.providers.get(name).cloned().ok_or_else(|| {
-                format!("unknown provider '{name}' (run `info` to list them)")
-            })?;
+            let entry =
+                shell.providers.get(name).cloned().ok_or_else(|| {
+                    format!("unknown provider '{name}' (run `info` to list them)")
+                })?;
             let text = crate::exec::capture_command_output(shell, &entry.command);
             Ok(sysinfo::parse_kv_lines(&text))
         }
@@ -87,7 +99,9 @@ pub fn collect(shell: &mut Shell, name: &str) -> Result<Kv, String> {
 
 /// One fact by `provider.key`, e.g. `get(shell, "memory.used_pct")`.
 pub fn get(shell: &mut Shell, path: &str) -> Result<String, String> {
-    let (provider, key) = path.split_once('.').ok_or_else(|| format!("'{path}' is not PROVIDER.KEY"))?;
+    let (provider, key) = path
+        .split_once('.')
+        .ok_or_else(|| format!("'{path}' is not PROVIDER.KEY"))?;
     let facts = collect(shell, provider)?;
     facts
         .into_iter()
@@ -98,18 +112,30 @@ pub fn get(shell: &mut Shell, path: &str) -> Result<String, String> {
 
 pub fn register(shell: &mut Shell, name: &str, command: &str) -> Result<(), String> {
     if !valid_name(name) {
-        return Err(format!("invalid provider name '{name}' (lowercase letters, digits, - and _)"));
+        return Err(format!(
+            "invalid provider name '{name}' (lowercase letters, digits, - and _)"
+        ));
     }
     if is_builtin(name) {
-        return Err(format!("'{name}' is a built-in provider and cannot be replaced"));
+        return Err(format!(
+            "'{name}' is a built-in provider and cannot be replaced"
+        ));
     }
     let owner = shell.current_module.clone();
-    shell.providers.insert(name.to_string(), ProviderEntry { command: command.to_string(), owner });
+    shell.providers.insert(
+        name.to_string(),
+        ProviderEntry {
+            command: command.to_string(),
+            owner,
+        },
+    );
     Ok(())
 }
 
 pub fn remove_owned_by(shell: &mut Shell, owner: &str) {
-    shell.providers.retain(|_, p| p.owner.as_deref() != Some(owner));
+    shell
+        .providers
+        .retain(|_, p| p.owner.as_deref() != Some(owner));
 }
 
 fn json_value(v: &str) -> serde_json::Value {
@@ -157,11 +183,16 @@ fn provider_names(shell: &Shell) -> Vec<String> {
     names
 }
 
-const USAGE: &str = "usage: info [NAME | NAME.KEY | all | register NAME COMMAND | unregister NAME] [--json]";
+const USAGE: &str =
+    "usage: info [NAME | NAME.KEY | all | register NAME COMMAND | unregister NAME] [--json]";
 
 pub fn cmd(shell: &mut Shell, args: &[String]) -> i32 {
     let json = args.iter().any(|a| a == "--json");
-    let rest: Vec<&str> = args.iter().filter(|a| *a != "--json").map(|s| s.as_str()).collect();
+    let rest: Vec<&str> = args
+        .iter()
+        .filter(|a| *a != "--json")
+        .map(|s| s.as_str())
+        .collect();
     match rest.as_slice() {
         [] => {
             let mut tbl = Table::new(vec!["Provider", "Source", "Description"]);
@@ -171,11 +202,18 @@ pub fn cmd(shell: &mut Shell, args: &[String]) -> i32 {
             let mut custom: Vec<_> = shell.providers.iter().collect();
             custom.sort_by(|a, b| a.0.cmp(b.0));
             for (n, p) in custom {
-                let src = p.owner.as_ref().map(|o| format!("module {o}")).unwrap_or_else(|| "user".to_string());
+                let src = p
+                    .owner
+                    .as_ref()
+                    .map(|o| format!("module {o}"))
+                    .unwrap_or_else(|| "user".to_string());
                 tbl.add_row(vec![n.clone(), src, format!("runs `{}`", p.command)]);
             }
             if json {
-                outln!("{}", serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default());
+                outln!(
+                    "{}",
+                    serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default()
+                );
             } else {
                 out!("{}", tbl.render());
             }
@@ -215,7 +253,11 @@ pub fn cmd(shell: &mut Shell, args: &[String]) -> i32 {
                 }
             }
             if json {
-                outln!("{}", serde_json::to_string_pretty(&serde_json::Value::Object(all)).unwrap_or_default());
+                outln!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::Value::Object(all))
+                        .unwrap_or_default()
+                );
             } else {
                 out!("{}", tbl.render());
             }
@@ -238,7 +280,10 @@ pub fn cmd(shell: &mut Shell, args: &[String]) -> i32 {
         [name] => match collect(shell, name) {
             Ok(facts) => {
                 if json {
-                    outln!("{}", serde_json::to_string_pretty(&facts_json(&facts)).unwrap_or_default());
+                    outln!(
+                        "{}",
+                        serde_json::to_string_pretty(&facts_json(&facts)).unwrap_or_default()
+                    );
                 } else {
                     let mut tbl = Table::new(vec!["Key", "Value"]);
                     for (k, v) in &facts {

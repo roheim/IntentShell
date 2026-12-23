@@ -13,7 +13,7 @@ this page for agents.
   planner are hand-written. Extend existing modules instead of adding crates.
 - It must build and pass its tests on Linux, macOS and Windows (CI runs all
   three). Keep platform-specific code out of the core, see below.
-- Extensions are `ish` scripts, never native plugins.
+- Extensions are `ish` scripts or native module executables (separate processes, never `dlopen`).
 - If a module needs something from the core, **add a new hook; never change an
   existing one**, and make the new hook as flexible as possible. See
   [Adding a new core event](hooks.md#adding-a-new-core-event).
@@ -53,7 +53,7 @@ history, the snapshot store, hooks and info providers.
 | `intent.rs`, `http.rs` | `?` planning, offline planner, LLM providers |
 | `modules.rs`, `hooks.rs`, `info.rs` | extensions: `module`, `hook`, `info` |
 | `sysinfo.rs`, `sysperf.rs`, `sysextra.rs` | `info` data: basic facts, space and performance, and the extra providers |
-| `modules/<name>/` | bundled modules (`nginx`, `apache`, `git`, `mongodb`, `math`), each a `module.ish` plus helper files |
+| `modules/<name>/` | bundled modules (`nginx`, `apache`, `git`, `mongodb`, `math`), each a `module.ish` plus helper files; `postgres` and `mysql` are native (`main.rs`, built as `ish-module-NAME`) and share `modules/dbcommon/lib.rs` |
 | `rc.rs` | startup files and enabled modules |
 | `editor.rs`, `highlight.rs`, `complete.rs`, `history.rs`, `theme.rs`, `ansi.rs` | REPL UI |
 | `ioctx.rs` | where builtins write: `outln!`, `errln!`, scoped redirects and capture |
