@@ -204,7 +204,8 @@ mountN_path, mountN_filesystem, mountN_size_bytes, mountN_used_bytes,
 mountN_avail_bytes, mountN_used_pct
 .TP
 .B cpuperf
-util_pct (all cores), cpuN_pct (each core, Linux, macOS and Windows), sample_ms, freq_mhz, max_freq_mhz
+util_pct (all cores), cpuN_pct (each core, Linux, macOS and Windows),
+sample_ms, freq_mhz, max_freq_mhz
 .TP
 .B diskio
 read_bytes_per_sec, write_bytes_per_sec, total_bytes_per_sec, read_iops,
@@ -216,10 +217,12 @@ interfaces, rx_bytes, tx_bytes, rx_bytes_per_sec, tx_bytes_per_sec, errors,
 names, listening_ports, listening_port_list, IF_rx_bytes, IF_tx_bytes, IF_addr
 .TP
 .B thermal
-max_temp_c, sensors, fans, CHIP_LABEL_c, CHIP_fanN_rpm (macOS: cpu_speed_limit_pct, throttled)
+max_temp_c, sensors, fans, CHIP_LABEL_c,
+CHIP_fanN_rpm (macOS: cpu_speed_limit_pct, throttled)
 .TP
 .B battery
-present, percent, status, ac_online, health_pct, cycle_count, power_watts, time_remaining
+present, percent, status, ac_online, health_pct, cycle_count,
+power_watts, time_remaining
 .TP
 .B services
 manager, failed_count, failed, state, total
@@ -234,7 +237,8 @@ sessions, unique_users, users, failed_count
 runtime, total, running, cpu_pct, cN_name, cN_image, cN_cpu_pct, cN_mem_bytes
 .TP
 .B gpu
-count, gpuN_name, gpuN_util_pct, gpuN_mem_used_bytes, gpuN_mem_total_bytes, gpuN_temp_c
+count, gpuN_name, gpuN_util_pct, gpuN_mem_used_bytes,
+gpuN_mem_total_bytes, gpuN_temp_c
 .PP
 Keys ending in
 .B _per_sec
