@@ -68,7 +68,7 @@ jobs:
       - name: Build zip
         shell: pwsh
         run: ./build-windows.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ish-windows
           path: dist/windows/*.zip
