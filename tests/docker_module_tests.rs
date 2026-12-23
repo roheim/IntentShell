@@ -163,7 +163,8 @@ fn lifecycle_and_shell_pass_through() {
     let out = dk(&e, "dk stop --all\ndk sh web ls -l\ndk rm\ndk bogus");
     let c = calls(&e);
     assert!(c.contains("stop aaa bbb"), "{c}");
-    assert!(c.contains("exec -it web ls -l"), "{c}");
+    // no TTY in a test run, so none is asked for
+    assert!(c.contains("exec -i web ls -l"), "{c}");
     assert!(out.contains("usage: dk rm"), "{out}");
     assert!(out.contains("unknown command 'bogus'"), "{out}");
     let _ = std::fs::remove_dir_all(&e.home);
