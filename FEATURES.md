@@ -62,6 +62,7 @@ More: [the interactive shell](docs/src/repl.md),
 - `try ... catch ... end` for commands that may fail, and `set -e`
 - Integer arithmetic with `$((...))`
 - No word splitting: a value is always one word, even with spaces in it
+- `ish check script.ish` finds mistakes before you run it: unclosed blocks, `bash` habits, tests that are always false, misspelled names
 
 ```ish
 fn count_logs(dir)
@@ -102,7 +103,7 @@ More: [structured tables](docs/src/tables.md),
 
 ## Modules
 
-Modules add commands. Thirteen come with the project, each in its own
+Modules add commands. Fourteen come with the project, each in its own
 `ish-module-NAME` package, and none loads until you run `module enable NAME`.
 
 | Module | Command | What it does |
@@ -111,6 +112,7 @@ Modules add commands. Thirteen come with the project, each in its own
 | [`backup`](docs/src/backup.md) | `backup` | Scheduled file and database backups, with restore tests |
 | [`docker`](docs/src/docker.md) | `dk` | Docker and Podman containers, logs, shells, cleanup |
 | [`git`](docs/src/git.md) | `gx` | Checked commits, sync, undo, cleanup, releases, worktrees |
+| [`kubernetes`](docs/src/kubernetes.md) | `kube` | Kubernetes pods, logs, restart reasons, rolling restarts |
 | [`math`](docs/src/math.md) | `math`, `calc` | Calculator, statistics, unit conversion, matrices, equations, plots |
 | [`mongodb`](docs/src/mongodb.md) | `mdb` | MongoDB service, health, performance, users, backups |
 | [`mysql`](docs/src/mysql.md) | `mydb` | The same for MySQL and MariaDB |

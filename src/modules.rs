@@ -426,7 +426,7 @@ pub fn set_enabled(shell: &Shell, name: &str, on: bool) -> std::io::Result<()> {
     fs::write(enabled_file(shell), text)
 }
 
-fn too_open(path: &Path) -> bool {
+pub(crate) fn too_open(path: &Path) -> bool {
     fs::metadata(path)
         .ok()
         .and_then(|m| crate::sys::file_mode(&m))
@@ -440,7 +440,7 @@ pub enum Loaded {
 }
 
 /// Resolve `spec` (a module name, or a path to a `.ish` file or module directory).
-fn resolve(shell: &Shell, spec: &str) -> Result<(String, PathBuf), String> {
+pub(crate) fn resolve(shell: &Shell, spec: &str) -> Result<(String, PathBuf), String> {
     if spec.contains('/')
         || spec.contains('\\')
         || spec.ends_with(".ish")
@@ -633,13 +633,12 @@ pub fn unload(shell: &mut Shell, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Load every enabled module, recording each in `shell.rc_report`.
-/// Called by the startup-file loader between `config.intentshell` and the rc files.
-pub fn autoload(shell: &mut Shell) {
+/// The modules that load at startup, in order.
+pub fn autoload_names(shell: &Shell) -> Vec<String> {
     if env::var("INTENTSHELL_MODULES")
         .is_ok_and(|v| matches!(v.to_lowercase().as_str(), "0" | "false" | "off"))
     {
-        return;
+        return Vec::new();
     }
     let mut names = system_enabled(shell);
     for n in enabled(shell) {
@@ -647,7 +646,13 @@ pub fn autoload(shell: &mut Shell) {
             names.push(n);
         }
     }
-    for name in names {
+    names
+}
+
+/// Load every enabled module, recording each in `shell.rc_report`.
+/// Called by the startup-file loader between `config.intentshell` and the rc files.
+pub fn autoload(shell: &mut Shell) {
+    for name in autoload_names(shell) {
         let path = find(shell, &name).unwrap_or_else(|| new_module_dir(shell).join(&name));
         let status = match load(shell, &name, true) {
             Ok(Loaded::Fresh(0)) => RcStatus::Loaded,

@@ -50,6 +50,64 @@ Other ways to run code:
 - **Piped input** is read to the end and run as one script; it is not
   interactive.
 
+## Checking a script
+
+`ish check` reads a script and reports mistakes. It never runs any part of it,
+not even a `$(...)`:
+
+```console
+$ ish check deploy.ish
+deploy.ish:4:4: error: this is always true: it tests one word that contains '='
+    if test $dest=/ then
+    hint: put spaces around the =
+deploy.ish:9:10: warning: the loop runs once: $hosts is text, and text is not split into words
+    for h in $hosts do
+    hint: make it a list: hosts=[a b c], or hosts=[$(command)] for lines
+deploy.ish:12:7: warning: $verison is never set
+    echo "$verison is live"
+    hint: did you mean $version?
+deploy.ish: 1 error, 2 warnings
+```
+
+Each line starts with the file, line and column. An **error** fails or does
+something other than what is written. A **warning** is probably not what you
+meant, or depends on the machine. Among other things it finds:
+
+- syntax errors, with the place where an unclosed block starts
+- forms from other shells that `ish` does not have, such as `[[ ]]`, `case`,
+  `local`, backquotes and here-documents
+- tests that are always true or always false, such as `test $x=1`, `[ $a > $b ]`
+  and `test -r file`
+- text used like a list, and lists written with commas
+- changes to a variable that are lost when a function returns
+- names that are never set, misspelled commands, functions called too early or
+  with too many arguments
+- columns that a table does not have, in `where` and `sort-by`
+- commands after `exit` or `return`, and `break` outside a loop
+
+A syntax error hides everything else, so fix it and check again.
+
+| Form | Meaning |
+|---|---|
+| `ish check FILE...` | check one or more files; `-` is standard input |
+| `ish check --json FILE...` | an array of objects with `file`, `line`, `column`, `severity`, `message` and `hint` |
+| `ish --norc check FILE` | do not count names from your startup files as known |
+
+The exit status is 0 if nothing was found, 1 if there are errors or warnings,
+and 2 if a file cannot be read. That makes it easy to use before a commit or in
+CI.
+
+Files read with `source`, your startup files and modules are searched for the
+functions, aliases and variables they define. If one cannot be found, unknown
+names are not reported. Commands inside `if`, `match` or after `&&` and `||` may
+be meant for another system, so a missing one is reported only if it looks like a
+typo.
+
+To keep a line that you wrote on purpose, end it with `# check: ignore`, or put
+that comment on a line of its own above it.
+
+A script that is itself called `check` runs with `ish ./check`.
+
 ## Exit codes in practice
 
 ```ish

@@ -28,6 +28,10 @@ ish \- intent-aware, snapshot-safe shell for macOS, Linux and Windows
 .I command
 .RI [ word " ...]"
 .br
+.B ish check
+.RB [ \-\-json ]
+.IR file " ..."
+.br
 .B ish
 .RB { \-v | \-\-version | \-h | \-\-help }
 .SH DESCRIPTION
@@ -171,6 +175,25 @@ Equivalent to the
 .B dryrun
 builtin.
 Startup files are not read.
+.TP
+\fBcheck\fR [\fB\-\-json\fR] \fIfile\fR ...
+Find mistakes in scripts without running any part of them: syntax errors,
+forms of other shells, tests that are always true or false, misspelled names and
+more.
+.B \-
+reads standard input, and
+.B \-\-json
+prints an array of objects.
+Startup files are only searched for the names they define.
+A line that ends with
+.B "# check: ignore"
+is not reported.
+The exit status is 0 if nothing was found, 1 if something was, and 2 if a file
+cannot be read.
+To run a script that is called
+.IR check ,
+use
+.BR "ish ./check" .
 .PP
 With no arguments,
 .B ish

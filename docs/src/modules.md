@@ -361,6 +361,7 @@ The bundled modules are all native. Each has its own page.
 | [`backup`](backup.md) | `backup` | scheduled, restore-tested backups |
 | [`docker`](docker.md) | `dk` | Docker and Podman |
 | [`git`](git.md) | `gx` | local git repositories |
+| [`kubernetes`](kubernetes.md) | `kube` | Kubernetes pods, logs and restarts |
 | [`math`](math.md) | `math`, `calc` | calculator and maths toolbox |
 | [`mongodb`](mongodb.md) | `mdb` | MongoDB |
 | [`mysql`](mysql.md) | `mydb` | MySQL and MariaDB |

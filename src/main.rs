@@ -46,6 +46,9 @@ fn main() {
                 print!("{}", dryrun_command(&mut shell, &cmd));
                 return;
             }
+            "check" => {
+                std::process::exit(intentshell::check::run(&args[2..], rc_opts.norc));
+            }
             "-c" => {
                 let mut shell = Shell::new(false);
                 start_logging(&mut shell, &rc_opts);
@@ -266,6 +269,7 @@ fn print_cli_help() {
     println!("  ish <script.ish>          Execute an IntentShell script");
     println!("  ish --explain <cmd>       Explain a command without running it");
     println!("  ish --dry-run <cmd>       Preview filesystem impact without running it");
+    println!("  ish check <script.ish>    Find mistakes in a script without running it");
     println!("  ish --version             Show version");
     println!();
     println!("STARTUP FILES (flags go before -c / the script):");

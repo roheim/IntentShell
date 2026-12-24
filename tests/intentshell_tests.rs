@@ -1635,3 +1635,25 @@ fn risk_and_explain_understand_blocks_and_table_filters() {
     assert_eq!(assess_command(&saved).level, RiskLevel::Caution);
     assert!(explain_command(&saved).contains("overwrite"));
 }
+
+#[test]
+fn test_negates_a_file_test() {
+    let dir = make_temp_dir("test-not");
+    let file = dir.join("f");
+    fs::write(&file, "x").unwrap();
+    let mut shell = Shell::new(false);
+    let mut status = |expr: &str| intentshell::exec::eval_script(&mut shell, expr);
+    let (file, none) = (file.display(), dir.join("none"));
+    let none = none.display();
+    assert_eq!(status(&format!("test ! -f '{none}'")), 0);
+    assert_eq!(status(&format!("test ! -f '{file}'")), 1);
+    assert_eq!(status(&format!("[ ! -f '{none}' ]")), 0);
+    assert_eq!(status(&format!("[ ! -d '{file}' ]")), 0);
+    assert_eq!(status("test ! -z ''"), 1);
+    assert_eq!(status("test ! -n ''"), 0);
+    // With a comparison in the middle, `!` is a plain string.
+    assert_eq!(status("test ! = !"), 0);
+    assert_eq!(status("test ! = a"), 1);
+    assert_eq!(status("test ! a = b"), 0);
+    let _ = fs::remove_dir_all(&dir);
+}
