@@ -693,6 +693,15 @@ fn conf_port(text: &str) -> u16 {
 /// A system service manages one server on this machine, so it must not be
 /// started or stopped when the command is aimed at a different one.
 fn check_target(o: &Opts, m: &Manager) -> Result<(), String> {
+    // Set by ish when a named connection goes through an SSH server.
+    if let (Ok(via), false) = (
+        std::env::var("ISH_CONNECTION_VIA"),
+        matches!(m, Manager::Custom(_)),
+    ) {
+        return Err(format!(
+            "service control only acts on the server of this machine, not the one reached through {via}"
+        ));
+    }
     let confs: &[&str] = match m {
         Manager::Systemd(_) => &["/etc/redis/redis.conf", "/etc/redis.conf"],
         Manager::Brew => &["/opt/homebrew/etc/redis.conf", "/usr/local/etc/redis.conf"],

@@ -32,10 +32,18 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) fn known_keys(kind: &str) -> Option<&'static [&'static str]> {
     Some(match kind {
         "ssh" => &["host", "user", "port", "key", "jump"],
-        "postgres" => &["host", "port", "user", "database", "sslmode", "sslrootcert"],
-        "mysql" => &["host", "port", "user", "socket", "ssl_ca"],
-        "mongodb" => &["host", "port", "user", "authdb", "tls", "tls_ca"],
-        "redis" => &["host", "port", "user", "database"],
+        "postgres" => &[
+            "host",
+            "port",
+            "user",
+            "database",
+            "sslmode",
+            "sslrootcert",
+            "via",
+        ],
+        "mysql" => &["host", "port", "user", "socket", "ssl_ca", "via"],
+        "mongodb" => &["host", "port", "user", "authdb", "tls", "tls_ca", "via"],
+        "redis" => &["host", "port", "user", "database", "via"],
         _ => return None,
     })
 }
@@ -242,7 +250,7 @@ pub fn parse(text: &str, path: &Path, user: bool) -> Result<Vec<Connection>, Str
             return Err(fail(format!("'{key}' has a control character")));
         }
         match key.as_str() {
-            "host" | "user" | "jump" if value.starts_with('-') => {
+            "host" | "user" | "jump" | "via" if value.starts_with('-') => {
                 return Err(fail(format!("'{key}' must not start with '-'")));
             }
             "port" if value.parse::<u16>().is_err() => {
@@ -413,6 +421,11 @@ impl Spec {
         );
     }
 
+    /// Does the module have a variable for this key?
+    pub fn takes(&self, key: &str) -> bool {
+        self.vars.iter().any(|(k, _)| k == key)
+    }
+
     /// Every variable that describes a connection of this type.
     pub fn all_vars(&self) -> impl Iterator<Item = &str> {
         self.vars
@@ -517,7 +530,7 @@ fn report(all: &Connections, args: &[&str]) -> Result<Table, String> {
     match args {
         [] | ["list"] | ["list", _] => {
             let kind = args.get(1);
-            let mut t = Table::new(vec!["Type", "Name", "Host", "Default", "From"]);
+            let mut t = Table::new(vec!["Type", "Name", "Host", "Via", "Default", "From"]);
             for c in all.iter().filter(|c| kind.map_or(true, |k| c.kind == *k)) {
                 let mut from: Vec<&str> = c
                     .keys
@@ -531,6 +544,7 @@ fn report(all: &Connections, args: &[&str]) -> Result<Table, String> {
                     c.kind.clone(),
                     c.name.clone(),
                     c.get("host").unwrap_or("").to_string(),
+                    c.get("via").unwrap_or("").to_string(),
                     if default { "yes" } else { "" }.to_string(),
                     from.join("+"),
                 ]);
@@ -633,6 +647,8 @@ mod tests {
         assert!(error("host = x\n").contains("before the first"));
         assert!(error("[nodot]\n").contains("f:1"));
         assert!(error("[ssh.a]\nhost = -oProxyCommand=x\n").contains("start with"));
+        assert!(error("[redis.a]\nvia = -oProxyCommand=x\n").contains("start with"));
+        assert!(error("[ssh.a]\nvia = b\n").contains("unknown key"));
         assert!(error("[redis.a]\nport = many\n").contains("invalid port"));
         assert!(error("[redis.a]\npassword_env=A\npassword_file=b\n").contains("only one"));
         assert!(error("[redis.a]\ndefault=yes\n[redis.b]\ndefault=yes\n").contains("more than one"));
