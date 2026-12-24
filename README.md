@@ -17,6 +17,8 @@ IntentShell combines seamless POSIX/Unix command passthrough with a built-in saf
 
 ## Key Features
 
+For a shorter overview with links to every guide, see [FEATURES.md](FEATURES.md).
+
 - **Dual-Mode Intent Bar (`? <goal>` + auto-detect)**
   - Run normal commands directly (`ls -la`, `git status`, `cat app.log | grep ERR | wc -l`).
   - Prefix with `?` (or type plain English whose first word is not an existing command, e.g. `show disk usage`) to plan a command, see its risk level and explanation, dry-run it, edit it, or execute it.
