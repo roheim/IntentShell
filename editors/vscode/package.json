@@ -1,0 +1,75 @@
+{
+  "name": "intentshell",
+  "displayName": "IntentShell (ish)",
+  "description": "Syntax colors for IntentShell .ish scripts",
+  "version": "0.1.0",
+  "publisher": "roheim",
+  "license": "GPL-2.0-only",
+  "icon": "icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/roheim/IntentShell.git",
+    "directory": "editors/vscode"
+  },
+  "bugs": {
+    "url": "https://github.com/roheim/IntentShell/issues"
+  },
+  "homepage": "https://github.com/roheim/IntentShell#readme",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "keywords": [
+    "ish",
+    "intentshell",
+    "shell",
+    "script"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "ish",
+        "aliases": [
+          "IntentShell",
+          "ish"
+        ],
+        "extensions": [
+          ".ish",
+          ".ishrc",
+          ".ish_profile",
+          ".intentshellrc"
+        ],
+        "filenames": [
+          "config.intentshell"
+        ],
+        "firstLine": "^#!.*\\bish\\b",
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "configurationDefaults": {
+      "[ish]": {
+        "editor.acceptSuggestionOnEnter": "smart"
+      }
+    },
+    "grammars": [
+      {
+        "language": "ish",
+        "scopeName": "source.ish",
+        "path": "./syntaxes/ish.tmLanguage.json"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "node scripts/build-grammar.js",
+    "test": "npm run build && node --test test/grammar.test.js",
+    "vscode:prepublish": "npm run build",
+    "package": "vsce package"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "^3.9.1",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.4.1"
+  }
+}

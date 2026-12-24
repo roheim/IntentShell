@@ -3,7 +3,7 @@
 A `.ish` file is a plain text file of IntentShell commands, run top to bottom.
 This page builds one step by step and lists the traps that catch people who
 come from `sh` or `bash`. The [language reference](language/overview.md) has
-the full rules.
+the full rules. For syntax colors in VS Code, see [Editor support](editors.md).
 
 ## Your first script
 
