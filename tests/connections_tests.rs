@@ -363,7 +363,10 @@ fn via_never_controls_the_local_service() {
         "mydb --conn shop restart --yes",
         "mdb --conn docs stop --yes",
     ] {
-        let out = e.ish(&format!("export MDB_BIN=/bin/true; {ssh} {cmd}"));
+        let out = e.ish(&format!(
+            "export MDB_BIN={}; {ssh} {cmd}",
+            e.root.join("fakessh").display()
+        ));
         assert!(
             out.contains(
                 "only acts on the server of this machine, not the one reached through web"
