@@ -510,7 +510,7 @@ pub fn parse_iostat_cumulative(text: &str) -> Option<(f64, f64)> {
         .map(|x| x.parse::<f64>())
         .collect::<Result<_, _>>()
         .ok()?;
-    if nums.is_empty() || !nums.len().is_multiple_of(3) {
+    if nums.is_empty() || nums.len() % 3 != 0 {
         return None;
     }
     let (mut x, mut mb) = (0.0, 0.0);

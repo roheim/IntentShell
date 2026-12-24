@@ -2,6 +2,7 @@
 name = "intentshell"
 version = "0.6.0"
 edition = "2021"
+rust-version = "1.78"
 description = "An intent-aware, snapshot-safe, AI-native shell for macOS and Linux"
 license = "GPL-2.0-only"
 

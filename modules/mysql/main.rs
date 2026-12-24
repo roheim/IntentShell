@@ -1667,7 +1667,7 @@ fn cmd_logs(cfg: &Cfg, a: &Args) -> R {
                 || l.contains("ERROR"))
                 && pat
                     .as_ref()
-                    .is_none_or(|p| l.to_lowercase().contains(p.as_str()))
+                    .map_or(true, |p| l.to_lowercase().contains(p.as_str()))
         })
         .collect();
     for l in &sel[sel.len().saturating_sub(n)..] {
