@@ -119,8 +119,10 @@ build_macos() {
             install -m 0644 man/*."$section" "$root/usr/local/share/man/man$section/"
         done
         xattr -cr "$root" 2>/dev/null || true
-        mkdir -p "$dmgdir"
-        COPYFILE_DISABLE=1 pkgbuild --root "$root" --identifier org.intentshell.ish --version "$version" \
+        mkdir -p "$dmgdir" "$stage/scripts"
+        # postinstall: brew install logrotate && brew services start logrotate
+        install -m 0755 packaging/macos/scripts/postinstall packaging/macos/setup-logrotate.sh "$stage/scripts/"
+        COPYFILE_DISABLE=1 pkgbuild --scripts "$stage/scripts" --root "$root" --identifier org.intentshell.ish --version "$version" \
             --install-location / "$dmgdir/$pkgname"
         cp LICENSE "$dmgdir/LICENSE"
         dmg=$DIST/macos/ish-$version-macos-$arch.dmg

@@ -157,6 +157,30 @@ pub fn symlink(target: &str, link: &Path) -> io::Result<()> {
 // ---- paths and environment --------------------------------------------------
 
 /// The user's home directory.
+/// Whether `path` belongs to the user this process runs as.
+pub fn owned_by_me(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    let me = unsafe { libc::geteuid() };
+    std::fs::metadata(path).is_ok_and(|m| m.uid() == me)
+}
+
+/// Login name of the user this process runs as (the uid if it has none).
+pub fn user_name() -> String {
+    // SAFETY: getpwuid returns null or a pointer to a static record, whose
+    // name is copied out before anything else can call it again.
+    unsafe {
+        let uid = libc::geteuid();
+        let record = libc::getpwuid(uid);
+        if record.is_null() || (*record).pw_name.is_null() {
+            return uid.to_string();
+        }
+        std::ffi::CStr::from_ptr((*record).pw_name)
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
 pub fn home_dir() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME").map(std::path::PathBuf::from)
 }

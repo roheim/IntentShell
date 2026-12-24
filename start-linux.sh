@@ -25,4 +25,7 @@ if [ -z "${ISH_BIN:-}" ]; then
         (cd "$ROOT" && cargo build --release --locked) >&2
     fi
 fi
+if ! PATH="$PATH:/usr/sbin:/sbin" command -v logrotate >/dev/null 2>&1; then
+    echo "start-linux.sh: note: logrotate is not installed, so the ish log will not be rotated (install the 'logrotate' package)" >&2
+fi
 exec "$BIN" "$@"

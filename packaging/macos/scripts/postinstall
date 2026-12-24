@@ -1,0 +1,9 @@
+#!/bin/sh
+# .pkg postinstall (runs as root). Homebrew refuses to run as root, so set up
+# logrotate as the logged-in user. Never fails the installation.
+user=$(stat -f %Su /dev/console 2>/dev/null)
+case $user in
+    ''|root|loginwindow) exit 0 ;;
+esac
+sudo -u "$user" -H /bin/sh "$(dirname "$0")/setup-logrotate.sh" || true
+exit 0

@@ -10,6 +10,7 @@ pkgbase = intentshell
 	makedepends = cargo
 	depends = glibc
 	depends = gcc-libs
+	depends = logrotate
 	optdepends = curl: live LLM providers for the intent planner
 	options = !debug
 	source = intentshell-0.5.0.tar.gz::https://github.com/roheim/IntentShell/archive/refs/tags/v0.5.0.tar.gz

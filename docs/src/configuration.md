@@ -98,6 +98,9 @@ end
 | `INTENTSHELL_MODULE_PATH` | Extra directories to search for [modules](modules.md), after the per-user directories and before the system-wide ones. Colon-separated (semicolon on Windows). | unset |
 | `INTENTSHELL_INFO_SAMPLE_MS` | Sampling interval in milliseconds (20 to 5000) of the rate-based `info` providers `cpuperf`, `diskio` and `network`. | 250 |
 | `INTENTSHELL_MODULES` | Set to `0`, `false` or `off` to skip auto-loading enabled modules for this run. | on |
+| `INTENTSHELL_LOG` | `off`, `0`, `false` or `no` turns off the [activity log](logging.md). | on |
+| `HOMEBREW_PREFIX` | Where Homebrew is, to register the log with its `logrotate` (macOS). `/opt/homebrew` and `/usr/local` are tried too. | set by Homebrew |
+| `SUDO_USER` | Read, not set: recorded in the log as `sudo_user=` when `ish` runs through `sudo`. | set by `sudo` |
 | `NO_COLOR` | If set, never use colors. Colors are also off when output is not a terminal. | unset |
 
 `HOME` (for `~`, the default state directory and the startup files; `USERPROFILE`

@@ -9,6 +9,7 @@
 - [Writing .ish files](writing-ish-files.md)
 - [The interactive shell](repl.md)
 - [Configuration](configuration.md)
+- [Logging](logging.md)
 - [Named connections](connections.md)
 
 # Language reference

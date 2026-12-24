@@ -32,6 +32,8 @@ BuildRequires:  gcc
 BuildRequires:  tar
 BuildRequires:  xz
 
+# Rotates the ish activity log (~/.intentshell/logs/ish.log).
+Requires:       logrotate
 Requires(post):   grep
 Requires(postun): grep
 Requires(postun): sed

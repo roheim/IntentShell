@@ -187,6 +187,10 @@ The packages depend on `intentshell`, install into the system module directory a
 - `docs/check-docs.sh` checks that the docs still match the code (builtins, environment variables, version, packaging).
 - **Project policies:** [`CONTRIBUTING.md`](CONTRIBUTING.md), [`SECURITY.md`](SECURITY.md) (report vulnerabilities privately), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md). Issue and pull request templates live in `.github/`.
 
+### Logging
+
+Each user's commands and sessions are logged to their own `~/.intentshell/logs/ish.log` (readable only by them, secrets redacted on a best-effort basis; `INTENTSHELL_LOG=off` disables it). If `logrotate` is installed, `ish` rotates the log with it (over 1 MB, five kept). The Linux packages depend on `logrotate`; on macOS the `.pkg` installer and `start-macos.sh` run `brew install logrotate` and `brew services start logrotate`. Details: [logging](docs/src/logging.md).
+
 ### Startup files
 
 | File | Runs for |
@@ -225,6 +229,7 @@ Then `pgdb --conn prod status`, `sshx connect NAME` and `conn list`. Passwords a
 | `INTENTSHELL_MODULE_PATH` | Extra directories searched for modules | unset |
 | `INTENTSHELL_INFO_SAMPLE_MS` | Sampling interval of the rate-based `info` providers (`cpuperf`, `diskio`, `network`), 20 to 5000 | `250` |
 | `INTENTSHELL_MODULES` | `0`/`off` skips auto-loading enabled modules | `1` (ON) |
+| `INTENTSHELL_LOG` | `0`/`off` turns off the activity log | `1` (ON) |
 | `NO_COLOR` | Disable ANSI colors | unset |
 
 ### REPL Keybindings
