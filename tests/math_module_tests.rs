@@ -84,6 +84,20 @@ math_test!(degrees_mode, "MATH_ANGLE=deg\nmath 'sin(30)'", "0.5");
 math_test!(precision_setting, "MATH_PREC=5\nmath '1/3'", "0.33333");
 
 #[test]
+fn calc_help() {
+    let full = run("math help");
+    for script in [
+        "calc help",
+        "calc --help",
+        "calc -h",
+        "math calc help",
+        "math eval help",
+    ] {
+        assert_eq!(run_with(script, &[]), (full.clone(), 0), "script: {script}");
+    }
+}
+
+#[test]
 fn calc_errors() {
     if false {
         return;

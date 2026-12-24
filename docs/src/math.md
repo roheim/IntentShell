@@ -12,7 +12,7 @@ $ cargo build --release
 $ mkdir -p ~/.local/share/ish/modules/math
 $ cp target/release/ish-module-math ~/.local/share/ish/modules/math/module.bin
 $ module enable math         # load it at every startup
-$ math help
+$ math help                  # or: calc help
 ```
 
 or try it without installing: `module load target/release/ish-module-math`.
