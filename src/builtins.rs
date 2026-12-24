@@ -15,6 +15,7 @@ use crate::table::{format_bytes, format_relative_time, Table};
 
 const BUILTINS: &[&str] = &[
     "cd",
+    "conn",
     "pwd",
     "echo",
     "printf",
@@ -73,6 +74,7 @@ pub fn is_builtin(name: &str) -> bool {
 pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
     match name {
         "cd" => cmd_cd(shell, args),
+        "conn" => crate::connections::cmd(shell, args),
         "pwd" => {
             outln!("{}", shell.cwd().display());
             0

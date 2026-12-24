@@ -18,6 +18,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const VERSION: &str = "0.5.0";
+/// Named connections (see `intentshell::connections`).
+const CONNECTION: &str = "\
+connection: mysql host=MYDB_HOST port=MYDB_PORT user=MYDB_USER socket=MYDB_SOCKET ssl_ca=MYDB_SSL_CA password=MYDB_PASSWORD
+connection-unset: MYDB_PASSWORD_FILE MYSQL_HOST MYSQL_PWD MYSQL_TCP_PORT MYSQL_UNIX_PORT
+";
+
 const DESCRIPTION: &str = "Manage MySQL and MariaDB: service control, safe config changes, health, performance, sessions, locks, replication, sizes, indexes, accounts, logs, backups";
 
 type R = Result<i32, String>;
@@ -158,6 +164,9 @@ impl Cfg {
             all.push(format!("--defaults-extra-file={}", p.display()));
             file = Some(p);
         }
+        // The client reads ~/.my.cnf after that file, so say these again where
+        // they cannot be overridden.
+        all.extend(self.client_opts.iter().map(|o| format!("--{o}")));
         all.extend(args);
         let o = match &self.as_user {
             Some(u) => {
@@ -1863,7 +1872,7 @@ fn help() -> String {
 fn real_main() -> R {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     if raw.first().map(|s| s.as_str()) == Some("--ish-manifest") {
-        print!("{}", manifest(DESCRIPTION, VERSION, &["mydb"]));
+        print!("{}{CONNECTION}", manifest(DESCRIPTION, VERSION, &["mydb"]));
         return Ok(0);
     }
     let args = if raw.first().map(|s| s.as_str()) == Some("mydb") {

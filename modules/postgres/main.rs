@@ -17,6 +17,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const VERSION: &str = "0.5.0";
+/// Named connections (see `intentshell::connections`).
+const CONNECTION: &str = "\
+connection: postgres host=PGDB_HOST port=PGDB_PORT user=PGDB_USER database=PGDB_DB sslmode=PGDB_SSLMODE sslrootcert=PGDB_SSLROOTCERT password=PGDB_PASSWORD
+connection-unset: PGDB_PASSWORD_FILE PGHOST PGHOSTADDR PGPORT PGUSER PGDATABASE PGPASSWORD PGSERVICE PGSSLMODE PGSSLROOTCERT
+";
+
 const DESCRIPTION: &str = "Manage PostgreSQL: service control, safe config changes, health, performance, sessions, locks, replication, sizes, indexes, roles, logs, backups";
 
 type R = Result<i32, String>;
@@ -1888,7 +1894,7 @@ fn help() -> String {
 fn real_main() -> R {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     if raw.first().map(|s| s.as_str()) == Some("--ish-manifest") {
-        print!("{}", manifest(DESCRIPTION, VERSION, &["pgdb"]));
+        print!("{}{CONNECTION}", manifest(DESCRIPTION, VERSION, &["pgdb"]));
         return Ok(0);
     }
     // The shell runs `BIN pgdb ARGS...`; a direct call may leave the name out.

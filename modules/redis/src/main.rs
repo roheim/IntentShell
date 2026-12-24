@@ -849,7 +849,8 @@ commands:
   slow len | reset             size of / clear the slow log
   slow threshold [MICROSECONDS] show or set slowlog-log-slower-than
 
-options (also: REDIS_HOST, REDIS_PORT, REDIS_URL, REDIS_PASSWORD or REDISCLI_AUTH):
+options (also: REDIS_HOST, REDIS_PORT, REDIS_URL,
+  REDIS_USER, REDIS_DB, REDIS_PASSWORD or REDISCLI_AUTH):
   -h, --host HOST   (default 127.0.0.1)    -p, --port PORT   (default 6379)
   -u, --user USER   -a, --password PW      -n, --db N
   --url redis://[user:pass@]host[:port][/db]
@@ -858,7 +859,10 @@ Service control: REDIS_SERVICE_CMD='cmd words' runs `cmd words ACTION`;
 REDIS_CONFIG names the config file for a direct start.
 ";
 
-const MANIFEST: &str = "description: Redis management: service control, memory, clients and slow queries\nversion: 0.5.0\ncommand: redis\n";
+const MANIFEST: &str = "description: Redis management: service control, memory, clients and slow queries\nversion: 0.5.0\ncommand: redis\n\
+connection: redis host=REDIS_HOST port=REDIS_PORT user=REDIS_USER database=REDIS_DB password=REDIS_PASSWORD\n\
+connection-unset: REDIS_URL REDISCLI_AUTH\n\
+connection-override: -h --host -p --port --url\n";
 
 fn default_opts() -> Result<Opts, String> {
     let mut o = Opts {
@@ -877,6 +881,12 @@ fn default_opts() -> Result<Opts, String> {
     }
     if let Ok(p) = std::env::var("REDIS_PORT") {
         o.port = p.parse().map_err(|_| format!("bad REDIS_PORT '{p}'"))?;
+    }
+    if let Ok(u) = std::env::var("REDIS_USER") {
+        o.user = Some(u);
+    }
+    if let Ok(n) = std::env::var("REDIS_DB") {
+        o.db = n.parse().map_err(|_| format!("bad REDIS_DB '{n}'"))?;
     }
     if let Some(p) = std::env::var("REDIS_PASSWORD")
         .ok()

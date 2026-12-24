@@ -88,6 +88,13 @@ pub fn run(spec: &Embedded) -> i32 {
             let mut o = std::io::stdout();
             let _ = writeln!(o, "description: {}", meta.description);
             let _ = writeln!(o, "version: {}", meta.version);
+            // `# connection:` / `# connection-unset:` header lines of the script.
+            for line in spec.script.lines().take_while(|l| l.starts_with('#')) {
+                let line = line.trim_start_matches('#').trim();
+                if line.starts_with("connection:") || line.starts_with("connection-unset:") {
+                    let _ = writeln!(o, "{line}");
+                }
+            }
             for c in spec.commands {
                 let _ = writeln!(o, "command: {c}");
             }

@@ -35,6 +35,8 @@ pub struct ModuleState {
     pub commands: Vec<String>,
     /// Shell-variable prefixes passed to a native module (default `NAME_`; extra ones from `env:` manifest lines).
     pub env_prefixes: Vec<String>,
+    /// Connection type a native module takes (see `crate::connections`).
+    pub connection: Option<crate::connections::Spec>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -304,7 +306,14 @@ pub fn native_manifest(path: &Path) -> Result<(Meta, Vec<String>), String> {
 
 /// Like [`native_manifest`], plus `hook: EVENT`, `info: NAME` and `env: PREFIX_` lines.
 /// Description and version, then the `command:`, `hook:`, `info:` and `env:` values.
-pub type Manifest = (Meta, Vec<String>, Vec<String>, Vec<String>, Vec<String>);
+pub type Manifest = (
+    Meta,
+    Vec<String>,
+    Vec<String>,
+    Vec<String>,
+    Vec<String>,
+    Option<crate::connections::Spec>,
+);
 
 pub fn native_manifest_full(path: &Path) -> Result<Manifest, String> {
     let out = std::process::Command::new(path)
@@ -326,6 +335,9 @@ pub fn native_manifest_full(path: &Path) -> Result<Manifest, String> {
     let mut hooks = Vec::new();
     let mut infos = Vec::new();
     let mut envs = Vec::new();
+    let mut conn: Option<crate::connections::Spec> = None;
+    let mut unset = String::new();
+    let mut overrides = String::new();
     for line in text.lines() {
         let Some((k, v)) = line.split_once(':') else {
             continue;
@@ -344,10 +356,23 @@ pub fn native_manifest_full(path: &Path) -> Result<Manifest, String> {
             {
                 envs.push(v.to_string())
             }
+            "connection" => conn = crate::connections::Spec::parse(v),
+            "connection-override" => {
+                overrides.push(' ');
+                overrides.push_str(v);
+            }
+            "connection-unset" => {
+                unset.push(' ');
+                unset.push_str(v);
+            }
             _ => {}
         }
     }
-    Ok((meta, cmds, hooks, infos, envs))
+    if let Some(c) = &mut conn {
+        c.add_unset(&unset);
+        c.overrides = overrides.split_whitespace().map(String::from).collect();
+    }
+    Ok((meta, cmds, hooks, infos, envs, conn))
 }
 
 /// Metadata of any module file, script or native.
@@ -494,7 +519,7 @@ pub fn load(shell: &mut Shell, spec: &str, auto: bool) -> Result<Loaded, String>
         );
     }
     if is_native(&path) {
-        let (_, cmds, hooks, infos, envs) = native_manifest_full(&path)?;
+        let (_, cmds, hooks, infos, envs, connection) = native_manifest_full(&path)?;
         for c in &cmds {
             if let Some(other) = shell.native_commands.get(c) {
                 return Err(format!(
@@ -524,6 +549,7 @@ pub fn load(shell: &mut Shell, spec: &str, auto: bool) -> Result<Loaded, String>
             aliases: vec![],
             commands: cmds,
             env_prefixes: envs,
+            connection,
         });
         return Ok(Loaded::Fresh(0));
     }
@@ -574,6 +600,7 @@ pub fn load(shell: &mut Shell, spec: &str, auto: bool) -> Result<Loaded, String>
         aliases,
         commands: vec![],
         env_prefixes: vec![],
+        connection: None,
     });
     Ok(Loaded::Fresh(status))
 }

@@ -7,6 +7,9 @@ clients and the slow query log. It speaks the Redis protocol directly over TCP
 with the standard library only, so it needs neither `redis-cli` nor any crate.
 There is no TLS support; connect to a local or tunnelled server.
 
+To keep several servers by name and pick one with `redis --conn NAME`, see
+[Named connections](connections.md).
+
 ## Build and install
 
 ```console
@@ -30,9 +33,10 @@ variables set the defaults:
 |---|---|---|
 | `-h`, `--host` | `REDIS_HOST` | server host |
 | `-p`, `--port` | `REDIS_PORT` | server port |
-| `-u`, `--user` | | ACL user |
+| `-u`, `--user` | `REDIS_USER` | ACL user |
 | `-a`, `--password` | `REDIS_PASSWORD`, `REDISCLI_AUTH` | password (prefer the variable, which stays off the process list) |
-| `-n`, `--db` | | database number |
+| `-n`, `--db` | `REDIS_DB` | database number |
+| `--conn` | | a [named connection](connections.md) |
 | `--url` | `REDIS_URL` | `redis://[user:pass@]host[:port][/db]` |
 | `--json` | | JSON output for every command |
 

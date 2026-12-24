@@ -21,6 +21,9 @@ You need `mongosh` for every command that talks to the database (`status`,
 local half of `health` work without it. `backup` and `restore` need the MongoDB
 Database Tools (`mongodump`, `mongorestore`).
 
+To keep several servers by name and pick one with `mdb --conn NAME`, see
+[Named connections](connections.md).
+
 ## Install
 
 ```console

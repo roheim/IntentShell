@@ -28,6 +28,9 @@ $ sshx help
 | `sshx host rm NAME` | Removes the block (not for entries that share a `Host` line with other patterns). |
 | `sshx connect NAME [COMMAND...]` | Runs `ssh NAME [COMMAND...]`. |
 
+`sshx connect NAME` also takes a [named connection](connections.md), from your
+`connections.conf` or the system-wide one. So do `tunnel add` and `key copy`.
+
 ## Keys
 
 | Command | What it does |

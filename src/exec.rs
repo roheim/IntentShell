@@ -296,7 +296,7 @@ fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
 
     // External command?
     if Shell::find_executable(bin).is_some() {
-        return exec_external(shell, &args, &assigns, &cmd.redirects);
+        return exec_external(shell, &args, &assigns, &[], &cmd.redirects);
     }
 
     // Auto-intent fallback: if it looks like natural language and no binary matches
@@ -334,13 +334,18 @@ fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
 
 /// A command provided by a native module runs as `BIN COMMAND ARGS...` with
 /// `INTENTSHELL_HOME` and `ISH_MODULE_DIR` set. Functions and builtins win.
-type Rewritten = (Vec<String>, Vec<(String, String)>);
+struct Rewritten {
+    args: Vec<String>,
+    assigns: Vec<(String, String)>,
+    /// Variables the module must not inherit.
+    unset: Vec<String>,
+}
 
 fn native_rewrite(
     shell: &Shell,
     args: &[String],
     assigns: &[(String, String)],
-) -> Option<Rewritten> {
+) -> Option<Result<Rewritten, String>> {
     if shell.functions.contains_key(&args[0]) || is_builtin(&args[0]) {
         return None;
     }
@@ -389,7 +394,60 @@ fn native_rewrite(
             .map(|p| p.display().to_string())
             .unwrap_or_default(),
     ));
-    Some((nargs, nassigns))
+    let mut out = Rewritten {
+        args: nargs,
+        assigns: nassigns,
+        unset: Vec::new(),
+    };
+    if let Some(spec) = module.and_then(|m| m.connection.as_ref()) {
+        if let Err(e) = apply_connection(shell, spec, &mut out) {
+            return Some(Err(format!("{}: {e}", args[0])));
+        }
+    }
+    Some(Ok(out))
+}
+
+/// Turn `--conn NAME`, or the type's default connection, into the variables
+/// the module reads (see `crate::connections`).
+fn apply_connection(
+    shell: &Shell,
+    spec: &crate::connections::Spec,
+    out: &mut Rewritten,
+) -> Result<(), String> {
+    // args is BIN COMMAND ARGS...
+    let mut rest = out.args.split_off(out.args.len().min(2));
+    let named = crate::connections::take_conn_option(&mut rest)?;
+    let help = matches!(
+        rest.first().map(String::as_str),
+        None | Some("help" | "--help" | "-h" | "version" | "--version")
+    );
+    let by_hand = rest.iter().any(|a| spec.overrides.contains(a));
+    out.args.extend(rest);
+    let set = |v: &str| {
+        out.assigns.iter().any(|(n, x)| n == v && !x.is_empty())
+            || std::env::var_os(v).is_some_and(|x| !x.is_empty())
+    };
+    if named.is_none() && (help || by_hand || spec.all_vars().any(set)) {
+        return Ok(());
+    }
+    let all = crate::connections::load(shell.system_dir.as_deref(), &shell.intentshell_home)?;
+    let conn =
+        match &named {
+            Some(n) => Some(all.find(&spec.kind, n).ok_or_else(|| {
+                format!("no {} connection named '{n}' (see: conn list)", spec.kind)
+            })?),
+            None => all.default_for(&spec.kind),
+        };
+    let Some(conn) = conn else {
+        return Ok(());
+    };
+    let env = spec.env_for(conn)?;
+    if named.is_some() {
+        out.unset = spec.all_vars().map(String::from).collect();
+        out.assigns.retain(|(n, _)| !out.unset.contains(n));
+    }
+    out.assigns.extend(env);
+    Ok(())
 }
 
 /// Run a native module command, then act on what it asked for in `ISH_EVENT_FILE`:
@@ -401,7 +459,17 @@ fn native_dispatch(
     assigns: &[(String, String)],
     redirects: &[Redirect],
 ) -> Option<i32> {
-    let (nargs, mut nassigns) = native_rewrite(shell, args, assigns)?;
+    let Rewritten {
+        args: nargs,
+        assigns: mut nassigns,
+        unset,
+    } = match native_rewrite(shell, args, assigns)? {
+        Ok(r) => r,
+        Err(e) => {
+            errln!("{} {e}", paint("intentshell:", RED));
+            return Some(1);
+        }
+    };
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let evfile = std::env::temp_dir().join(format!(
         "ish-events-{}-{}",
@@ -409,7 +477,7 @@ fn native_dispatch(
         N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     nassigns.push(("ISH_EVENT_FILE".to_string(), evfile.display().to_string()));
-    let status = exec_external(shell, &nargs, &nassigns, redirects);
+    let status = exec_external(shell, &nargs, &nassigns, &unset, redirects);
     if let Ok(text) = std::fs::read_to_string(&evfile) {
         let _ = std::fs::remove_file(&evfile);
         let owner = shell
@@ -518,6 +586,7 @@ fn prepare_external(
     shell: &mut Shell,
     args: &[String],
     assigns: &[(String, String)],
+    unset: &[String],
     redirects: &[Redirect],
     input: Option<Source>,
     pipe_out: bool,
@@ -525,6 +594,9 @@ fn prepare_external(
     let res = resolve_redirects(shell, redirects)?;
     let mut command = Command::new(&args[0]);
     command.args(&args[1..]);
+    for k in unset {
+        command.env_remove(k);
+    }
     for (k, v) in assigns {
         command.env(k, v);
     }
@@ -654,9 +726,10 @@ fn exec_external(
     shell: &mut Shell,
     args: &[String],
     assigns: &[(String, String)],
+    unset: &[String],
     redirects: &[Redirect],
 ) -> i32 {
-    let prepared = match prepare_external(shell, args, assigns, redirects, None, false) {
+    let prepared = match prepare_external(shell, args, assigns, unset, redirects, None, false) {
         Ok(p) => p,
         Err(e) => {
             errln!("{} {e}", paint("intentshell:", RED));
@@ -682,7 +755,8 @@ fn exec_background(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
         .iter()
         .map(|(k, v)| (k.clone(), expand_word_single(shell, v)))
         .collect();
-    let prepared = match prepare_external(shell, &args, &assigns, &cmd.redirects, None, false) {
+    let prepared = match prepare_external(shell, &args, &assigns, &[], &cmd.redirects, None, false)
+    {
         Ok(p) => p,
         Err(e) => {
             errln!("{} {e}", paint("intentshell:", RED));
@@ -747,11 +821,19 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[SimpleCommand]) -> i32 {
             continue;
         }
 
-        let (args, assigns) = native_rewrite(shell, &args, &assigns).unwrap_or((args, assigns));
+        let (args, assigns, unset) = match native_rewrite(shell, &args, &assigns) {
+            Some(Ok(r)) => (r.args, r.assigns, r.unset),
+            Some(Err(e)) => {
+                errln!("{} {e}", paint("intentshell:", RED));
+                return 1;
+            }
+            None => (args, assigns, Vec::new()),
+        };
         let prepared = match prepare_external(
             shell,
             &args,
             &assigns,
+            &unset,
             &cmd.redirects,
             prev.take(),
             !is_last,

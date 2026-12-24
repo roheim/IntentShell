@@ -133,6 +133,33 @@ in the file instead, or set the variable in the environment from which you
 start
 .BR ish .
 There is no builtin for the snapshot size limit or the custom endpoint URL.
+.SH NAMED CONNECTIONS
+.I /etc/ish/connections.conf
+and
+.I $INTENTSHELL_HOME/connections.conf
+hold named SSH and database connections, one
+.BI [ type . name ]
+section each, followed by
+.IB key " = " value
+lines.
+The user file wins key by key.
+Types are
+.BR ssh ", " postgres ", " mysql ", " mongodb " and " redis .
+.PP
+Database commands take
+.BI \-\-conn " name" ,
+which beats environment variables;
+without it the connection marked
+.B default = yes
+applies unless a connection variable is set.
+.BI "sshx connect " name
+uses the user's connection, else the
+.I ~/.ssh/config
+host, else the system connection.
+.PP
+Passwords are never written in these files.
+Use
+.BR password_file " (mode 0600), " password_env " or " password_command .
 .SH ENVIRONMENT
 .TP
 .B INTENTSHELL_HOME

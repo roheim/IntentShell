@@ -341,7 +341,9 @@ appending lines `EVENT<TAB>ARG<TAB>ARG` to the file named by `ISH_EVENT_FILE`; t
 after the command finishes (single commands, not inside a pipeline). A line starting with `!` is
 `ish` script the shell runs afterwards as the module (to `export` a variable, `hook add`, ...).
 `env: PREFIX_` lines name extra shell-variable prefixes passed to the binary (the default is the module
-name). The binary's own path is also run as given, which is how hooks and info providers call it, and
+name).
+[`connection:` lines](connections.md#modules-of-your-own) give the module named SSH or database
+connections. The binary's own path is also run as given, which is how hooks and info providers call it, and
 `ISH_MODULE_BIN` holds that path.
 
 ### Bundled native modules

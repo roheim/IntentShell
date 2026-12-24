@@ -147,6 +147,11 @@ Run `theme` to list them, `theme NAME` to switch for this session, and
 or `24bit` and the 256-color palette otherwise. `NO_COLOR` and non-terminal
 output still turn colors off entirely.
 
+## Named connections
+
+SSH hosts and database connections are data in `connections.conf`, not in the
+startup files. See [Named connections](connections.md).
+
 ## The state directory
 
 Everything `ish` keeps lives in `$INTENTSHELL_HOME`:
@@ -154,6 +159,7 @@ Everything `ish` keeps lives in `$INTENTSHELL_HOME`:
 ```text
 ~/.intentshell/
 ├── config.intentshell        startup script
+├── connections.conf          named connections
 ├── history                   one JSON object per line
 └── store/
     ├── blobs/ab/abcdef…      saved file contents, named by SHA-256
