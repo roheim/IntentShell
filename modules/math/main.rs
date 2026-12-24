@@ -1388,12 +1388,12 @@ fn is_prime(n: u64) -> bool {
     if n < 4 {
         return true;
     }
-    if n.is_multiple_of(2) || n.is_multiple_of(3) {
+    if n % 2 == 0 || n % 3 == 0 {
         return false;
     }
     let mut i = 5u64;
     while i * i <= n {
-        if n.is_multiple_of(i) || n.is_multiple_of(i + 2) {
+        if n % i == 0 || n % (i + 2) == 0 {
             return false;
         }
         i += 6;
@@ -2254,7 +2254,7 @@ fn do_factor(c: &mut Ctx, a: &Args) -> R<()> {
     let mut p = 2u64;
     while p * p <= n {
         let mut e = 0;
-        while n.is_multiple_of(p) {
+        while n % p == 0 {
             n /= p;
             e += 1;
         }
@@ -2300,7 +2300,7 @@ fn do_divisors(c: &mut Ctx, a: &Args) -> R<()> {
     let mut d: Vec<u64> = vec![];
     let mut i = 1u64;
     while i * i <= n {
-        if n.is_multiple_of(i) {
+        if n % i == 0 {
             d.push(i);
             if i * i != n {
                 d.push(n / i);

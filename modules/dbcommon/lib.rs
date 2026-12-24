@@ -594,8 +594,9 @@ pub fn check_service_target(
     port: Option<&str>,
     managed: Option<u16>,
 ) -> Result<(), String> {
-    let local = host
-        .is_none_or(|h| matches!(h, "" | "localhost" | "127.0.0.1" | "::1") || h.starts_with('/'));
+    let local = host.map_or(true, |h| {
+        matches!(h, "" | "localhost" | "127.0.0.1" | "::1") || h.starts_with('/')
+    });
     if !local {
         return Err(format!(
             "service control only acts on the server of this machine, not {}",

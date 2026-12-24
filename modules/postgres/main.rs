@@ -1670,7 +1670,7 @@ fn cmd_logs(cfg: &Cfg, a: &Args) -> R {
             (!a.flag("errors") || is_error_line(l))
                 && pat
                     .as_ref()
-                    .is_none_or(|p| l.to_lowercase().contains(p.as_str()))
+                    .map_or(true, |p| l.to_lowercase().contains(p.as_str()))
         })
         .collect();
     let skip = sel.len().saturating_sub(n);

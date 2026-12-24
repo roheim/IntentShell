@@ -525,7 +525,7 @@ fn report(all: &Connections, args: &[&str]) -> Result<Table, String> {
         [] | ["list"] | ["list", _] => {
             let kind = args.get(1);
             let mut t = Table::new(vec!["Type", "Name", "Host", "Default", "From"]);
-            for c in all.iter().filter(|c| kind.is_none_or(|k| c.kind == *k)) {
+            for c in all.iter().filter(|c| kind.map_or(true, |k| c.kind == *k)) {
                 let mut from: Vec<&str> = c
                     .keys
                     .values()

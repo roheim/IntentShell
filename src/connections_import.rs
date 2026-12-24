@@ -546,7 +546,9 @@ pub fn discover(kind: &str, name: &str, host: Option<&str>) -> Found {
     let found = f.keys.iter().find(|(k, _, _)| k == "host");
     let local = host
         .or(found.map(|(_, v, _)| v.as_str()))
-        .is_none_or(|v| v == "localhost" || v == "127.0.0.1" || v == "::1" || v.starts_with('/'));
+        .map_or(true, |v| {
+            v == "localhost" || v == "127.0.0.1" || v == "::1" || v.starts_with('/')
+        });
     if local {
         for (path, format) in server {
             if read(&path, format, &mut f) {
@@ -627,7 +629,7 @@ pub fn add(system_dir: Option<&Path>, ish_home: &Path, args: &[&str]) -> Result<
         .collect();
     let known = known_keys(kind);
     for (k, v, file) in found.keys {
-        let fits = known.is_none_or(|keys| keys.contains(&k.as_str()));
+        let fits = known.map_or(true, |keys| keys.contains(&k.as_str()));
         if fits && !lines.iter().any(|(n, _, _)| *n == k) {
             lines.push((k, v, Some(file)));
         }
