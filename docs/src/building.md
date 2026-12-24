@@ -93,12 +93,12 @@ $ ./clean.sh                       # the same list, asking before each category
 | `build` | `target/` and `modules/*/target/` |
 | `modules` | `modules/*/module.bin` (`.exe` on Windows) |
 | `packages` | `dist/`, including packages of older versions |
-| `docs` | `docs/book/` |
 | `junk` | `.DS_Store`, `*.rs.bk`, `*.pdb`, `rustc-ice-*.txt`, `mutants.out*/` |
 
 Categories with nothing to delete are skipped. Enter means no, and `q` stops.
 Files tracked by git are never deleted, and nothing outside the checkout is
-touched. On Windows, run it from Git Bash or MSYS2.
+touched. Documentation is kept, including the built book in `docs/book/`. On
+Windows, run it from Git Bash or MSYS2.
 
 ## RPM packages
 

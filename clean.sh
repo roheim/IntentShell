@@ -10,7 +10,6 @@
 #   build     cargo output: target/ and modules/*/target/
 #   modules   compiled modules: modules/*/module.bin (.exe on Windows)
 #   packages  everything build.sh wrote to dist/, older versions included
-#   docs      the built book: docs/book/
 #   junk      .DS_Store, *.rs.bk, *.pdb, rustc-ice-*.txt and mutants.out*/
 #
 # Options:
@@ -21,6 +20,7 @@
 #
 # Safety: a path that is, or contains, a file tracked by git is never deleted, and
 # nothing outside this checkout is touched (~/.intentshell and ~/.cargo stay).
+# Documentation is kept too, including the built book in docs/book/.
 # Exit status: 0 done / nothing to do, 1 something could not be deleted, 2 usage error.
 set -uo pipefail
 
@@ -60,9 +60,9 @@ candidates() {
         build)    printf '%s\0' target modules/*/target ;;
         modules)  printf '%s\0' modules/*/module.bin modules/*/module.bin.exe ;;
         packages) printf '%s\0' dist ;;
-        docs)     printf '%s\0' docs/book ;;
         junk)
-            # skip .git, .claude (may hold other worktrees) and what other categories cover
+            # skip .git, .claude (may hold other worktrees), the built book and what other
+            # categories cover
             find . \( -path ./.git -o -path ./.claude -o -path ./dist -o -path ./docs/book \
                       -o -path ./target -o -path './modules/*/target' \) -prune \
                 -o -type d -name 'mutants.out*' -prune -print0 \
@@ -76,7 +76,6 @@ describe() {
         build)    echo "cargo build output (the next build starts from scratch)" ;;
         modules)  echo "compiled module binaries" ;;
         packages) echo "built packages and installers in dist/" ;;
-        docs)     echo "the built documentation book" ;;
         junk)     echo "editor, OS and compiler leftovers" ;;
     esac
 }
@@ -88,7 +87,7 @@ size_kb() { du -sk -- "$1" 2>/dev/null | awk '{ s = $1 } END { print s + 0 }'; }
 exists() { [ -e "$1" ] || [ -L "$1" ]; }
 
 FOUND=0 FREED=0 FAILED=0
-for category in build modules packages docs junk; do
+for category in build modules packages junk; do
     PATHS=() total=0 listing=
     while IFS= read -r -d '' path; do
         path=${path#./}
