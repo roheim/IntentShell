@@ -255,7 +255,7 @@ fn print_banner(shell: &Shell) {
 
 fn print_cli_help() {
     println!(
-        "{} {} — An intent-aware, snapshot-safe shell for macOS and Linux\n",
+        "{} {} — An intent-aware, snapshot-safe shell for macOS, Linux and Windows\n",
         paint("ish (IntentShell)", &format!("{BOLD}{BRIGHT_CYAN}")),
         env!("CARGO_PKG_VERSION")
     );

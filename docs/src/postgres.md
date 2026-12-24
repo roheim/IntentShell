@@ -148,8 +148,8 @@ access to what they dump.
 
 ## Limits
 
-- Native modules do not register hooks or `info` providers (yet), so unlike the
-  `mongodb` module this one fires no `pgdb:` events and has no `info postgres`;
+- Unlike the `mongodb` module, this one fires no `pgdb:` events and has no
+  `info postgres`;
   `pgdb status --json` serves scripts.
 - `pgdb config set` edits `postgresql.conf` only; it does not follow
   `include` files and does not use `ALTER SYSTEM`.

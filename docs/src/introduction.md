@@ -15,10 +15,15 @@ layer:
   content-addressed store. `undo` puts them back.
 - **Structured tables.** `files`, `procs`, `disk`, `env`, `tx` and `history`
   print tables and, with `--json`, JSON.
-- **Modules, hooks and system info.** Modules are plain `ish` scripts. Bundled
-  ones manage NGINX, Apache, MongoDB and local git repositories, and add a
-  calculator. `hook` lets them react to the shell, and `info` reads CPU,
-  memory, disks, network and more.
+- **Modules, hooks and system info.** Modules are `ish` scripts or native
+  programs. The bundled ones manage NGINX, Apache, PostgreSQL, MySQL and
+  MariaDB, MongoDB, Redis, Docker, system services, SSH and local git
+  repositories, and add backups, network diagnostics and a calculator. `hook`
+  lets them react to the shell, and `info` reads CPU, memory, disks, network
+  and more.
+- **Named connections and an activity log.** Keep SSH hosts and database
+  servers [by name](connections.md), and see what each user ran in their own
+  [log](logging.md).
 - **A modern line editor.** Syntax highlighting that doubles as a safety check,
   history suggestions, fuzzy history search and completion, with no external
   library.

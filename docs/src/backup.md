@@ -18,6 +18,9 @@ $ module enable backup
 $ backup help
 ```
 
+It is also packaged as `ish-module-backup` (`./build.sh modules`), see
+[Module packages](install.md#module-packages).
+
 ## Define a job
 
 A job says what to back up, where the archives go and how many to keep.
@@ -87,7 +90,7 @@ status` calls a job overdue after two missed intervals.
 `--on-success CMD` and `--on-failure CMD` run through `sh -c` after each run
 with `BACKUP_JOB`, `BACKUP_STATUS`, `BACKUP_ERROR` and `BACKUP_ARCHIVE` set, so
 a mail, a chat message or a hook into any other tool is one line. The module
-registers no hooks of its own, because native modules do not support them yet.
+registers no hooks of its own.
 
 ## Tests
 

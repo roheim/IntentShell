@@ -1,7 +1,7 @@
 [book]
 title = "IntentShell Documentation"
 authors = ["roheim and IntentShell contributors"]
-description = "User manual for IntentShell (ish), an intent-aware, snapshot-safe shell for macOS and Linux"
+description = "User manual for IntentShell (ish), an intent-aware, snapshot-safe shell for macOS, Linux and Windows"
 language = "en"
 src = "src"
 

@@ -12,7 +12,7 @@ All packages install the man pages too (see [Man pages](man-pages.md)).
 | Arch Linux, Manjaro, EndeavourOS | [pacman package](#arch-linux-pacman) |
 | Windows 10/11 | [Zip](#windows) (native) or WSL2 with a Linux package |
 | Anything else with Rust | [From source](building.md), or the `start-*.sh` launchers |
-| Service modules (nginx, apache, git, mongodb, math) | [Module packages](#module-packages) |
+| Bundled modules (nginx, git, the databases, Docker, SSH, ...) | [Module packages](#module-packages) |
 
 The packages are built by the scripts in this repository (`build.sh`,
 `packaging/rpm/build-rpm.sh`, `packaging/deb/build-deb.sh`,
@@ -125,13 +125,14 @@ install the ones you want. Build them with `./build.sh modules` (output in
 `dist/modules/`), then:
 
 ```console
-$ sudo apt install ./dist/modules/deb/ish-module-nginx_*_all.deb     # Debian, Ubuntu, Mint
-$ sudo dnf install dist/modules/rpm/ish-module-nginx-*.noarch.rpm    # or zypper install
+$ sudo apt install ./dist/modules/deb/ish-module-nginx_*.deb     # Debian, Ubuntu, Mint
+$ sudo dnf install dist/modules/rpm/ish-module-nginx-*.rpm    # or zypper install
 $ sudo pacman -U dist/modules/arch/ish-module-nginx-*.pkg.tar.zst
 $ sudo tar -xzf dist/modules/macos/ish-module-nginx-*-macos.tar.gz -C /usr/local
 ```
 
-The packages depend on `intentshell`, install into the system module directory
+The bundled modules are native programs, so build or download the package for
+your CPU architecture. The packages depend on `intentshell`, install into the system module directory
 (`/usr/lib/ish/modules` on Linux, `/usr/local/share/ish/modules` on macOS) and
 do not enable anything. In `ish`, run `module enable nginx` to load it at
 startup. See [Modules](modules.md) and [Building from source](building.md#module-packages).

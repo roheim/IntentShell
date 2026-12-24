@@ -3,8 +3,8 @@
 `modules/nginx/` in the source tree builds `ish-module-nginx`, a native [module](modules.md) (a Rust
 binary that carries its `ish` script inside) that
 manages NGINX from `ish`: start and stop the server, add and edit domains,
-get Let's Encrypt certificates, read logs, check health and security. It is a
-plain `ish` script that calls `nginx`, `certbot`, `curl`, `openssl`, `awk` and
+get Let's Encrypt certificates, read logs, check health and security. The script
+inside it calls `nginx`, `certbot`, `curl`, `openssl`, `awk` and
 `sed`; it adds one command, `ngx`, and an `info nginx` provider.
 
 It targets Linux (systemd, or a plain `nginx` binary) and Homebrew nginx on

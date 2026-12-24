@@ -1307,8 +1307,12 @@ fn cmd_help() -> i32 {
         paint("hook", CYAN)
     );
     outln!(
-        "  {} [name[.key]]      System info: os, cpu, memory, load, uptime, procs, disk (--json)",
+        "  {} [name[.key]]      System info: os, cpu, memory, load, uptime, procs, disk, ... (--json)",
         paint("info", CYAN)
+    );
+    outln!(
+        "  {} <subcmd>         Named SSH/database connections: list, show, add, files",
+        paint("conn", CYAN)
     );
     outln!(
         "  {} <subcmd>         AI planner: status, provider, model, auto, ask",

@@ -15,8 +15,8 @@ $ module enable services
 $ svc help
 ```
 
-It is not part of the `ish-module-*` packages yet, because those package
-`module.ish` scripts only.
+It is also packaged as `ish-module-services` (`./build.sh modules`), see
+[Module packages](install.md#module-packages).
 
 ## Commands
 

@@ -20,9 +20,9 @@ $ module enable redis
 $ redis help
 ```
 
-The module is a separate crate, outside the shell's own build. The per-module
-packages of `build.sh modules` only pick up script modules (a `module.ish`), so
-this one is installed by copying the binary as shown above.
+The module is a separate crate, outside the shell's own build. It is also
+packaged as `ish-module-redis` (`./build.sh modules`), see
+[Module packages](install.md#module-packages).
 
 ## Connecting
 
@@ -79,7 +79,6 @@ with `sudo` if it says so.
 
 - `slow` shows what Redis recorded: the log only fills once a command exceeds
   the threshold (default 10000 µs), so lower it with `slow threshold` first.
-- Native modules do not register hooks or info providers, so this module adds
-  none and changes no existing hook.
+- The module registers no hooks and no `info` provider.
 - Tests (`tests/redis_module_tests.rs`) run the module against an in-process fake
   server, so they need no Redis installed.

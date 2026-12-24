@@ -21,8 +21,8 @@ Output lands in `dist/modules/<format>/`.
 
 | Format | File | Built in | Installs to |
 |---|---|---|---|
-| deb | `ish-module-NAME_VERSION-1_<arch>.deb (`_all` for script modules)` | Ubuntu 22.04 container | `/usr/lib/ish/modules/NAME/` |
-| rpm | `ish-module-NAME-VERSION-1.<arch>.rpm (`noarch` for script modules)` | AlmaLinux 9 container (one RPM for Fedora, RHEL family, SUSE) | `/usr/lib/ish/modules/NAME/` |
+| deb | `ish-module-NAME_VERSION-1_<arch>.deb` (`_all` for script modules) | Ubuntu 22.04 container | `/usr/lib/ish/modules/NAME/` |
+| rpm | `ish-module-NAME-VERSION-1.<arch>.rpm` (`noarch` for script modules) | AlmaLinux 9 container (one RPM for Fedora, RHEL family, SUSE) | `/usr/lib/ish/modules/NAME/` |
 | arch | `ish-module-NAME-VERSION-1-<arch>.pkg.tar.zst` | archlinux container | `/usr/lib/ish/modules/NAME/` |
 | macos | `ish-module-NAME-VERSION-macos.tar.gz`, plus `.pkg` when built on a Mac | the host | `/usr/local/share/ish/modules/NAME/` |
 | aur | `PKGBUILD` + `.SRCINFO` | archlinux container | generated only, never published |
