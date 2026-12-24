@@ -17,6 +17,7 @@ use crate::pattern::Pattern;
 use crate::shell::{FunctionDef, Job, LoopSignal, Shell};
 use crate::snapshot::{extract_mutated_paths, TxKind};
 use crate::sys;
+use crate::tunnel::{SshSettings, Tunnel, VIA_VAR};
 
 pub fn eval_script(shell: &mut Shell, input: &str) -> i32 {
     let trimmed = input.trim();
@@ -493,6 +494,8 @@ struct Rewritten {
     assigns: Vec<(String, String)>,
     /// Variables the module must not inherit.
     unset: Vec<String>,
+    /// Open while the module runs.
+    tunnel: Option<Tunnel>,
 }
 
 fn native_rewrite(
@@ -552,6 +555,7 @@ fn native_rewrite(
         args: nargs,
         assigns: nassigns,
         unset: Vec::new(),
+        tunnel: None,
     };
     if let Some(spec) = module.and_then(|m| m.connection.as_ref()) {
         if let Err(e) = apply_connection(shell, spec, &mut out) {
@@ -584,6 +588,7 @@ fn apply_connection(
     if named.is_none() && (help || by_hand || spec.all_vars().any(set)) {
         return Ok(());
     }
+    let ssh_setting = |v: &str| shell.get_var(v).filter(|s| !s.is_empty());
     let all = crate::connections::load(shell.system_dir.as_deref(), &shell.intentshell_home)?;
     let conn =
         match &named {
@@ -595,7 +600,26 @@ fn apply_connection(
     let Some(conn) = conn else {
         return Ok(());
     };
-    let env = spec.env_for(conn)?;
+    let mut conn = conn.clone();
+    // A type with its own `via` setting handles it itself.
+    if conn.get("via").is_some() && !spec.takes("via") {
+        if by_hand {
+            return Err(format!(
+                "{} cannot be combined with a connection that has 'via'",
+                spec.overrides.join(", ")
+            ));
+        }
+        let ssh = SshSettings {
+            program: ssh_setting("SSHX_SSH").unwrap_or_else(|| "ssh".to_string()),
+            dir: ssh_setting("SSHX_DIR").map(Into::into),
+        };
+        out.tunnel = Tunnel::open(&all, &mut conn, spec.takes("hostaddr"), &ssh)?;
+        out.assigns.push((
+            VIA_VAR.to_string(),
+            conn.get("via").unwrap_or_default().to_string(),
+        ));
+    }
+    let env = spec.env_for(&conn)?;
     if named.is_some() {
         out.unset = spec.all_vars().map(String::from).collect();
         out.assigns.retain(|(n, _)| !out.unset.contains(n));
@@ -617,6 +641,7 @@ fn native_dispatch(
         args: nargs,
         assigns: mut nassigns,
         unset,
+        tunnel,
     } = match native_rewrite(shell, args, assigns)? {
         Ok(r) => r,
         Err(e) => {
@@ -632,7 +657,11 @@ fn native_dispatch(
     ));
     nassigns.push(("ISH_EVENT_FILE".to_string(), evfile.display().to_string()));
     // Only the module's own output is redirected, not that of its hooks.
-    let status = with_redirects(redirs, || exec_external(&nargs, &nassigns, &unset));
+    let status = with_redirects(redirs, || {
+        let status = exec_external(&nargs, &nassigns, &unset);
+        drop(tunnel);
+        status
+    });
     if let Ok(text) = std::fs::read_to_string(&evfile) {
         let _ = std::fs::remove_file(&evfile);
         let owner = shell
@@ -922,6 +951,8 @@ enum Work<'a> {
         args: Vec<String>,
         assigns: Vec<(String, String)>,
         unset: Vec<String>,
+        /// Closed when the whole pipeline has finished.
+        _tunnel: Option<Tunnel>,
     },
     /// A function, alias or builtin, run by the shell itself.
     Internal {
@@ -988,6 +1019,7 @@ fn prepare_stage<'a>(shell: &mut Shell, cmd: &'a Command, first: bool) -> Stage<
                 args: r.args,
                 assigns: r.assigns,
                 unset: r.unset,
+                _tunnel: r.tunnel,
             },
             Err(e) => {
                 errln!("{} {e}", paint("intentshell:", RED));
@@ -999,6 +1031,7 @@ fn prepare_stage<'a>(shell: &mut Shell, cmd: &'a Command, first: bool) -> Stage<
             args,
             assigns,
             unset: Vec::new(),
+            _tunnel: None,
         }
     } else {
         Work::NotFound(args[0].clone())
@@ -1053,6 +1086,7 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[Command]) -> i32 {
             args,
             assigns,
             unset,
+            ..
         } = &stage.work
         else {
             continue;

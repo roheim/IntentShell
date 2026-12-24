@@ -19,7 +19,7 @@ use std::time::Duration;
 const VERSION: &str = "0.8.0";
 /// Named connections (see `intentshell::connections`).
 const CONNECTION: &str = "\
-connection: postgres host=PGDB_HOST port=PGDB_PORT user=PGDB_USER database=PGDB_DB sslmode=PGDB_SSLMODE sslrootcert=PGDB_SSLROOTCERT password=PGDB_PASSWORD
+connection: postgres host=PGDB_HOST hostaddr=PGHOSTADDR port=PGDB_PORT user=PGDB_USER database=PGDB_DB sslmode=PGDB_SSLMODE sslrootcert=PGDB_SSLROOTCERT password=PGDB_PASSWORD
 connection-unset: PGDB_PASSWORD_FILE PGHOST PGHOSTADDR PGPORT PGUSER PGDATABASE PGPASSWORD PGSERVICE PGSSLMODE PGSSLROOTCERT
 ";
 

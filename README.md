@@ -93,6 +93,7 @@ For a shorter overview with links to every guide, see [FEATURES.md](FEATURES.md)
   - `x=$(cmd)` keeps the status of `cmd`; `"$@"` passes arguments on one by one
   - Integer arithmetic: `$((x + 1))` supports `+ - * / %`, comparisons, `&& ||`, bit ops, shifts, `?:`, parentheses, and hex literals
   - How to write `.ish` scripts: [docs/src/writing-ish-files.md](docs/src/writing-ish-files.md)
+  - Syntax colors for `.ish` files in VS Code: [docs/src/editors.md](docs/src/editors.md)
   - Loop control: `break` and `continue` inside `for` / `while`; `$?` holds the last exit status
 
 ---
@@ -236,7 +237,7 @@ user = david
 password_command = security find-generic-password -s shop-db -w
 ```
 
-Then `pgdb --conn prod status`, `sshx connect NAME` and `conn list`. Passwords are never written in the file. Details: [named connections](docs/src/connections.md).
+Then `pgdb --conn prod status`, `sshx connect NAME` and `conn list`. Add `via = NAME` to reach a database through one of your SSH servers. Passwords are never written in the file. Details: [named connections](docs/src/connections.md).
 
 ### AI provider
 
@@ -282,6 +283,7 @@ Then `pgdb --conn prod status`, `sshx connect NAME` and `conn list`. Passwords a
 cargo test                      # unit, integration and module tests (stubs and fakes, no services needed)
 docs/check-docs.sh              # docs vs code consistency
 INTENTSHELL_HOME=$(mktemp -d) target/release/ish tests/features.ish   # end-to-end feature script
+(cd editors/vscode && npm ci && npm test)   # VS Code syntax colors (needs Node 20+)
 ```
 
-CI builds and tests on Ubuntu, macOS and Windows for every pull request, runs CodeQL and an advisory clippy/rustfmt job, and a pushed `v*` tag builds release assets (tarballs, macOS `.dmg` files for `ish` and the modules, Windows zip, `.deb`, `SHA256SUMS`). `tests/mongodb-container.sh` runs the mongodb module against a real server in Docker.
+CI builds and tests on Ubuntu, macOS and Windows for every pull request, runs CodeQL and an advisory clippy/rustfmt job, and a pushed `v*` tag builds release assets (tarballs, macOS `.dmg` files for `ish` and the modules, Windows zip, `.deb`, the VS Code extension, `SHA256SUMS`). `tests/mongodb-container.sh` runs the mongodb module against a real server in Docker.

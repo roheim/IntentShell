@@ -513,8 +513,9 @@ fn usual_files(kind: &str) -> (Files, Files) {
 }
 
 /// Look in the usual places. `host` is one the user gave. A server's file never
-/// adds to a connection that points at another machine.
-pub fn discover(kind: &str, name: &str, host: Option<&str>) -> Found {
+/// adds to a connection that points at another machine, by its host or through
+/// an SSH server (`via`).
+pub fn discover(kind: &str, name: &str, host: Option<&str>, via: bool) -> Found {
     let (client, server) = usual_files(kind);
     let mut f = Found::default();
     let read = |path: &Path, format: Format, f: &mut Found| match std::fs::read_to_string(path) {
@@ -549,7 +550,7 @@ pub fn discover(kind: &str, name: &str, host: Option<&str>) -> Found {
         .map_or(true, |v| {
             v == "localhost" || v == "127.0.0.1" || v == "::1" || v.starts_with('/')
         });
-    if local {
+    if local && !via {
         for (path, format) in server {
             if read(&path, format, &mut f) {
                 break;
@@ -620,7 +621,8 @@ pub fn add(system_dir: Option<&Path>, ish_home: &Path, args: &[&str]) -> Result<
         Some(file) => from_file(kind, name, &expand_home(file))?,
         None => {
             let host = given.iter().find(|(k, _)| k.trim() == "host");
-            discover(kind, name, host.map(|(_, v)| v.trim()))
+            let via = given.iter().any(|(k, _)| k.trim() == "via");
+            discover(kind, name, host.map(|(_, v)| v.trim()), via)
         }
     };
     let mut lines: Vec<(String, String, Option<PathBuf>)> = given

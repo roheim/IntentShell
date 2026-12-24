@@ -76,6 +76,7 @@ count_logs /var/log
 
 More: [language overview](docs/src/language/overview.md),
 [writing `.ish` files](docs/src/writing-ish-files.md),
+[syntax colors in VS Code](docs/src/editors.md),
 [all builtin commands](docs/src/builtins.md).
 
 ## Structured output
@@ -145,7 +146,8 @@ Save SSH hosts and database servers by name, for yourself or for the whole
 machine, then use the name: `conn add postgres.prod`, `conn list`,
 `pgdb --conn prod status`, `sshx connect web`. Passwords are never stored in the
 connections file; it points to a private file, an environment variable or a
-command such as a keychain lookup.
+command such as a keychain lookup. With `via = web`, a database is reached
+through your SSH server `web`.
 More: [named connections](docs/src/connections.md).
 
 ## Configuration and logging

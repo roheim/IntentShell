@@ -118,6 +118,20 @@ pub fn restore_sigint_in_child(command: &mut Command) {
     }
 }
 
+/// Ask a child process to end.
+pub fn terminate(child: &mut std::process::Child) {
+    // Not yet waited for, so the id still belongs to this child.
+    if matches!(child.try_wait(), Ok(None)) {
+        unsafe {
+            libc::kill(child.id() as libc::pid_t, libc::SIGTERM);
+        }
+    }
+}
+
+/// Let a helper process outlive a Ctrl-C meant for the command it serves. It
+/// inherits the shell's own disposition, which ignores it when interactive.
+pub fn keep_through_ctrl_c(_command: &mut Command) {}
+
 /// Shell-style exit code: the code, or 128 + signal number.
 pub fn exit_status_code(status: ExitStatus) -> i32 {
     if let Some(code) = status.code() {
