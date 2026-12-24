@@ -14,7 +14,7 @@ options=('!debug')
 install=intentshell.install
 _srcdir="IntentShell-$pkgver"
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('1b98f6eed3816dfbac5a06e9dd59207ac2967b4cda1e9e9e6ca39a4ac15997c2')
+sha256sums=('26978a2b85a501bd5491d98ce1bcfe0800032dbfd8f1cfd3ce14cd6020cadb54')
 
 prepare() {
   cd "$_srcdir"
