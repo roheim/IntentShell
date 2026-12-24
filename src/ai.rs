@@ -273,6 +273,14 @@ impl KeySource {
         Ok(Some(key))
     }
 
+    /// The key, if that takes no command to find out.
+    pub(crate) fn stored(&self) -> Option<String> {
+        match self {
+            KeySource::Env(_) | KeySource::File(_) => self.read().ok().flatten(),
+            KeySource::None | KeySource::Command(_) => None,
+        }
+    }
+
     pub fn describe(&self) -> String {
         match self {
             KeySource::None => "none".to_string(),

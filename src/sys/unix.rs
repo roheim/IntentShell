@@ -99,6 +99,13 @@ impl Drop for RawModeGuard {
     }
 }
 
+/// Forget keys that were typed but not read yet.
+pub fn discard_typed_input() {
+    unsafe {
+        libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH);
+    }
+}
+
 // ---- signals and processes --------------------------------------------------
 
 /// Ignore Ctrl-C in the shell process itself.

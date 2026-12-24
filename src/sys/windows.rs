@@ -38,6 +38,7 @@ extern "system" {
     fn SetConsoleCtrlHandler(handler: Option<HandlerRoutine>, add: Bool) -> Bool;
     fn SetConsoleOutputCP(cp: u32) -> Bool;
     fn SetConsoleCP(cp: u32) -> Bool;
+    fn FlushConsoleInputBuffer(h: Handle) -> Bool;
     fn CreatePipe(read: *mut Handle, write: *mut Handle, attrs: *mut c_void, size: Dword) -> Bool;
 }
 
@@ -153,6 +154,13 @@ unsafe extern "system" fn ctrl_handler(event: Dword) -> Bool {
     // Swallow Ctrl-C / Ctrl-Break in the shell itself; the foreground child
     // sharing the console still receives the event and terminates.
     (event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT) as Bool
+}
+
+/// Forget keys that were typed but not read yet.
+pub fn discard_typed_input() {
+    unsafe {
+        FlushConsoleInputBuffer(GetStdHandle(STD_INPUT_HANDLE));
+    }
 }
 
 /// Keep Ctrl-C from terminating the shell.

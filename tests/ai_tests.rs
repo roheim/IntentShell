@@ -1,16 +1,16 @@
 //! AI provider settings, `ai chat`, and the request sent to a fake provider.
 
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::Receiver;
 
 use intentshell::ai;
 use intentshell::exec::{capture_command_output, eval_script};
 use intentshell::intent::plan_intent;
 use intentshell::shell::Shell;
+
+mod common;
 
 fn temp_home() -> PathBuf {
     static N: AtomicUsize = AtomicUsize::new(0);
@@ -39,42 +39,8 @@ fn shell_with(conf: &str) -> Shell {
     shell
 }
 
-/// Answer every request with `body`; hands back each request's head and body.
-fn fake_server(body: &'static str) -> (String, Receiver<(String, String)>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut head = String::new();
-            let mut length = 0;
-            loop {
-                let mut line = String::new();
-                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
-                    break;
-                }
-                let lower = line.to_ascii_lowercase();
-                if let Some(v) = lower.strip_prefix("content-length:") {
-                    length = v.trim().parse().unwrap();
-                }
-                if lower.starts_with("expect:") {
-                    stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").unwrap();
-                }
-                head.push_str(&line);
-            }
-            let mut sent = vec![0; length];
-            reader.read_exact(&mut sent).unwrap();
-            let _ = tx.send((head, String::from_utf8(sent).unwrap()));
-            let reply = format!(
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(reply.as_bytes()).unwrap();
-        }
-    });
-    (url, rx)
+fn fake_server(body: &str) -> (String, Receiver<(String, String)>) {
+    common::fake_server(vec![body.to_string()])
 }
 
 fn ollama_shell(url: &str) -> Shell {

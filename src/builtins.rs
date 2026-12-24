@@ -843,7 +843,7 @@ fn cmd_ai(shell: &mut Shell, args: &[String]) -> i32 {
             handle_intent_interactive(shell, &q)
         }
         _ => {
-            outln!("Usage: ai <status | setup [provider] | test | chat [-] [prompt] | ask <goal> | provider <auto|{}|offline> | model <name> | auto <on|off>>", crate::ai::provider_names("|"));
+            outln!("Usage: ai <status | setup [provider] | test | chat [-] [--with topics] [prompt] | ask <goal> | provider <auto|{}|offline> | model <name> | auto <on|off>>", crate::ai::provider_names("|"));
             1
         }
     }
