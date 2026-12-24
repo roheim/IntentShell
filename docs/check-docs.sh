@@ -39,7 +39,8 @@ fi
 count=0
 for name in $BUILTINS; do
     count=$((count + 1))
-    esc=$(escape_re "$name")
+    # Man pages write `-` as `\-`.
+    esc=$(escape_re "$name" | sed 's/-/\\\\?-/g')
     grep -Eq "\`$esc([ \`])" docs/src/builtins.md \
         || fail "builtin '$name' is not documented in docs/src/builtins.md"
     grep -Eq "^\.B[RI]? (.*[ \"])?$esc([ \"]|\$)" man/ish-builtins.7 \

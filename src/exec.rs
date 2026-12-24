@@ -9,10 +9,11 @@ use crate::ast::{
     Command, List, ListOp, Pipeline, Redirect, RedirectKind, SimpleCommand, Statement, StmtKind,
 };
 use crate::builtins::{is_builtin, run_builtin};
-use crate::expand::{expand_word_single, expand_words};
+use crate::expand::{expand_pattern, expand_value, expand_word_single, expand_words, Value};
 use crate::intent::{handle_intent_interactive, looks_like_natural_language};
-use crate::ioctx::{self, Dest, ErrSink, Scope, Sink, Source};
+use crate::ioctx::{self, Dest, ErrSink, Handover, Scope, Sink, Source};
 use crate::parser::parse_script;
+use crate::pattern::Pattern;
 use crate::shell::{FunctionDef, Job, LoopSignal, Shell};
 use crate::snapshot::{extract_mutated_paths, TxKind};
 use crate::sys;
@@ -59,20 +60,39 @@ pub fn capture_command(shell: &mut Shell, input: &str) -> (String, i32) {
     let scope = Scope::push(Some(Sink::Buffer(Vec::new())), None, None);
     let prev_interactive = shell.config.interactive;
     shell.config.interactive = false;
+    // The caller sees the status, so a `try` or `set -e` out here does not end
+    // the commands in there. Nor does a `set -e` in there reach out here.
+    let outer = (shell.unchecked, shell.try_depth, shell.errexit);
+    (shell.unchecked, shell.try_depth, shell.errexit) = (0, 0, false);
     let status = contained(shell, |sh| eval_script(sh, input));
+    (shell.unchecked, shell.try_depth, shell.errexit) = outer;
     shell.config.interactive = prev_interactive;
     let text = String::from_utf8_lossy(&scope.finish()).into_owned();
     (text, status)
 }
 
-/// Run something that `exit`, `return` or `break` can end without
+/// Run something that `exit`, `return`, `break` or a failure can end without
 /// ending the shell, function or loop around it.
 fn contained(shell: &mut Shell, run: impl FnOnce(&mut Shell) -> i32) -> i32 {
     let status = run(shell);
     let exit = shell.should_exit.take();
     let ret = shell.return_signal.take();
+    let fail = shell.fail_signal.take();
     shell.loop_signal = None;
-    exit.or(ret).unwrap_or(status)
+    exit.or(ret).or(fail).unwrap_or(status)
+}
+
+/// A command failed and nothing tests its status: go to the enclosing
+/// `catch`, or end the script under `set -e`.
+fn command_failed(shell: &mut Shell, status: i32) {
+    if shell.unchecked > 0 || shell.unwinding() {
+        return;
+    }
+    if shell.try_depth > 0 {
+        shell.fail_signal = Some(status);
+    } else if shell.errexit && !shell.config.interactive {
+        shell.should_exit = Some(status);
+    }
 }
 
 pub fn exec_statement(shell: &mut Shell, stmt: &Statement) -> i32 {
@@ -102,7 +122,7 @@ fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
             elif_branches,
             else_body,
         } => {
-            let status = exec_list(shell, condition);
+            let status = exec_condition(shell, condition);
             if shell.unwinding() {
                 return status;
             }
@@ -110,7 +130,7 @@ fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
                 return exec_block(shell, then_body);
             }
             for (cond, body) in elif_branches {
-                let status = exec_list(shell, cond);
+                let status = exec_condition(shell, cond);
                 if shell.unwinding() {
                     return status;
                 }
@@ -141,7 +161,7 @@ fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
         StmtKind::While { condition, body } => {
             let mut status = 0;
             let mut guard = 0usize;
-            while exec_list(shell, condition) == 0 && !shell.unwinding() {
+            while exec_condition(shell, condition) == 0 && !shell.unwinding() {
                 status = exec_block(shell, body);
                 if shell.unwinding() {
                     break;
@@ -166,6 +186,41 @@ fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
                 },
             );
             0
+        }
+        StmtKind::Match {
+            subject,
+            arms,
+            else_body,
+        } => {
+            let text = expand_word_single(shell, subject);
+            for arm in arms {
+                for pattern in &arm.patterns {
+                    let pattern = expand_pattern(shell, pattern);
+                    if Pattern::new(&pattern).matches(&text) {
+                        return exec_block(shell, &arm.body);
+                    }
+                }
+            }
+            match else_body {
+                Some(body) => exec_block(shell, body),
+                None => 0,
+            }
+        }
+        StmtKind::Try { body, catch_body } => {
+            let unchecked = std::mem::replace(&mut shell.unchecked, 0);
+            shell.try_depth += 1;
+            let status = exec_block(shell, body);
+            shell.try_depth -= 1;
+            shell.unchecked = unchecked;
+            let Some(failed) = shell.fail_signal.take() else {
+                return status;
+            };
+            shell.last_status = failed;
+            match catch_body {
+                Some(body) if body.is_empty() => 0,
+                Some(body) => exec_block(shell, body),
+                None => failed,
+            }
         }
         StmtKind::Return(val) => {
             let code = val
@@ -203,18 +258,35 @@ fn exec_block(shell: &mut Shell, stmts: &[Statement]) -> i32 {
     status
 }
 
+/// Run a list whose status is only being tested.
+fn exec_condition(shell: &mut Shell, list: &List) -> i32 {
+    shell.unchecked += 1;
+    let status = exec_list(shell, list);
+    shell.unchecked -= 1;
+    status
+}
+
 fn exec_list(shell: &mut Shell, list: &List) -> i32 {
     let mut status = 0;
     let stages = std::iter::once((None, &list.first))
         .chain(list.rest.iter().map(|(op, pipe)| (Some(*op), pipe)));
-    for (op, pipe) in stages {
+    for (idx, (op, pipe)) in stages.enumerate() {
         match op {
             Some(ListOp::And) if status != 0 => continue,
             Some(ListOp::Or) if status == 0 => continue,
             _ => {}
         }
+        // `&&` and `||` test everything but the last command.
+        let tested = idx < list.rest.len() || pipe.negated;
+        shell.unchecked += usize::from(tested);
         status = exec_pipeline(shell, pipe);
+        shell.unchecked -= usize::from(tested);
         shell.last_status = status;
+        // A block has already dealt with the failures inside it.
+        let block = matches!(pipe.commands.as_slice(), [Command::Block { .. }]);
+        if status != 0 && !tested && !block {
+            command_failed(shell, status);
+        }
         if shell.unwinding() || shell.loop_signal.is_some() {
             break;
         }
@@ -264,8 +336,11 @@ fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
     // Only assignments (x=hello) and redirections (> file). The status is
     // that of the last `$(...)`.
     if args.is_empty() {
-        for (k, v) in expand_assignments(shell, cmd) {
-            shell.set_var(&k, &v);
+        for (k, v) in &cmd.assignments {
+            match expand_value(shell, v) {
+                Value::Text(s) => shell.set_var(k, &s),
+                Value::List(items) => shell.set_list(k, items),
+            }
         }
         let redirs = expand_redirects(shell, &cmd.redirects);
         let status = shell.subst_status.take().unwrap_or(0);
@@ -288,6 +363,16 @@ fn alias_text(shell: &Shell, name: &str) -> Option<String> {
         .get(name)
         .filter(|text| text.split_whitespace().next() != Some(name))
         .cloned()
+}
+
+/// `where` is also an English word and a Windows program: it is the table
+/// filter only when it has input or is followed by a comparison.
+fn is_builtin_call(args: &[String]) -> bool {
+    is_builtin(&args[0])
+        && (args[0] != "where"
+            || args.len() == 1
+            || ioctx::stdin_redirected()
+            || args.get(2).is_some_and(|op| crate::filter::is_operator(op)))
 }
 
 /// Run a command whose words are already expanded.
@@ -320,7 +405,8 @@ fn run_command(
     maybe_auto_snapshot(shell, args, &written_files(redirs), raw);
 
     // Builtins
-    if is_builtin(bin) {
+    let piped_file = redirs.iter().any(|(k, _)| *k == RedirectKind::Stdin);
+    if is_builtin_call(args) || (piped_file && is_builtin(bin)) {
         return with_redirects(redirs, || run_builtin(shell, bin, &args[1..]));
     }
 
@@ -379,12 +465,14 @@ fn call_function(
 ) -> i32 {
     let saved_pos = std::mem::replace(&mut shell.positional_args, args.to_vec());
     let saved_vars = shell.vars.clone();
+    let saved_lists = shell.lists.clone();
     let params = fdef
         .params
         .iter()
         .enumerate()
         .map(|(i, p)| (p.clone(), args.get(i).cloned().unwrap_or_default()));
     for (k, v) in params.chain(assigns.iter().cloned()) {
+        shell.lists.remove(&k);
         shell.vars.insert(k, v);
     }
     let mut status = exec_block(shell, &fdef.body);
@@ -394,6 +482,7 @@ fn call_function(
     }
     shell.positional_args = saved_pos;
     shell.vars = saved_vars;
+    shell.lists = saved_lists;
     status
 }
 
@@ -555,7 +644,9 @@ fn native_dispatch(
             if let Some(script) = line.strip_prefix('!') {
                 let prev = std::mem::replace(&mut shell.current_module, owner.clone());
                 let saved = shell.last_status;
+                shell.unchecked += 1;
                 crate::exec::eval_script(shell, script);
+                shell.unchecked -= 1;
                 shell.return_signal = None;
                 shell.last_status = saved;
                 shell.current_module = prev;
@@ -848,9 +939,18 @@ impl Stage<'_> {
     fn is_external(&self) -> bool {
         matches!(self.work, Work::External { .. })
     }
+
+    /// Does this stage read a table from the stage before it?
+    fn is_table_filter(&self, shell: &Shell) -> bool {
+        matches!(&self.work, Work::Internal { args, .. }
+            if matches!(args[0].as_str(), "where" | "sort-by")
+                && alias_text(shell, &args[0]).is_none()
+                && !shell.functions.contains_key(&args[0]))
+            && !self.redirs.iter().any(|(k, _)| *k == RedirectKind::Stdin)
+    }
 }
 
-fn prepare_stage<'a>(shell: &mut Shell, cmd: &'a Command) -> Stage<'a> {
+fn prepare_stage<'a>(shell: &mut Shell, cmd: &'a Command, first: bool) -> Stage<'a> {
     let cmd = match cmd {
         Command::Simple(cmd) => cmd,
         Command::Block {
@@ -876,8 +976,10 @@ fn prepare_stage<'a>(shell: &mut Shell, cmd: &'a Command) -> Stage<'a> {
     let assigns = expand_assignments(shell, cmd);
     let redirs = expand_redirects(shell, &cmd.redirects);
     let bin = &args[0];
-    let internal =
-        alias_text(shell, bin).is_some() || shell.functions.contains_key(bin) || is_builtin(bin);
+    let internal = alias_text(shell, bin).is_some()
+        || shell.functions.contains_key(bin)
+        || is_builtin_call(&args)
+        || (!first && is_builtin(bin));
     let work = if internal {
         Work::Internal { args, assigns }
     } else if let Some(rewritten) = native_rewrite(shell, &args, &assigns) {
@@ -912,7 +1014,11 @@ fn prepare_stage<'a>(shell: &mut Shell, cmd: &'a Command) -> Stage<'a> {
 /// another, once every program has started: between two of them the output is
 /// buffered, and towards a program it streams.
 fn exec_multi_pipeline(shell: &mut Shell, cmds: &[Command]) -> i32 {
-    let stages: Vec<Stage> = cmds.iter().map(|c| prepare_stage(shell, c)).collect();
+    let stages: Vec<Stage> = cmds
+        .iter()
+        .enumerate()
+        .map(|(i, c)| prepare_stage(shell, c, i == 0))
+        .collect();
     let total = stages.len();
     let mut stdins: Vec<Option<File>> = (0..total).map(|_| None).collect();
     let mut stdouts: Vec<Option<File>> = (0..total).map(|_| None).collect();
@@ -990,14 +1096,14 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[Command]) -> i32 {
         let next_internal = !stages[i + 1].is_external();
         let out = match stdouts[i].take() {
             Some(w) => Sink::Pipe(w),
-            None => Sink::Buffer(Vec::new()),
+            None => Sink::Stage(Handover::new(stages[i + 1].is_table_filter(shell))),
         };
         let scope = Scope::push(Some(out), None, stdin);
         statuses[i] = contained(shell, |sh| run_internal_stage(sh, stage));
-        let bytes = scope.finish();
+        let output = scope.finish_stage();
         if next_internal {
-            handed = match feed(bytes) {
-                Ok(f) => Some(Source::File(f)),
+            handed = match output.into_source() {
+                Ok(src) => Some(src),
                 Err(e) => {
                     errln!("{} {e}", paint("intentshell:", RED));
                     None
@@ -1025,15 +1131,6 @@ fn run_internal_stage(shell: &mut Shell, stage: &Stage) -> i32 {
         }
         Work::External { .. } | Work::Failed => 1,
     }
-}
-
-/// A pipe that delivers `bytes`, filled by a helper thread.
-fn feed(bytes: Vec<u8>) -> io::Result<File> {
-    let (r, mut w) = sys::pipe_pair()?;
-    thread::spawn(move || {
-        let _ = w.write_all(&bytes);
-    });
-    Ok(r)
 }
 
 /// Read `from` as fast as it delivers, keeping what the reader of the
@@ -1110,10 +1207,12 @@ fn maybe_auto_snapshot(shell: &Shell, args: &[String], redir_targets: &[String],
     }
 }
 
+/// Quote an argument unless it reads back as the same word without quotes.
 fn quote_if_needed(s: &str) -> String {
-    if s.contains(' ') || s.contains('\t') || s.contains('\'') || s.contains('"') {
-        format!("'{}'", s.replace('\'', "'\\''"))
-    } else {
+    let plain = |c: char| c.is_alphanumeric() || "_-+./:,=@%".contains(c);
+    if !s.is_empty() && s.chars().all(plain) {
         s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
     }
 }

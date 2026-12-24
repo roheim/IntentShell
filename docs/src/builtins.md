@@ -6,8 +6,8 @@ after aliases and functions and before programs in `$PATH`, so it shadows a
 program of the same name. In particular, **`env` is the structured table
 builtin, not `/usr/bin/env`**; run `/usr/bin/env` when you need the program.
 
-`if`, `for`, `while`, `fn`, `return`, `break` and `continue` belong to the
-language, not to the builtins; see [Control flow and
+`if`, `match`, `for`, `while`, `try`, `fn`, `return`, `break` and `continue`
+belong to the language, not to the builtins; see [Control flow and
 functions](language/control-flow.md).
 
 The list below is complete. It is also what tab completion offers and what
@@ -22,12 +22,13 @@ syntax highlighting colors as a builtin.
 | `conn [list [TYPE] \| show [TYPE.]NAME \| files] [--json]` | Show the [named connections](connections.md) for SSH and databases. Passwords are never shown. |
 | `pwd` | Print the working directory. |
 | `export [NAME[=value] ...]` | Export variables to child processes, optionally assigning. With no arguments, print the environment as `NAME=value` lines. |
-| `set NAME=value ...` or `set NAME = value` | Assign shell variables. The spaced form joins the rest of the words with single spaces. With no arguments, list shell variables, sorted. There are no option letters (`set -e` does not exist). |
+| `set NAME=value ...` or `set NAME = value` | Assign shell variables. The spaced form joins the rest of the words with single spaces. With no arguments, list shell variables, sorted. |
+| `set -e`, `set +e` | End the script when a command fails, or go on as usual. See [try and set -e](language/control-flow.md#try-and-set--e). Other option letters are accepted but do nothing. |
 | `unset NAME ...` | Remove variables from the shell and the environment. |
 | `alias [NAME[=text] ...]` | Define an alias, show one (`alias NAME`), or list all. Aliases replace only the first word. |
 | `unalias NAME ...` | Remove aliases. |
 | `type NAME ...`, `which NAME ...` | Say whether each name is an alias, a function, a builtin or a program (and its path). Status 1 if any is not found. |
-| `source FILE`, `. FILE` | Run `FILE` in the current shell, so its definitions and variables stay. |
+| `source FILE`, `. FILE` | Run `FILE` in the current shell, so its definitions and variables stay. `return` ends the file early. |
 | `exit [n]` | Exit with status `n` (default: the last status). |
 | `true`, `false` | Return 0 and 1. |
 | `shift [n]` | Drop the first `n` (default 1) positional parameters. Status 1 if there are fewer. |
@@ -105,7 +106,13 @@ These are described in [Risk levels, explain and dry run](safety.md),
 ## Structured table builtins
 
 `files`, `procs`, `disk`, `env`, plus `tx`, `snap list` and `history` above.
-They are covered in [Structured tables and JSON](tables.md).
+They are covered in [Structured tables and JSON](tables.md), as are the two
+commands that work on their rows:
+
+| Command | What it does |
+|---|---|
+| `where COLUMN OP VALUE [and\|or ...] [--json]` | Keep the rows that pass, as in `files \| where size > 1mb`. `OP` is `=`, `!=`, `>`, `>=`, `<`, `<=` or `contains`. |
+| `sort-by COLUMN [-r] [--json]` | Sort the rows, with `-r` from high to low. |
 
 ## Exit status
 

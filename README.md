@@ -50,6 +50,7 @@ For a shorter overview with links to every guide, see [FEATURES.md](FEATURES.md)
   - `snap list [--json]`
   - `history [query] [--json]`
   - `theme [list] [--json]`
+  - Filter and sort any of them: `files | where size > 1mb | sort-by modified`, `procs | where cpu > 20`
 
 - **Color Themes (`theme`)**
   - Ten built-in themes: `default` (your terminal's own colors), `dracula`, `nord`, `solarized-dark`, `solarized-light`, `gruvbox`, `monokai`, `tokyo-night`, `catppuccin`, `one-dark`.
@@ -82,8 +83,11 @@ For a shorter overview with links to every guide, see [FEATURES.md](FEATURES.md)
 
 - **Real Scripting Core**
   - Quotes, escapes, `$VAR`, `${VAR:-default}`, `$(...)`, `~`, globs (`*`, `?`, `[...]`, `**`)
+  - String operators: `${#name}`, `${file%.txt}`, `${path##*/}`, `${path/old/new}`
+  - Lists: `hosts=[web1 web2]`, `for h in $hosts do ... end`, `${hosts[0]}`, `lines=[$(cmd)]`
   - Pipelines (`|`), chains (`&&`, `||`, `;`), redirections (`>`, `>>`, `<`, `2>`, `2>>`, `2>&1`, `>&2`, `&>`, `&>>`), background jobs (`&`, `jobs`, `fg`)
-  - Control flow: `if ... then ... elif ... else ... end`, `for x in ... do ... end`, `while ... do ... end`, `fn name(a, b) ... end`, `return`
+  - Control flow: `if ... then ... elif ... else ... end`, `match $f *.jpg, *.png then ... else ... end`, `for x in ... do ... end`, `while ... do ... end`, `fn name(a, b) ... end`, `return`
+  - Error handling: `try ... catch ... end`, and `set -e` for a whole script
   - Functions and blocks work in pipes and redirections: `cat hosts | while read h do ... end`, `report > out.txt`
   - `x=$(cmd)` keeps the status of `cmd`; `"$@"` passes arguments on one by one
   - Integer arithmetic: `$((x + 1))` supports `+ - * / %`, comparisons, `&& ||`, bit ops, shifts, `?:`, parentheses, and hex literals

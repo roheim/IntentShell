@@ -12,6 +12,8 @@ use std::cell::RefCell;
 use std::fs::File;
 use std::io::{self, Read, Write};
 
+use crate::table::Table;
+
 /// Where logical stdout goes.
 pub enum Sink {
     Real,
@@ -19,8 +21,54 @@ pub enum Sink {
     /// The write end of a pipe to the next pipeline stage.
     Pipe(File),
     Buffer(Vec<u8>),
+    /// A buffer for the next pipeline stage when the shell runs that itself.
+    Stage(Handover),
     /// The stderr of the enclosing scope (`>&2`).
     Stderr,
+}
+
+/// Output of one pipeline stage for the next: text, or a single table that
+/// `where` and `sort-by` can use as it is.
+#[derive(Default)]
+pub struct Handover {
+    bytes: Vec<u8>,
+    /// The table, and whether it was asked for as JSON.
+    table: Option<(Table, bool)>,
+    /// The next stage is `where` or `sort-by`.
+    to_filter: bool,
+}
+
+impl Handover {
+    pub fn new(to_filter: bool) -> Handover {
+        Handover {
+            to_filter,
+            ..Default::default()
+        }
+    }
+
+    /// Text around a table turns the table into text as well.
+    fn write(&mut self, bytes: &[u8]) {
+        if let Some((table, json)) = self.table.take() {
+            self.bytes.extend_from_slice(table.to_text(json).as_bytes());
+        }
+        self.bytes.extend_from_slice(bytes);
+    }
+
+    pub fn into_source(self) -> io::Result<Source> {
+        match self.table {
+            Some(t) => Ok(Source::Table(Some(t))),
+            None => feed(self.bytes).map(Source::File),
+        }
+    }
+}
+
+/// A pipe that delivers `bytes`, filled by a helper thread.
+fn feed(bytes: Vec<u8>) -> io::Result<File> {
+    let (r, mut w) = crate::sys::pipe_pair()?;
+    std::thread::spawn(move || {
+        let _ = w.write_all(&bytes);
+    });
+    Ok(r)
 }
 
 /// Where logical stderr goes.
@@ -38,6 +86,23 @@ pub enum ErrSink {
 pub enum Source {
     Real,
     File(File),
+    /// A table (and whether it was asked for as JSON) until something reads it.
+    /// Only `where` and `sort-by` take it as it is; others get its text.
+    Table(Option<(Table, bool)>),
+}
+
+impl Source {
+    /// The file or pipe to read from, or `None` for the process's own stdin.
+    fn file(&mut self) -> io::Result<Option<&mut File>> {
+        if let Source::Table(t) = self {
+            let text = t.take().map(|(t, json)| t.to_text(json));
+            *self = Source::File(feed(text.unwrap_or_default().into_bytes())?);
+        }
+        match self {
+            Source::File(f) => Ok(Some(f)),
+            _ => Ok(None),
+        }
+    }
 }
 
 struct Layer {
@@ -76,24 +141,31 @@ impl Scope {
     }
 
     /// Leave the scope and return anything buffered in it.
-    pub fn finish(self) -> Vec<u8> {
-        let mut me = self;
-        me.pop()
+    pub fn finish(mut self) -> Vec<u8> {
+        match self.pop() {
+            Some(Sink::Buffer(b)) => b,
+            _ => Vec::new(),
+        }
     }
 
-    fn pop(&mut self) -> Vec<u8> {
+    /// Leave the scope of a `Sink::Stage`.
+    pub fn finish_stage(mut self) -> Handover {
+        match self.pop() {
+            Some(Sink::Stage(h)) => h,
+            _ => Handover::default(),
+        }
+    }
+
+    fn pop(&mut self) -> Option<Sink> {
         if self.depth == 0 {
-            return Vec::new();
+            return None;
         }
         flush();
         let depth = std::mem::replace(&mut self.depth, 0);
         STACK.with(|s| {
             let mut s = s.borrow_mut();
             s.truncate(depth);
-            match s.pop().and_then(|l| l.out) {
-                Some(Sink::Buffer(b)) => b,
-                _ => Vec::new(),
-            }
+            s.pop().and_then(|l| l.out)
         })
     }
 }
@@ -186,13 +258,41 @@ pub fn err_dest() -> Dest {
 
 /// Append to the buffer that `Dest::Buffer` named.
 pub fn write_buffer(index: usize, bytes: &[u8]) {
-    STACK.with(|s| {
-        if let Some(l) = s.borrow_mut().get_mut(index) {
-            if let Some(Sink::Buffer(b)) = &mut l.out {
-                b.extend_from_slice(bytes);
+    STACK.with(
+        |s| match s.borrow_mut().get_mut(index).map(|l| &mut l.out) {
+            Some(Some(Sink::Buffer(b))) => b.extend_from_slice(bytes),
+            Some(Some(Sink::Stage(h))) => h.write(bytes),
+            _ => {}
+        },
+    );
+}
+
+/// Print a table, or hand it to the next pipeline stage as it is.
+pub fn write_table(table: Table, json: bool) {
+    let text = STACK.with(|s| {
+        let mut s = s.borrow_mut();
+        if let Slot::Out(i) = resolve(&s, false) {
+            if let Some(Sink::Stage(h)) = &mut s[i].out {
+                if h.bytes.is_empty() && h.table.is_none() {
+                    h.table = Some((table, json));
+                    return None;
+                }
             }
         }
+        Some(table.to_text(json))
     });
+    if let Some(text) = text {
+        write_out(text.as_bytes());
+    }
+}
+
+/// Is a `where` or `sort-by` waiting for this output?
+pub fn table_wanted() -> bool {
+    STACK.with(|s| {
+        let s = s.borrow();
+        matches!(resolve(&s, false), Slot::Out(i)
+            if matches!(&s[i].out, Some(Sink::Stage(h)) if h.to_filter))
+    })
 }
 
 /// True once the next pipeline stage has stopped reading, so that loops
@@ -217,14 +317,33 @@ pub fn child_hit_closed_pipe() {
 /// Reading from the returned handle advances the scope's stdin as well.
 pub fn stdin_file() -> io::Result<Option<File>> {
     STACK.with(|s| {
-        for l in s.borrow().iter().rev() {
-            match &l.stdin {
-                Some(Source::File(f)) => return f.try_clone().map(Some),
-                Some(Source::Real) => return Ok(None),
-                None => {}
-            }
+        let mut s = s.borrow_mut();
+        match s.iter_mut().rev().find_map(|l| l.stdin.as_mut()) {
+            Some(src) => src.file()?.map(|f| f.try_clone()).transpose(),
+            None => Ok(None),
         }
-        Ok(None)
+    })
+}
+
+/// Is stdin a pipe, file or table rather than the process's own?
+pub fn stdin_redirected() -> bool {
+    STACK.with(|s| {
+        s.borrow()
+            .iter()
+            .rev()
+            .find_map(|l| l.stdin.as_ref())
+            .is_some_and(|src| !matches!(src, Source::Real))
+    })
+}
+
+/// Take a table that the previous pipeline stage handed over.
+pub fn take_table() -> Option<Table> {
+    STACK.with(|s| {
+        let mut s = s.borrow_mut();
+        match s.iter_mut().rev().find_map(|l| l.stdin.as_mut())? {
+            Source::Table(t) => t.take().map(|(table, _)| table),
+            _ => None,
+        }
     })
 }
 
@@ -263,6 +382,7 @@ fn write(want_err: bool, bytes: &[u8]) {
                         }
                     }
                     Some(Sink::Buffer(b)) => b.extend_from_slice(bytes),
+                    Some(Sink::Stage(h)) => h.write(bytes),
                     _ => {}
                 }
             }
@@ -282,12 +402,9 @@ pub fn flush() {
 pub fn read_line(line: &mut String) -> io::Result<usize> {
     STACK.with(|s| {
         let mut s = s.borrow_mut();
-        for l in s.iter_mut().rev() {
-            if let Some(src) = &mut l.stdin {
-                return match src {
-                    Source::Real => break,
-                    Source::File(f) => read_line_from(f, line),
-                };
+        if let Some(src) = s.iter_mut().rev().find_map(|l| l.stdin.as_mut()) {
+            if let Some(f) = src.file()? {
+                return read_line_from(f, line);
             }
         }
         use std::io::BufRead;

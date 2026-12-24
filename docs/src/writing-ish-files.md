@@ -71,8 +71,28 @@ echo "$greeting, $price, $today, $total, $editor"
 ```
 
 A variable is never split into several words, so `$file` stays one argument even
-when the name has spaces. The default in `${NAME:-default}` is taken as plain
-text, so a `$HOME` inside it is not expanded. See [Variables and expansion](language/expansion.md).
+when the name has spaces.
+
+A few forms take a value apart, which saves calls to `basename` or `sed`:
+
+```ish
+file=photos/cat.jpeg
+echo ${file##*/}             # cat.jpeg: without everything up to the last /
+echo ${file%.*}              # photos/cat: without the extension
+echo ${file/cat/dog}         # photos/dog.jpeg
+echo ${#file}                # 15: the length
+```
+
+A list holds several values:
+
+```ish
+hosts=[web1 web2 db1]
+hosts=[$hosts db2]           # add one
+echo "${#hosts} hosts, the first is ${hosts[0]}"
+for h in $hosts do echo "checking $h" end
+```
+
+See [Variables and expansion](language/expansion.md).
 
 ## Decisions
 
@@ -90,8 +110,17 @@ end
 test -f notes.txt || echo "no notes yet"
 ```
 
-There is no `case`; use an `elif` chain. `test` has no `-a` or `-o`, so join two
-tests with `&&` or `||`.
+`test` has no `-a` or `-o`, so join two tests with `&&` or `||`.
+
+To compare one value with several patterns, use `match`:
+
+```ish
+match $1
+  start, restart then echo "starting"
+  *.conf then echo "a configuration file"
+  else echo "usage: $0 start|restart|FILE.conf"
+end
+```
 
 ## Loops
 
@@ -110,9 +139,16 @@ end
 The `test -f` matters: a pattern that matches nothing stays as typed, so without
 matches the loop runs once with `f` set to `*.log`.
 
-A `for` loop gets one item per word you write or per file a pattern matches. It
-does **not** split a variable or `$(...)` into lines. To go through lines, use
-`while read` with a file or a pipe:
+A `for` loop gets one item per word you write, per file a pattern matches or per
+item of a list. It does **not** split a variable or `$(...)` into lines. To go
+through the lines of a command's output, make them a list:
+
+```ish
+users=[$(cut -d: -f1 /etc/passwd)]
+for u in $users do echo "user: $u" end
+```
+
+For a file, or for output that is long or slow to arrive, use `while read`:
 
 ```ish
 printf 'alpha\nbeta\n' > names.txt
@@ -167,8 +203,23 @@ end
 
 ## When something fails
 
-A script **keeps going** after a failed command, and `set -e` does nothing.
-Check the commands that matter:
+A script **keeps going** after a failed command. Put `set -e` at the top to end
+it at the first failure instead, or use `try` around the steps that belong
+together:
+
+```ish
+try
+  mkdir -p build
+  cp -r src build/
+  tar -czf app.tar.gz build
+catch
+  echo "packaging failed with status $?" >&2
+  exit 1
+end
+```
+
+[Control flow](language/control-flow.md#try-and-set--e) describes what counts as
+a failure. You can also check single commands:
 
 ```ish
 fn die(message)
@@ -254,8 +305,8 @@ source "$here/lib.ish"
 |---|---|
 | `fi`, `done` | `end` (`fi` and `done` are also accepted) |
 | `name() { ...; }` | `fn name(a, b) ... end` |
-| `case` | `if` / `elif` |
-| `set -e` | `command \|\| die "message"` |
+| `case $f in *.jpg) ... ;; esac` | `match $f *.jpg then ... end` |
+| `a=(x y)`, `"${a[@]}"`, `${#a[@]}` | `a=[x y]`, `$a`, `${#a}` |
 | `<<EOF` here-documents | `printf` or several `echo` lines |
 
 More in [Differences from POSIX sh](limitations.md). If a script must also run

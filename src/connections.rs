@@ -503,14 +503,7 @@ pub fn cmd(shell: &mut crate::shell::Shell, args: &[String]) -> i32 {
         .and_then(|all| report(&all, &rest));
     match result {
         Ok(table) => {
-            if json {
-                outln!(
-                    "{}",
-                    serde_json::to_string_pretty(&table.to_json()).unwrap_or_default()
-                );
-            } else {
-                out!("{}", table.render());
-            }
+            table.emit(json);
             0
         }
         Err(e) => {

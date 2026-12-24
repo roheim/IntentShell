@@ -1,8 +1,15 @@
+use std::collections::HashMap;
+
 use crate::ansi::{display_width, paint, BOLD, CYAN, DIM, GRAY};
 
 pub struct Table {
     pub headers: Vec<String>,
     pub rows: Vec<Vec<String>>,
+    /// Exact values behind rounded cells (a size in bytes, an age in
+    /// seconds), by row and column. `where` and `sort-by` prefer them.
+    pub exact: HashMap<(usize, usize), f64>,
+    /// The JSON objects the rows were read from, if they came from JSON.
+    pub origin: Vec<serde_json::Value>,
 }
 
 impl Table {
@@ -10,11 +17,34 @@ impl Table {
         Self {
             headers: headers.into_iter().map(|h| h.into()).collect(),
             rows: Vec::new(),
+            exact: HashMap::new(),
+            origin: Vec::new(),
         }
     }
 
     pub fn add_row(&mut self, row: Vec<impl Into<String>>) {
         self.rows.push(row.into_iter().map(|c| c.into()).collect());
+    }
+
+    /// Attach the exact value behind a cell of the last row.
+    pub fn set_exact(&mut self, col: usize, value: f64) {
+        if let Some(row) = self.rows.len().checked_sub(1) {
+            self.exact.insert((row, col), value);
+        }
+    }
+
+    /// Print as a table or as JSON. A following `where` or `sort-by` gets the
+    /// table itself.
+    pub fn emit(self, json: bool) {
+        crate::ioctx::write_table(self, json);
+    }
+
+    pub fn to_text(&self, json: bool) -> String {
+        if json {
+            serde_json::to_string_pretty(&self.to_json()).unwrap_or_default() + "\n"
+        } else {
+            self.render()
+        }
     }
 
     pub fn render(&self) -> String {
@@ -108,6 +138,9 @@ impl Table {
     }
 
     pub fn to_json(&self) -> serde_json::Value {
+        if !self.origin.is_empty() {
+            return serde_json::Value::Array(self.origin.clone());
+        }
         let arr: Vec<serde_json::Value> = self
             .rows
             .iter()
@@ -146,6 +179,11 @@ pub fn format_bytes(bytes: u64) -> String {
     } else {
         format!("{bytes} B")
     }
+}
+
+/// Seconds since `ts`, the exact value behind `format_relative_time`.
+pub fn age_seconds(ts: u64) -> f64 {
+    crate::history::now_unix().saturating_sub(ts) as f64
 }
 
 pub fn format_relative_time(ts: u64) -> String {

@@ -307,12 +307,13 @@ a script module:
   NAME=` with an empty value lists the variables (quote it: `export
   NAME="$(cmd)"`), and `test` has no `-r` or `-w` (ask `sh -c 'test -r "$1"' _
   FILE`).
-- `${VAR:-default}` works, but not nested (`${5:-$OTHER}`) and not `${VAR:+x}`.
 - Functions can be piped and redirected, and `x=$(cmd)` keeps the status of
   `cmd` in `$?`. Neither works in ish 0.7.0 and earlier, so a module that must
-  run there captures first and prints the status as a last line.
-- Unquoted variables are never split, so pass fixed option lists as one word
-  and split them in an `sh` helper.
+  run there captures first and prints the status as a last line. `match`, lists,
+  `try` and the string operators other than `${VAR:-text}` are missing there
+  as well.
+- Unquoted variables are never split. Keep options in a list, `opts=[-a -v]`,
+  and pass `$opts`.
 - Test against stubs and a fake of the tool you wrap (see `tests/`), so a test
   never depends on what is installed, running or mounted on the machine.
 

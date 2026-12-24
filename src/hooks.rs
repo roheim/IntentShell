@@ -108,7 +108,10 @@ pub fn run(shell: &mut Shell, event: &str, args: &[String]) -> usize {
             .chain(args.iter().map(|a| quote(a)))
             .collect::<Vec<_>>()
             .join(" ");
+        // A failing hook is reported below; it must not end a `try` or script.
+        shell.unchecked += 1;
         let code = crate::exec::eval_script(shell, &line);
+        shell.unchecked -= 1;
         shell.return_signal = None;
         if code != 0 {
             failures += 1;
@@ -187,7 +190,7 @@ pub fn cmd(shell: &mut Shell, args: &[String]) -> i32 {
                     ]);
                 }
             }
-            print_table(&tbl, json);
+            print_table(tbl, json);
             0
         }
         ["events"] => {
@@ -195,8 +198,8 @@ pub fn cmd(shell: &mut Shell, args: &[String]) -> i32 {
             for (n, d) in EVENTS {
                 tbl.add_row(vec![n.to_string(), d.to_string()]);
             }
-            print_table(&tbl, json);
-            if !json {
+            print_table(tbl, json);
+            if !json && !crate::ioctx::table_wanted() {
                 outln!(
                     "{}",
                     paint(
@@ -255,18 +258,13 @@ fn unknown_event(event: &str) -> i32 {
     1
 }
 
-fn print_table(tbl: &Table, json: bool) {
-    if json {
-        outln!(
-            "{}",
-            serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default()
-        );
-    } else if tbl.rows.is_empty() {
+fn print_table(tbl: Table, json: bool) {
+    if json || !tbl.rows.is_empty() || crate::ioctx::table_wanted() {
+        tbl.emit(json);
+    } else {
         outln!(
             "{}",
             paint("No hooks registered. Try `hook events`.", YELLOW)
         );
-    } else {
-        out!("{}", tbl.render());
     }
 }

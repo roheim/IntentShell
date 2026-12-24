@@ -9,9 +9,11 @@ tell a deliberate design choice from a gap. Everything here is true of version
 
 | Topic | POSIX `sh` / `bash` | `ish` |
 |---|---|---|
-| Block endings | `fi`, `done`, `esac`, `}` | `end` for `if`, `for`, `while` and `fn` (`fi` and `done` are also accepted) |
+| Block endings | `fi`, `done`, `esac`, `}` | `end` for `if`, `match`, `for`, `while`, `try` and `fn` (`fi` and `done` are also accepted) |
+| Choosing by pattern | `case $f in *.jpg) ... ;; esac` | [`match`](language/control-flow.md#match): `match $f *.jpg then ... end` |
+| Arrays | `a=(x y)`, `"${a[@]}"` | [lists](language/expansion.md#lists): `a=[x y]`, `$a` |
 | Functions | `name() { ... }` | `fn name(a, b) ... end`, with named parameters |
-| Word splitting | unquoted `$var` splits on whitespace | never; a variable is always one word (`$@` is one per argument, quoted or not) |
+| Word splitting | unquoted `$var` splits on whitespace | never; a variable is always one word (`$@` is one per argument, quoted or not, and a list one per item) |
 | Pipelines | each stage in a subshell | builtins, functions and blocks run in the shell itself, so the last stage can set variables |
 | Function variables | global unless declared `local` | every change inside a function is discarded on return |
 | `then` / `do` | required | optional |
@@ -23,17 +25,18 @@ tell a deliberate design choice from a gap. Everything here is true of version
 These produce a parse error or "command not found", or are treated as plain
 text:
 
-- `case`, `until`, subshells `( ... )`, brace groups `{ ...; }`, `[[ ... ]]`
+- `until`, subshells `( ... )`, brace groups `{ ...; }`, `[[ ... ]]`
 - here-documents (`<<`) and here-strings (`<<<`)
 - backquote command substitution (`` `cmd` ``), brace expansion (`{a,b}`),
   `~user`, process substitution
-- parameter expansion other than `${NAME}` and `${NAME:-default}`: no `${#NAME}`,
-  `${NAME:=x}`, `${NAME#pat}`, `${NAME%pat}`, `${NAME/a/b}`, arrays
+- parameter expansion other than the listed
+  [string operators](language/expansion.md#string-operators): no `${NAME:1:2}`,
+  `${NAME^^}`, `${NAME:?message}` or `${!NAME}`
 - arithmetic assignment (`+=`, `++`), exponentiation, octal numbers
 - redirection of file descriptors other than 0, 1 and 2 (`3>`)
 - builtins `eval`, `exec`, `local`, `wait`, `trap`, `getopts`, `ulimit`,
-  `umask`, `command`, `builtin` and `readonly`; `set -e`, `-u` and `-x` are
-  accepted but do nothing
+  `umask`, `command`, `builtin` and `readonly`; `set -u` and `-x` are accepted
+  but do nothing
 - `printf` conversions other than `%s`
 - running a builtin, function, pipeline or list in the background
 - job suspension and `Ctrl+Z`; `bg` only prints a notice
@@ -43,6 +46,8 @@ text:
 
 - **A glob that matches nothing stays as typed**, so `rm *.nothing` tries to
   delete a file literally called `*.nothing`.
+- **A value in brackets is a list.** `ids=[1 2 3]` has three items, and
+  `HOST=[::1]` has one. Quote the value to keep the brackets.
 - **`env` is a builtin table**, not the `env` program.
 - **`find rust files` runs `find`.** Automatic natural-language detection only
   triggers when the first word is *not* an existing command. Prefix the line

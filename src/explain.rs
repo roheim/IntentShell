@@ -72,8 +72,15 @@ fn explain_stage(stage: &str, out: &mut String) {
     let mut idx = 0;
     let mut env_vars = Vec::new();
     while idx < tokens.len() && tokens[idx].contains('=') && !tokens[idx].starts_with('-') {
-        env_vars.push(tokens[idx].clone());
+        let mut var = tokens[idx].clone();
         idx += 1;
+        // A list, `hosts=[web1 web2]`, goes on to its closing bracket.
+        while var.contains("=[") && !var.ends_with(']') && idx < tokens.len() {
+            var.push(' ');
+            var.push_str(&tokens[idx]);
+            idx += 1;
+        }
+        env_vars.push(var);
     }
     if !env_vars.is_empty() {
         out.push_str(&format!(
@@ -127,6 +134,11 @@ fn explain_stage(stage: &str, out: &mut String) {
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
+        // `where size > 1mb` compares; a redirect can only follow a full test.
+        if bin == "where" && i % 4 == 1 {
+            i += 1;
+            continue;
+        }
         if matches!(a.as_str(), ">" | ">>" | "<" | "2>" | "2>>" | "&>" | "&>>") {
             let target = args.get(i + 1).map(|s| s.as_str()).unwrap_or("<missing>");
             let desc = match a.as_str() {
@@ -182,10 +194,22 @@ fn describe_binary(bin: &str, args: &[String]) -> &'static str {
         "if" => "run commands if a condition succeeds",
         "for" => "repeat commands for each item",
         "while" => "repeat commands as long as a condition succeeds",
+        "match" => "run the commands of the first pattern that fits a word",
+        "try" => "run commands, and the `catch` part if one of them fails",
         "ls" => "list directory contents",
         "files" | "ll" => "IntentShell structured directory listing with sizes & metadata",
         "procs" => "IntentShell structured process table",
         "disk" => "IntentShell disk usage overview",
+        // `where git` can also be the Windows program.
+        "where"
+            if args
+                .iter()
+                .take(2)
+                .any(|a| a.contains(['=', '<', '>']) || a == "contains") =>
+        {
+            "keep the table rows that pass a test"
+        }
+        "sort-by" => "sort table rows by a column",
         "cd" => "change current working directory",
         "pwd" => "print current working directory",
         "cat" => "concatenate and print file contents",
@@ -321,7 +345,7 @@ fn describe_flag(bin: &str, flag: &str) -> Option<&'static str> {
         ("du", "-h") => Some("human-readable sizes"),
         ("du", "-d") => Some("max directory depth"),
         ("df", "-h") => Some("human-readable disk sizes"),
-        ("sort", "-r") => Some("sort in reverse order"),
+        ("sort" | "sort-by", "-r") => Some("sort in reverse order"),
         ("sort", "-n") => Some("numeric sort"),
         ("sort", "-h") => Some("human-numeric sort (2K, 1G)"),
         ("sort", "-u") => Some("output only unique lines"),
@@ -414,7 +438,7 @@ fn split_pipeline_stages(cmd: &str) -> Vec<(String, String)> {
     stages
 }
 
-fn split_words_simple(s: &str) -> Vec<String> {
+pub(crate) fn split_words_simple(s: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut cur = String::new();
     let mut in_s = false;

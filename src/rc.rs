@@ -79,6 +79,9 @@ pub fn load_from(
     home: Option<&Path>,
     config_home: Option<&Path>,
 ) {
+    // A failing command in a startup file must not end the shell, even after
+    // `set -e`.
+    shell.unchecked += 1;
     let interactive = shell.config.interactive;
     let mut report: Vec<RcEntry> = Vec::new();
 
@@ -165,6 +168,7 @@ pub fn load_from(
         }
     }
 
+    shell.unchecked -= 1;
     // Startup files must not leak their exit status into `$?`.
     shell.last_status = 0;
     shell.rc_report = report;

@@ -45,7 +45,10 @@ block has not yet been closed with
 .SS Quoting
 .TP
 .B \e
-A backslash quotes the next character.
+A backslash quotes the next character, also in patterns:
+.B "rm \e*"
+removes a file called
+.BR * .
 .TP
 .BI ' ... '
 Single quotes keep everything literally.
@@ -68,9 +71,9 @@ performs
 .I "no word splitting"
 and no field splitting: a variable or command substitution always yields
 exactly one word, however many spaces it contains.
-The exception is
+The exceptions are
 .BR $@ ,
-which gives one word per argument.
+which gives one word per argument, and lists, which give one per item.
 Quoting therefore matters for keeping text out of glob expansion, not for
 protecting spaces.
 .SS Reserved words
@@ -78,6 +81,7 @@ protecting spaces.
 .nf
 if then elif else end fi
 for in do done while
+match try catch
 fn return break continue !
 .fi
 .RE
@@ -89,9 +93,10 @@ Because of the latter, avoid passing a bare
 .BR else ,
 .BR elif ,
 .BR fi ,
-.B do
-or
+.BR do ,
 .B done
+or
+.B catch
 as an argument to a command inside a block; quote it (\c
 .BR \(aqend\(aq )
 if you need the word.
@@ -111,6 +116,7 @@ A line that consists only of assignments sets shell variables:
 .nf
 greeting="hello world"
 count=$((count + 1))
+hosts=[web1 web2]
 .fi
 .RE
 .PP
@@ -172,13 +178,6 @@ The value of a variable.
 Names consist of letters, digits and underscores and do not start with a digit.
 An unset variable expands to nothing.
 .TP
-.BI ${ NAME :\-\c
-.IB default }
-The value of the variable, or
-.I default
-if it is unset
-.I or empty.
-.TP
 .B $?
 Exit status of the last command.
 .TP
@@ -205,13 +204,105 @@ The current working directory.
 .PP
 A variable is looked up first among the special parameters above, then among
 the shell's own variables, and finally in the environment.
+.SS String operators
+.TP
+.BI ${# NAME }
+The number of characters in the value.
+.TP
+.BI ${ NAME # pattern "}, ${" NAME ## pattern }
+The value without the shortest, or the longest, start that matches.
+.TP
+.BI ${ NAME % pattern "}, ${" NAME %% pattern }
+The value without the shortest, or the longest, end that matches.
+.TP
+.BI ${ NAME / pattern / text "}, ${" NAME // pattern / text }
+The value with the first match, or every match, replaced.
+Without
+.BI / text
+the match is removed.
+.TP
+.BI ${ NAME :\- text }
+The value, or
+.I text
+if the variable is unset or empty.
+.TP
+.BI ${ NAME := text }
+The same, and the variable is set to
+.IR text .
+.TP
+.BI ${ NAME :+ text }
+.I text
+if the variable is set and not empty, otherwise nothing.
 .PP
-Other forms such as
-.BR ${#NAME} ,
-.BR ${NAME#pattern}
-and
-.B ${NAME/x/y}
-are not supported.
+Patterns are described under
+.BR Globbing ,
+except that
+.B *
+here also matches
+.BR / .
+Quoted characters and the values of variables are plain text in a pattern.
+The pattern and the text may contain variables, substitutions and further
+.BR ${...} .
+Any other
+.B ${...}
+is a parse error.
+.PP
+.RS
+.nf
+file=/srv/photos/cat.jpeg
+echo ${file##*/} ${file%/*}    # cat.jpeg /srv/photos
+echo ${file%.*}.png            # /srv/photos/cat.png
+.fi
+.RE
+.SS Lists
+.RS
+.nf
+hosts=[web1 web2 "db 1"]
+for h in $hosts do echo "checking $h" end
+echo ${#hosts} ${hosts[0]} ${hosts[\-1]}    # 3 web1 db 1
+hosts=[$hosts web3]
+.fi
+.RE
+.PP
+.IB NAME =[ "item item ..." ]
+assigns a list.
+There is no space around the
+.BR = ;
+line breaks and comments are allowed between the brackets.
+.TP
+.BI $ NAME
+One word for each item.
+In double quotes, one word with all items joined by spaces.
+.TP
+.BI ${ NAME [ n ]}
+One item, counted from 0, or back from the end if
+.I n
+is negative.
+.I n
+is an arithmetic expression.
+An item that does not exist is empty.
+.TP
+.BI ${# NAME }
+The number of items.
+The other string operators work on every item.
+.PP
+Inside the brackets, patterns become file names,
+.BI $ OTHER
+adds the items of another list, and
+.BI $( command )
+adds one item for each line of output.
+.PP
+Only a value that both starts with
+.B [
+and ends with
+.B ]
+is a list, so
+.B x=[ab]*
+stays text.
+Quote other values of that form, such as
+.BR HOST=\(dq[::1]\(dq .
+Outside an assignment brackets are ordinary characters.
+An exported list reaches programs as its items joined by spaces.
 .SS Command substitution
 .BI $( command )
 runs
@@ -233,10 +324,10 @@ A word containing an unquoted
 .BR * ,
 .B ?
 or
-.B [
+.B [...]
 is a pattern and is replaced by the sorted list of matching paths.
-Pattern characters that come from a variable or from quoted text are not
-special.
+Pattern characters that come from a variable, are quoted or follow a
+backslash are not special.
 .TP
 .B *
 Matches any run of characters within one path component.
@@ -255,6 +346,12 @@ negates the set.
 As a path component, matches zero or more directories, so
 .B **/*.txt
 finds text files at any depth (to a depth of 12).
+.PP
+A pattern that ends in
+.BR / ,
+such as
+.BR */ ,
+matches only directories.
 .PP
 Names that start with
 .B .
@@ -467,6 +564,36 @@ The whole statement fits on one line:
 if test \-f Cargo.toml then echo rust end
 .fi
 .RE
+.SS match
+.RS
+.nf
+match \fIword\fR
+  \fIpattern\fR, \fIpattern\fR then \fIlist\fR
+  \fIpattern\fR then \fIlist\fR
+  else \fIlist\fR
+end
+.fi
+.RE
+.PP
+Runs the first
+.I list
+with a pattern that fits the whole word.
+Patterns are described under
+.BR Globbing ,
+except that
+.B *
+here also matches
+.BR / .
+Quoted text and the values of variables are compared as they are.
+.B else
+is optional.
+If nothing fits, the status is 0.
+.PP
+.RS
+.nf
+match $file *.jpg, *.png then echo image else echo other end
+.fi
+.RE
 .SS for
 .RS
 .nf
@@ -507,6 +634,56 @@ loop;
 .B continue
 skips to its next iteration.
 Outside a loop they are ignored.
+.SS try and set \-e
+.RS
+.nf
+try
+  \fIlist\fR
+catch
+  \fIlist\fR
+end
+.fi
+.RE
+.PP
+Runs the first
+.I list
+up to the first command that fails, and then the
+.B catch
+part, where
+.B $?\&
+is the status of that command.
+When nothing fails, the
+.B catch
+part is skipped.
+Without a
+.B catch
+part, a failure ends only the block, and the status is that of the command
+that failed.
+.PP
+A failure inside a called function counts.
+A failure that is tested does not: the condition of
+.B if
+or
+.BR while ,
+a command before
+.B &&
+or
+.BR || ,
+a command after
+.BR ! ,
+and every stage of a pipeline but the last.
+Commands inside
+.B $(...)
+run on after a failure; an assignment then fails with the status of the
+substitution.
+.PP
+.B set \-e
+applies the same rule to a whole script, which ends with the status of the
+first command that fails outside a
+.BR try .
+.B set +e
+turns this off.
+It has no effect at the interactive prompt or while startup files run.
 .SS Functions
 .RS
 .nf
@@ -567,8 +744,10 @@ See
 .IP \(bu 3
 Blocks end with
 .BR end ;
-there is no
-.BR case ,
+.B case
+is written
+.BR match ,
+and there is no
 .BR until ,
 subshell
 .BR ( ... )
@@ -582,9 +761,17 @@ backquote substitution,
 .BR eval ,
 .BR local ,
 .BR wait ,
-.BR trap ,
-or parameter-expansion operators other than
-.BR :\- .
+.B trap
+or parameter-expansion operators other than those listed above.
+.IP \(bu 3
+Arrays are written as lists:
+.B a=[x y]
+and
+.B $a
+instead of
+.B a=(x y)
+and
+.BR \(dq${a[@]}\(dq .
 .IP \(bu 3
 Function variables are always local to the call.
 .IP \(bu 3
