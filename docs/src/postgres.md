@@ -16,6 +16,9 @@ Every command that asks the database runs `psql`, so the PostgreSQL client must
 be installed. Service control, `check`, `config` and `logs` work without a
 connection.
 
+To keep several servers by name and pick one with `pgdb --conn NAME`, see
+[Named connections](connections.md).
+
 ## Install
 
 ```console

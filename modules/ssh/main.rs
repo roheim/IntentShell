@@ -396,16 +396,69 @@ fn cmd_host(mut args: Vec<String>) -> Res<i32> {
     }
 }
 
-fn cmd_connect(args: Vec<String>) -> Res<i32> {
+/// What `ssh` is given for a host name: options, then the destination.
+struct Target {
+    host: String,
+    user: Option<String>,
+    port: Option<String>,
+    key: Option<String>,
+    jump: Option<String>,
+}
+
+/// Look NAME up in the connection files. The user's own connection wins over
+/// `~/.ssh/config`, which wins over a system-wide connection.
+fn target(name: &str) -> Res<Option<Target>> {
+    let all = intentshell::connections::load_standard(&ish_home())?;
+    let Some(c) = all.find("ssh", name) else {
+        return Ok(None);
+    };
+    if !c.user_defined && find_block(&read_config()?, name).is_some() {
+        return Ok(None);
+    }
+    let get = |k: &str| c.get(k).map(String::from);
+    Ok(Some(Target {
+        host: get("host").ok_or_else(|| format!("ssh.{name} has no host"))?,
+        user: get("user"),
+        port: get("port"),
+        key: c.get("key").map(|k| {
+            intentshell::connections::expand_home(k)
+                .display()
+                .to_string()
+        }),
+        jump: get("jump"),
+    }))
+}
+
+/// Add `-F` (if there is a config file), the target's options and the host.
+/// Returns the destination to put last on the command line.
+fn ssh_args(c: &mut Command, name: &str) -> Res<String> {
+    if config_path().exists() {
+        c.arg("-F").arg(config_path());
+    }
+    let Some(t) = target(name)? else {
+        return Ok(name.to_string());
+    };
+    for (flag, value) in [
+        ("-l", t.user),
+        ("-p", t.port),
+        ("-i", t.key),
+        ("-J", t.jump),
+    ] {
+        if let Some(v) = value {
+            c.arg(flag).arg(v);
+        }
+    }
+    Ok(t.host)
+}
+
+fn cmd_connect(mut args: Vec<String>) -> Res<i32> {
     if args.is_empty() {
         return Err("usage: sshx connect NAME [COMMAND...]".into());
     }
+    let name = args.remove(0);
     let mut c = Command::new(prog("SSHX_SSH", "ssh"));
-    c.arg("-F").arg(config_path()).args(&args);
-    if !config_path().exists() {
-        c = Command::new(prog("SSHX_SSH", "ssh"));
-        c.args(&args);
-    }
+    let host = ssh_args(&mut c, &name)?;
+    c.arg(host).args(&args);
     run_status(&mut c)
 }
 
@@ -577,12 +630,30 @@ fn cmd_key(mut args: Vec<String>) -> Res<i32> {
             if !pubf.exists() {
                 return Err(format!("no such key: {}", pubf.display()));
             }
-            run_status(
-                Command::new(prog("SSHX_COPY_ID", "ssh-copy-id"))
-                    .arg("-i")
-                    .arg(&pubf)
-                    .arg(&args[1]),
-            )
+            let mut c = Command::new(prog("SSHX_COPY_ID", "ssh-copy-id"));
+            c.arg("-i").arg(&pubf);
+            match target(&args[1])? {
+                // The connection's own key is for logging in, so it is not -i.
+                Some(t) => {
+                    if let Some(p) = t.port {
+                        c.arg("-p").arg(p);
+                    }
+                    if let Some(j) = t.jump {
+                        c.arg("-o").arg(format!("ProxyJump={j}"));
+                    }
+                    if let Some(k) = t.key {
+                        c.arg("-o").arg(format!("IdentityFile={k}"));
+                    }
+                    c.arg(match t.user {
+                        Some(u) => format!("{u}@{}", t.host),
+                        None => t.host,
+                    });
+                }
+                None => {
+                    c.arg(&args[1]);
+                }
+            }
+            run_status(&mut c)
         }
         _ => Err(format!("unknown key command '{sub}'")),
     }
@@ -726,9 +797,7 @@ fn cmd_tunnel(mut args: Vec<String>) -> Res<i32> {
                 let _ = fs::remove_file(socket(&t.name));
             }
             let mut c = Command::new(prog("SSHX_SSH", "ssh"));
-            if config_path().exists() {
-                c.arg("-F").arg(config_path());
-            }
+            let host = ssh_args(&mut c, &t.host)?;
             c.args([
                 "-f",
                 "-N",
@@ -740,7 +809,7 @@ fn cmd_tunnel(mut args: Vec<String>) -> Res<i32> {
                 "-S",
             ])
             .arg(socket(&t.name))
-            .args([&t.flag, &t.spec, &t.host]);
+            .args([&t.flag, &t.spec, &host]);
             let code = run_status(&mut c)?;
             if code == 0 {
                 println!(

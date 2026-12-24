@@ -5,6 +5,7 @@ pub mod arith;
 pub mod ast;
 pub mod builtins;
 pub mod complete;
+pub mod connections;
 pub mod dryrun;
 pub mod editor;
 pub mod exec;

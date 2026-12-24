@@ -197,6 +197,19 @@ The packages depend on `intentshell`, install into the system module directory a
 
 `ish --norc` reads none of them, `ish --rcfile FILE` uses `FILE` instead of `~/.ishrc`, and the `rc` builtin shows which ones loaded. Details: [configuration](docs/src/configuration.md#startup-files).
 
+### Named connections
+
+Keep any number of SSH hosts and database servers by name, in `/etc/ish/connections.conf` (system-wide) and `~/.intentshell/connections.conf` (yours):
+
+```ini
+[postgres.prod]
+host = db.example.com
+user = david
+password_command = security find-generic-password -s shop-db -w
+```
+
+Then `pgdb --conn prod status`, `sshx connect NAME` and `conn list`. Passwords are never written in the file. Details: [named connections](docs/src/connections.md).
+
 ### Environment Variables
 
 | Variable | Description | Default |

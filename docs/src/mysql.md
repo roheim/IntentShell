@@ -16,6 +16,9 @@ Every command that asks the database runs the `mysql` client (or `mariadb`), so
 that must be installed. Service control, `check`, `config` and `logs` work
 without a connection.
 
+To keep several servers by name and pick one with `mydb --conn NAME`, see
+[Named connections](connections.md).
+
 ## Install
 
 ```console

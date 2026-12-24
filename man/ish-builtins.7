@@ -33,6 +33,13 @@ are part of the language, not builtins; see
 .BR ish\-language (7).
 .SH SHELL AND ENVIRONMENT
 .TP
+.BR conn " [list [" \fITYPE\fR "] | show [" \fITYPE\fR .] \fINAME\fR " | files] [\-\-json]"
+Show the named connections read from
+.BR connections.conf ;
+see
+.BR ish\-config (5).
+Passwords are never shown.
+.TP
 .BR cd " [" \fIdir\fR | \- ]
 Change the working directory.
 With no argument go to

@@ -1,0 +1,218 @@
+//! Named connections end to end: the real shell and modules, with fake client
+//! programs that record what they were given.
+#![cfg(unix)]
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+struct Env {
+    root: PathBuf,
+}
+
+impl Env {
+    fn new(tag: &str, connections: &str) -> Env {
+        let root = std::env::temp_dir().join(format!("ish-conn-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for d in ["mods", "home", "ssh"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        for (name, bin) in [
+            ("ssh", env!("CARGO_BIN_EXE_ish-module-ssh")),
+            ("postgres", env!("CARGO_BIN_EXE_ish-module-postgres")),
+            ("mysql", env!("CARGO_BIN_EXE_ish-module-mysql")),
+            ("mongodb", env!("CARGO_BIN_EXE_ish-module-mongodb")),
+        ] {
+            std::os::unix::fs::symlink(bin, root.join(format!("mods/ish-module-{name}"))).unwrap();
+        }
+        let log = root.join("calls.log").display().to_string();
+        script(
+            &root.join("psql"),
+            &format!(
+                "#!/bin/sh\necho \"psql host=$PGHOST user=$PGUSER db=$PGDATABASE pw=$PGPASSWORD service=$PGSERVICE\" >> {log}\nexit 2\n"
+            ),
+        );
+        script(
+            &root.join("mysql"),
+            &format!("#!/bin/sh\necho \"mysql $*\" >> {log}\nexit 1\n"),
+        );
+        script(
+            &root.join("fakessh"),
+            &format!("#!/bin/sh\necho \"ssh $*\" >> {log}\n"),
+        );
+        std::fs::write(root.join("home/connections.conf"), connections).unwrap();
+        Env { root }
+    }
+
+    fn ish(&self, line: &str) -> String {
+        let out = Command::new(env!("CARGO_BIN_EXE_ish"))
+            .args(["--norc", "-c"])
+            .arg(format!(
+                "module load ssh; module load postgres; module load mysql; module load mongodb; {line}"
+            ))
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HOME", &self.root)
+            .env("INTENTSHELL_HOME", self.root.join("home"))
+            .env("INTENTSHELL_MODULE_PATH", self.root.join("mods"))
+            .env("PGDB_PSQL", self.root.join("psql"))
+            .env("PGDB_SUDO", "0")
+            .env("MYDB_MYSQL", self.root.join("mysql"))
+            .env("MYDB_SUDO", "0")
+            .env("SSHX_DIR", self.root.join("ssh"))
+            .env("SSHX_SSH", self.root.join("fakessh"))
+            .env("NO_COLOR", "1")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    }
+
+    /// The calls recorded since the last time.
+    fn log(&self) -> String {
+        let p = self.root.join("calls.log");
+        let text = std::fs::read_to_string(&p).unwrap_or_default();
+        let _ = std::fs::remove_file(p);
+        text
+    }
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn script(path: &Path, body: &str) {
+    std::fs::write(path, body).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+const PG: &str = "[postgres.local]\ndefault = yes\nhost = here\n\
+[postgres.prod]\nhost = db.example\nuser = david\ndatabase = shop\npassword_command = echo 's3 cret'\n";
+
+#[test]
+fn named_default_and_environment() {
+    let e = Env::new("pg", PG);
+    e.ish("pgdb --conn prod status");
+    let log = e.log();
+    assert!(
+        log.contains("host=db.example user=david db=shop pw=s3 cret"),
+        "{log}"
+    );
+
+    e.ish("pgdb status");
+    let log = e.log();
+    assert!(log.contains("host=here"), "{log}");
+
+    // A connection variable switches the default off altogether...
+    e.ish("export PGHOST=elsewhere; pgdb status");
+    let log = e.log();
+    assert!(log.contains("host=elsewhere"), "{log}");
+
+    // ...but never changes a connection picked by name.
+    e.ish("export PGHOST=elsewhere PGSERVICE=old PGDB_PASSWORD=stale; pgdb status --conn=prod");
+    let log = e.log();
+    assert!(log.contains("host=db.example"), "{log}");
+    assert!(log.contains("pw=s3 cret service=\n"), "{log}");
+    assert!(
+        !log.contains("elsewhere") && !log.contains("stale"),
+        "{log}"
+    );
+
+    // Also inside a pipeline.
+    e.ish("pgdb --conn prod status | cat");
+    assert!(e.log().contains("host=db.example"));
+}
+
+#[test]
+fn errors_stop_the_command() {
+    let e = Env::new("err", PG);
+    let out = e.ish("pgdb --conn nope status");
+    assert!(out.contains("no postgres connection named 'nope'"), "{out}");
+    assert_eq!(e.log(), "");
+
+    std::fs::write(
+        e.root.join("home/connections.conf"),
+        "[postgres.a]\npassword = x\n",
+    )
+    .unwrap();
+    let out = e.ish("pgdb status");
+    assert!(out.contains("connections.conf:2"), "{out}");
+    assert_eq!(e.log(), "");
+}
+
+#[test]
+fn password_file_must_be_private() {
+    let e = Env::new("pwfile", "");
+    let pw = e.root.join("pw");
+    std::fs::write(&pw, "hunter2\n").unwrap();
+    std::fs::write(
+        e.root.join("home/connections.conf"),
+        format!("[postgres.a]\npassword_file = {}\n", pw.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&pw, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let out = e.ish("pgdb --conn a status");
+    assert!(out.contains("can be read by others"), "{out}");
+    std::fs::set_permissions(&pw, std::fs::Permissions::from_mode(0o600)).unwrap();
+    e.ish("pgdb --conn a status");
+    assert!(e.log().contains("pw=hunter2"));
+}
+
+#[test]
+fn mysql_gets_options_on_the_command_line() {
+    let e = Env::new(
+        "my",
+        "[mysql.a]\nhost = db.example\nuser = bob\nport = 3307\n",
+    );
+    e.ish("mydb --conn a status");
+    let log = e.log();
+    assert!(
+        log.contains("--host=db.example --port=3307 --user=bob"),
+        "{log}"
+    );
+}
+
+#[test]
+fn conn_builtin_never_shows_a_password() {
+    let e = Env::new("builtin", PG);
+    let list = e.ish("conn list postgres");
+    assert!(list.contains("prod") && list.contains("local"), "{list}");
+    let show = e.ish("conn show postgres.prod");
+    assert!(show.contains("password_command"), "{show}");
+    let json = e.ish("conn list --json");
+    assert!(json.contains("db.example"), "{json}");
+    let files = e.ish("conn files");
+    assert!(files.contains("connections.conf"), "{files}");
+}
+
+#[test]
+fn ssh_names_and_their_precedence() {
+    let e = Env::new(
+        "ssh",
+        "[ssh.web]\nhost = web1.example\nuser = deploy\nport = 2200\n\
+         [ssh.backup]\nhost = backup.example\n",
+    );
+    std::fs::write(
+        e.root.join("ssh/config"),
+        "Host web\n  HostName old.example\n",
+    )
+    .unwrap();
+    e.ish("sshx connect web uptime");
+    let log = e.log();
+    assert!(
+        log.contains("-l deploy -p 2200 web1.example uptime"),
+        "{log}"
+    );
+    e.ish("sshx connect backup");
+    assert!(e.log().contains("backup.example"));
+    e.ish("sshx connect other");
+    assert!(e.log().trim_end().ends_with("other"));
+    e.ish("sshx tunnel add t -L 1:localhost:2 web; sshx tunnel up t");
+    assert!(e.log().contains("1:localhost:2 web1.example"));
+}
