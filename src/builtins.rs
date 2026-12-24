@@ -769,7 +769,10 @@ fn cmd_ai(shell: &mut Shell, args: &[String]) -> i32 {
         "provider" => {
             if let Some(p) = args.get(1) {
                 let Some(p) = crate::ai::known_provider(p) else {
-                    errln!("intentshell: ai: unknown provider '{p}' (auto, openai, anthropic, ollama or offline)");
+                    errln!(
+                        "intentshell: ai: unknown provider '{p}' (auto, {} or offline)",
+                        crate::ai::provider_names(", ")
+                    );
                     return 1;
                 };
                 outln!("{} LLM provider set to '{p}'", paint("✦", BRIGHT_MAGENTA));
@@ -824,7 +827,7 @@ fn cmd_ai(shell: &mut Shell, args: &[String]) -> i32 {
             handle_intent_interactive(shell, &q)
         }
         _ => {
-            outln!("Usage: ai <status | setup [provider] | test | chat [-] [prompt] | ask <goal> | provider <auto|openai|anthropic|ollama|offline> | model <name> | auto <on|off>>");
+            outln!("Usage: ai <status | setup [provider] | test | chat [-] [prompt] | ask <goal> | provider <auto|{}|offline> | model <name> | auto <on|off>>", crate::ai::provider_names("|"));
             1
         }
     }

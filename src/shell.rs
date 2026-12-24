@@ -25,7 +25,7 @@ pub struct Config {
     pub auto_snapshot: bool,
     pub auto_snapshot_max_bytes: u64,
     pub confirm_dangerous: bool,
-    pub llm_provider: String, // "auto", "openai", "anthropic", "ollama", "offline"
+    pub llm_provider: String, // "auto", "offline" or a name in `ai::PROVIDERS`
     pub llm_model: Option<String>,
     pub llm_url: Option<String>,
     pub show_git_branch: bool,

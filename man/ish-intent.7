@@ -42,8 +42,8 @@ Intent Plan [offline]  SAFE
 .fi
 .RE
 .PP
-The header shows the source of the plan (\fBoffline\fR, \fBopenai\fR,
-\fBanthropic\fR, \fBollama\fR or \fBcustom\fR), the risk level and, for
+The header shows the source of the plan (\fBoffline\fR, \fBcustom\fR
+or a provider name), the risk level and, for
 commands that automatic snapshots cover, a note that the command is undoable.
 Reasons for a CAUTION or DANGEROUS rating are listed beneath the explanation.
 .SS Choices in the interactive shell
@@ -200,21 +200,41 @@ variable, else
 .TP
 .B auto
 (default) The first of these that is configured:
-a custom OpenAI-compatible endpoint, an OpenAI key, an Anthropic key, Ollama.
+a custom OpenAI-compatible endpoint, a key for OpenAI, Anthropic, Gemini, Kimi
+or DeepSeek, Ollama.
 Otherwise the offline planner.
 .TP
-.B openai
-OpenAI chat completions, or an OpenAI-compatible server at
+.BR openai " or " chatgpt
+OpenAI, whose models ChatGPT uses:
+chat completions, or an OpenAI-compatible server at
 .B INTENTSHELL_LLM_URL
 or
 .BR url .
 Default model
 .BR gpt\-6\-luna .
 .TP
-.B anthropic
+.BR anthropic " or " claude
 The Anthropic Messages API.
 Default model
 .BR claude\-haiku\-5\-5 .
+.TP
+.BR gemini " or " google
+Google Gemini; key variable
+.BR GEMINI_API_KEY .
+Default model
+.BR gemini\-3.8\-flash .
+.TP
+.BR kimi " or " moonshot
+Kimi from Moonshot AI; key variable
+.BR MOONSHOT_API_KEY .
+Default model
+.BR kimi\-k3.1\-pro .
+.TP
+.B deepseek
+DeepSeek; key variable
+.BR DEEPSEEK_API_KEY .
+Default model
+.BR deepseek\-flash .
 .TP
 .B ollama
 An Ollama server at
@@ -249,7 +269,7 @@ A file that anyone can write to is refused.
 .RS
 .nf
 provider = anthropic
-timeout = 30
+timeout = 60
 
 [anthropic]
 model = claude\-haiku\-5\-5
@@ -257,12 +277,9 @@ key_command = security find\-generic\-password \-s ish\-anthropic \-w
 .fi
 .RE
 .PP
-The sections are
-.BR [openai] ,
-.B [anthropic]
-and
-.BR [ollama] ,
-each with
+There is a section for each provider, such as
+.BR [gemini] ,
+with
 .BR model ,
 .B url
 and at most one of
@@ -274,9 +291,8 @@ and at most one of
 (the name of a variable).
 A key is never written in the file itself.
 Without a key setting,
-.B OPENAI_API_KEY
-or
-.B ANTHROPIC_API_KEY
+the provider's variable, such as
+.BR OPENAI_API_KEY ,
 is used.
 .SS Asking questions
 .BR "ai chat" " [" \- "] [\fIprompt\fR ...]"

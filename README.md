@@ -25,7 +25,7 @@ IntentShell combines seamless POSIX/Unix command passthrough with a built-in saf
 
 - **AI (`ai chat`, optional)**
   - Ask a question, or ask about piped text: `cargo build 2>&1 | ai chat "why does this fail?"`. `ai chat` alone starts a conversation; replies are only text and never run.
-  - OpenAI, Anthropic, local Ollama, or any OpenAI-compatible server. Set `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`, or run `ai setup` and keep the key in a keychain or private file; then `ai test`. Setup and usage: [docs/src/ai.md](docs/src/ai.md).
+  - ChatGPT's models (OpenAI), Claude (Anthropic), Gemini, Kimi, DeepSeek, local Ollama, or any OpenAI-compatible server. Set the provider's key variable (such as `OPENAI_API_KEY`), or run `ai setup` and keep the key in a keychain or private file; then `ai test`. Setup and usage: [docs/src/ai.md](docs/src/ai.md).
 
 - **Built-in Explain Engine (`explain <cmd>` / `Ctrl+X` / `Alt+E`)**
   - Breaks pipelines, redirections, flags, and commands into plain-English stages with risk badges (`SAFE`, `CAUTION`, `DANGEROUS`).
@@ -238,7 +238,7 @@ Then `pgdb --conn prod status`, `sshx connect NAME` and `conn list`. Passwords a
 | `INTENTSHELL_AUTO_SNAP` | Enable automatic pre-mutation snapshots (`0`/`off` to disable) | `1` (ON) |
 | `INTENTSHELL_SNAP_MAX_MB` | Size cap per auto-snapshot transaction (in MB) | `50` |
 | `INTENTSHELL_AUTO_INTENT` | Auto-plan natural language when first word isn't a command | `1` (ON) |
-| `INTENTSHELL_LLM_PROVIDER` | `auto`, `openai`, `anthropic`, `ollama`, or `offline` | `auto` |
+| `INTENTSHELL_LLM_PROVIDER` | `auto`, `openai`, `anthropic`, `gemini`, `kimi`, `deepseek`, `ollama`, or `offline` | `auto` |
 | `INTENTSHELL_LLM_MODEL` | Override model name for the active LLM provider | provider default |
 | `INTENTSHELL_LLM_URL` | Custom OpenAI-compatible chat completions endpoint | unset |
 | `INTENTSHELL_THEME` | Color theme name (see `theme list`) | `default` |
