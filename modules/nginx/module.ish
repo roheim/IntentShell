@@ -1,5 +1,5 @@
 # description: Manage NGINX: service control, safe config changes, domains, HTTPS, logs, health and security checks
-# version: 0.7.0
+# version: 0.8.0
 #
 # Usage: ngx help
 #
@@ -7,7 +7,7 @@
 # ps). Linux (systemd or a plain nginx binary) and Homebrew nginx on macOS.
 #
 # Language notes for editors of this file: there is no word splitting, and a
-# function's variable changes are discarded when it returns. In ish 0.7.0 and
+# function's variable changes are discarded when it returns. In ish 0.8.0 and
 # earlier, functions cannot be piped or redirected (capture them with $(...))
 # and `$@` is a single word. So subcommands receive their arguments as $1..$9
 # (missing ones are empty and skipped), helpers print results, and anything that

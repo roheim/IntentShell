@@ -1,6 +1,6 @@
 [package]
 name = "ish-module-backup"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 description = "IntentShell module: scheduled file and database backups with restore tests"
 license = "GPL-2.0-only"

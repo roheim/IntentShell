@@ -35,8 +35,8 @@ publishes the same zip as a build artifact). Unzip it and double-click
 `install.cmd`, or run the installer from PowerShell:
 
 ```powershell
-Expand-Archive ish-0.7.0-windows-x86_64.zip -DestinationPath .
-powershell -ExecutionPolicy Bypass -File .\ish-0.7.0-windows-x86_64\install.ps1
+Expand-Archive ish-0.8.0-windows-x86_64.zip -DestinationPath .
+powershell -ExecutionPolicy Bypass -File .\ish-0.8.0-windows-x86_64\install.ps1
 ```
 
 It installs for your account only and needs no administrator rights:
@@ -84,7 +84,7 @@ The tarball holds the `ish` binary, `ish.app`, the licence, the README and the m
 for a manual install:
 
 ```console
-$ tar -xzf ish-0.7.0-macos-arm64.tar.gz
+$ tar -xzf ish-0.8.0-macos-arm64.tar.gz
 $ sudo install -m 0755 ish /usr/local/bin/ish
 $ cp -R ish.app /Applications/
 $ sudo install -d /usr/local/share/man/man1 /usr/local/share/man/man5 /usr/local/share/man/man7
@@ -201,7 +201,7 @@ safer start: most terminal emulators let you set the command to run.
 
 ```console
 $ ish --version
-intentshell 0.7.0
+intentshell 0.8.0
 $ ish -c 'echo hello from $0'
 hello from intentshell
 $ man ish

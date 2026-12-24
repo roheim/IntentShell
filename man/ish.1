@@ -1,6 +1,6 @@
 .\" IntentShell manual page. Written in man(7) macros so that it renders with
 .\" groff (Linux) and mandoc (macOS, BSD) alike.
-.TH ISH 1 "2026-12-24" "IntentShell 0.7.0" "User Commands"
+.TH ISH 1 "2026-12-24" "IntentShell 0.8.0" "User Commands"
 .SH NAME
 ish \- intent-aware, snapshot-safe shell for macOS, Linux and Windows
 .SH SYNOPSIS
@@ -115,7 +115,7 @@ Act as a login shell.
 .TP
 .BR \-v ", " \-\-version
 Print the version, for example
-.RB \(lq "intentshell 0.7.0" \(rq ,
+.RB \(lq "intentshell 0.8.0" \(rq ,
 and exit.
 .TP
 .BR \-h ", " \-\-help
@@ -183,13 +183,13 @@ The prompt shows the working directory (with \fB~\fR for the home directory),
 the current Git branch if any, a \[u21BA] badge while automatic snapshots are
 on, and a \[u276F] chevron that is preceded by the exit status of the previous
 command when that was not 0.
-Incomplete input (an open quote, a trailing
+Incomplete input (an open quote or list, a trailing
 .BR | ,
 .BR && ,
 or
 .BR || ,
 or an unfinished
-.BR if / for / while / fn
+.BR if / match / for / while / try / fn
 block) continues on the next line with a
 .B \&...
 prompt.

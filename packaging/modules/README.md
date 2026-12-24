@@ -33,7 +33,7 @@ Output lands in `dist/modules/<format>/`.
   script itself and copied there. Script modules stay architecture independent. Sources come from the working tree (not `git archive`).
 - Name, version and description come from `module.bin --ish-manifest`, or the
   `# version:`/`# description:` header lines of `module.ish`. A missing version fails the build.
-- Each package depends on `intentshell`. Set `ISH_MODULE_CORE_MIN=0.7.0` to
+- Each package depends on `intentshell`. Set `ISH_MODULE_CORE_MIN=0.8.0` to
   require a minimum core version for a build.
 - The directories are in `ish`'s system-wide module search path, so the shell
   finds the module at once (`module list`). **Nothing enables it**: no install
@@ -45,10 +45,10 @@ Output lands in `dist/modules/<format>/`.
 ## macOS
 
 ```bash
-sudo tar -xzf ish-module-nginx-0.7.0-macos-aarch64.tar.gz -C /usr/local   # or `sudo installer -pkg ... -target /`
+sudo tar -xzf ish-module-nginx-0.8.0-macos-aarch64.tar.gz -C /usr/local   # or `sudo installer -pkg ... -target /`
 ```
 
-Or open `ish-module-nginx-0.7.0-macos-aarch64.dmg` and run the installer in it.
+Or open `ish-module-nginx-0.8.0-macos-aarch64.dmg` and run the installer in it.
 
 The `.pkg` and `.dmg` are made only where `pkgbuild` exists (a Mac); the tarball
 can be built anywhere. None of them can express a dependency on the core package.

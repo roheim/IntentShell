@@ -1,6 +1,6 @@
 [package]
 name = "ish-module-services"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 description = "IntentShell native module: systemd and launchd services (failed, logs, restarts)"
 license = "GPL-2.0-only"
