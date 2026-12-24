@@ -341,10 +341,10 @@ pub fn confirm(offer: &Offer) -> bool {
             DIM
         )
     );
+    // Keys pressed before the question is there are not an answer to it.
+    crate::sys::discard_typed_input();
     ioctx::write_err(paint("  Send it? [y/N] › ", YELLOW).as_bytes());
     ioctx::flush();
-    // Keys pressed before the question was there are not an answer to it.
-    crate::sys::discard_typed_input();
     let mut answer = String::new();
     if io::stdin().lock().read_line(&mut answer).is_err() {
         return false;

@@ -206,14 +206,25 @@ fn on_a_terminal_the_user_is_shown_the_text_and_asked() {
     let (tx, rx) = std::sync::mpsc::channel();
     let mut reader = master.try_clone().unwrap();
     std::thread::spawn(move || {
-        let mut buf = [0; 4096];
+        let (mut buf, mut bytes) = ([0; 4096], Vec::new());
         while let Ok(n @ 1..) = reader.read(&mut buf) {
-            let _ = tx.send(String::from_utf8_lossy(&buf[..n]).into_owned());
+            bytes.extend_from_slice(&buf[..n]);
+            // A read can end inside a character.
+            if let Ok(s) = String::from_utf8(bytes.clone()) {
+                let _ = tx.send(s);
+                bytes.clear();
+            }
         }
     });
-    let wait = |what: &str| {
-        let (mut seen, start) = (String::new(), Instant::now());
-        while !seen.contains(what) {
+    // Returns the output up to `what`; the rest is kept for the next call.
+    let mut seen = String::new();
+    let mut wait = |what: &str| {
+        let start = Instant::now();
+        loop {
+            if let Some(at) = seen.find(what) {
+                let rest = seen.split_off(at + what.len());
+                return std::mem::replace(&mut seen, rest);
+            }
             assert!(
                 start.elapsed() < Duration::from_secs(20),
                 "no {what:?} in {seen:?}"
@@ -222,7 +233,6 @@ fn on_a_terminal_the_user_is_shown_the_text_and_asked() {
                 seen.push_str(&s);
             }
         }
-        seen
     };
     let mut master = &master;
     let mut type_in = |s: &str| master.write_all(s.as_bytes()).unwrap();
