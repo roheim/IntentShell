@@ -68,7 +68,7 @@
     "package": "vsce package"
   },
   "devDependencies": {
-    "@vscode/vsce": "^3.9.1",
+    "@vscode/vsce": "^4.1.1",
     "vscode-oniguruma": "^2.0.1",
     "vscode-textmate": "^9.4.1"
   }
