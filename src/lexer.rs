@@ -395,7 +395,10 @@ fn lex_word(chars: &[char], i: &mut usize, mode: WordMode) -> Result<Word, LexEr
                     *i += 2;
                     continue;
                 }
-                if !backslash_escapes(next) {
+                // In `${p//\//-}` the slash is escaped on Windows too: there it
+                // would otherwise end the pattern.
+                let slash_in_operand = mode == WordMode::Operand && next == '/';
+                if !backslash_escapes(next) && !slash_in_operand {
                     // Windows path separator, e.g. C:\Users\me
                     lit.push('\\');
                     *i += 1;
