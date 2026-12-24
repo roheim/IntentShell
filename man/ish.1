@@ -42,6 +42,12 @@ a natural-language \(lqintent bar\(rq: type
 plans a concrete command, shows its risk level and explanation,
 and asks before running it;
 .IP \(bu 3
+optional AI:
+.B "ai chat"
+answers questions about anything or about piped text, and never runs what
+it is told (see
+.BR ish\-intent (7));
+.IP \(bu 3
 an offline command explainer and a dry-run previewer;
 .IP \(bu 3
 automatic, content-addressed snapshots taken before commands that change
@@ -344,6 +350,11 @@ Secrets are redacted on a best\-effort basis.
 .TQ
 .I /etc/ish/connections.conf
 Named connections.
+.TP
+.I ~/.intentshell/ai.conf
+.TQ
+.I /etc/ish/ai.conf
+AI provider settings.
 .TP
 .I ~/.intentshell/config.intentshell
 .TQ

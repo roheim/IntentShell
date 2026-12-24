@@ -173,6 +173,7 @@ Everything `ish` keeps lives in `$INTENTSHELL_HOME`:
 ├── connections.conf          named connections
 ├── ai.conf                   AI provider settings
 ├── history                   one JSON object per line
+├── logs/                     activity log
 └── store/
     ├── blobs/ab/abcdef…      saved file contents, named by SHA-256
     └── tx/tx-0001.json       one record per transaction or snapshot

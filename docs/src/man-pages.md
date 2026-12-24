@@ -10,10 +10,10 @@ Arch packages and included in the macOS tarball.
 | `ish-language(7)` | Syntax and semantics of the command language |
 | `ish-builtins(7)` | Every builtin command and the structured table builtins |
 | `ish-safety(7)` | Risk levels, `explain`, `dryrun`, automatic snapshots, `undo`, the store |
-| `ish-intent(7)` | The intent bar, offline planner, providers, automatic detection |
+| `ish-intent(7)` | The intent bar, offline planner, AI providers, `ai chat`, automatic detection |
 | `ish-modules(7)` | Modules, hooks, and the `info` system facts |
 | `ish-repl(7)` | Prompt, key bindings, history, completion, highlighting |
-| `ish-config(5)` | Environment variables, startup files, the state directory |
+| `ish-config(5)` | Environment variables, startup files, connection and AI settings files, the state directory |
 
 ```console
 $ man ish
