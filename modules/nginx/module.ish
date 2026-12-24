@@ -1,5 +1,5 @@
 # description: Manage NGINX: service control, safe config changes, domains, HTTPS, logs, health and security checks
-# version: 0.6.0
+# version: 0.7.0
 #
 # Usage: ngx help
 #

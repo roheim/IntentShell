@@ -1,6 +1,6 @@
 [package]
 name = "ish-module-netdiag"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 description = "Network diagnostics module for IntentShell: DNS, ports, TLS certificate expiry"
 license = "GPL-2.0-only"

@@ -1,7 +1,7 @@
 # Maintainer: roheim <297956+roheim@users.noreply.github.com>
 
 pkgname=intentshell-git
-pkgver=0.6.0.r0.gf2ed949
+pkgver=0.7.0.r0.gf2ed949
 pkgrel=1
 pkgdesc='Intent-aware, snapshot-safe, AI-native shell (ish) - development version'
 arch=('x86_64' 'aarch64')
