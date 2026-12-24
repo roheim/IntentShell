@@ -4,7 +4,7 @@
 #   ./build.sh [options] [target ...]
 #
 # Targets (default: all of them):
-#   macos    native release build on a Mac (tarball: ish, LICENSE, README, man pages, plus a .dmg holding an installer .pkg) -> dist/macos/ish-<version>-macos-<arch>.{tar.gz,dmg}
+#   macos    native release build on a Mac (tarball: ish, ish.app, LICENSE, README, man pages, plus a .dmg holding an installer .pkg) -> dist/macos/ish-<version>-macos-<arch>.{tar.gz,dmg}
 #   macos-bundle   one .dmg whose installer holds ish and every module -> dist/macos/ish-with-modules-<version>-macos-<arch>.dmg
 #   fedora   RPMs built in a Docker Fedora 44 container -> dist/rpm/fedora-44/rpms/
 #   rhel     RPMs built in an AlmaLinux 9 container -> dist/rpm/rhel-9/rpms/
@@ -82,7 +82,8 @@ can_run() {
     esac
 }
 
-# core_pkg STAGE PKG: the installer package for $STAGE/ish (installs under /usr/local).
+# core_pkg STAGE PKG: the installer package for $STAGE/ish (installs under /usr/local, and
+# ish.app in /Applications).
 core_pkg() {
     local stage=$1 pkg=$2 root=$1/pkgroot section
     install -d "$root/usr/local/bin" "$root/usr/local/share/doc/ish" "$root/usr/local/share/man"
@@ -92,11 +93,14 @@ core_pkg() {
         install -d "$root/usr/local/share/man/man$section"
         install -m 0644 man/*."$section" "$root/usr/local/share/man/man$section/"
     done
+    install -d -m 0775 "$root/Applications"
+    packaging/macos/make-app.sh "$(version)" "$root/Applications"
     xattr -cr "$root" 2>/dev/null || true
     mkdir -p "$(dirname "$pkg")" "$stage/scripts"
     # postinstall: brew install logrotate && brew services start logrotate
     install -m 0755 packaging/macos/scripts/postinstall packaging/macos/setup-logrotate.sh "$stage/scripts/"
-    COPYFILE_DISABLE=1 pkgbuild --scripts "$stage/scripts" --root "$root" --identifier org.intentshell.ish --version "$(version)" \
+    COPYFILE_DISABLE=1 pkgbuild --scripts "$stage/scripts" --root "$root" --component-plist packaging/macos/components.plist \
+        --identifier org.intentshell.ish --version "$(version)" \
         --install-location / "$pkg"
 }
 
@@ -124,9 +128,10 @@ build_macos() {
             mkdir -p "$stage/man/man$section"
             cp man/*."$section" "$stage/man/man$section/"
         done
+        packaging/macos/make-app.sh "$version" "$stage"
         mkdir -p "$DIST/macos"
         tarball=$DIST/macos/ish-$version-macos-$arch.tar.gz
-        tar -czf "$tarball" -C "$stage" ish LICENSE README.md man
+        tar -czf "$tarball" -C "$stage" ish ish.app LICENSE README.md man
         # Installer package (installs under /usr/local), shipped inside a disk image.
         local dmgdir=$stage/dmg dmg
         core_pkg "$stage" "$dmgdir/Install IntentShell.pkg"
@@ -183,7 +188,7 @@ build_macos_bundle() {
     <choices-outline>
         <line choice="ish"/>
 $outline    </choices-outline>
-    <choice id="ish" title="IntentShell (ish)" description="The ish shell, its man pages and documentation." start_selected="true" start_enabled="false"><pkg-ref id="org.intentshell.ish"/></choice>
+    <choice id="ish" title="IntentShell (ish)" description="The ish shell, the ish app that opens it, its man pages and documentation." start_selected="true" start_enabled="false"><pkg-ref id="org.intentshell.ish"/></choice>
 $choices    <pkg-ref id="org.intentshell.ish" version="$version">ish.pkg</pkg-ref>
 $refs</installer-gui-script>
 EOF

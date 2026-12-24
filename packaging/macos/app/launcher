@@ -1,0 +1,3 @@
+#!/bin/sh
+# ish.app: open a terminal window running ish, then quit.
+exec /usr/bin/open "${0%/*}/../Resources/ish.command"

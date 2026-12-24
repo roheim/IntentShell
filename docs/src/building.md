@@ -58,7 +58,7 @@ $ ./build.sh --list                # what can run on this machine
 
 | Target | Output | Built where |
 |---|---|---|
-| `macos` | `dist/macos/ish-<version>-macos-<arch>.dmg` (installer `.pkg` inside) and `.tar.gz` | natively on a Mac with Rust |
+| `macos` | `dist/macos/ish-<version>-macos-<arch>.dmg` (installer `.pkg` inside, with `ish.app`) and `.tar.gz` | natively on a Mac with Rust |
 | `macos-bundle` | `dist/macos/ish-with-modules-<version>-macos-<arch>.dmg` (one installer with `ish` and every module) | natively on a Mac with Rust |
 | `fedora` | `dist/rpm/fedora-44/rpms/` | Fedora 44 container |
 | `rhel` | `dist/rpm/rhel-9/rpms/` | AlmaLinux 9 container |
@@ -171,7 +171,7 @@ The repository's workflows are in `.github/workflows/`:
 
 | Workflow | When | What |
 |---|---|---|
-| `ci.yml` | push to `master`, pull requests | `cargo build --release --locked` and `cargo test --locked` on Ubuntu, macOS and Windows, the standalone module crates tested and every module packaged (Ubuntu and macOS), a Windows smoke test, a Windows zip artifact, and an advisory lint job (`cargo clippy -D warnings`, `cargo fmt --check`) |
+| `ci.yml` | push to `master`, pull requests | `cargo build --release --locked` and `cargo test --locked` on Ubuntu, macOS and Windows, the standalone module crates tested and every module packaged (Ubuntu and macOS), a Windows smoke test, the macOS and Windows installers tested by installing them, a Windows zip artifact, and an advisory lint job (`cargo clippy -D warnings`, `cargo fmt --check`) |
 | `codeql.yml` | push, pull requests, weekly | CodeQL code scanning |
 | `docs.yml` | changes to `docs/` or `man/` | runs `docs/check-docs.sh`, builds the book and deploys it to GitHub Pages from `master` |
 | `release.yml` | a pushed `v*` tag, or manually | builds Linux and macOS tarballs, the macOS `.dmg` files (`ish`, each module, and `ish` with all modules, for Apple silicon and Intel), the Windows zip and the `.deb`, writes `SHA256SUMS` and attaches everything to the GitHub release |

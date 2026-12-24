@@ -153,8 +153,8 @@ More: [configuration](docs/src/configuration.md), [logging](docs/src/logging.md)
 ## Platforms
 
 - **Linux:** packages for Debian, Ubuntu, Mint, Fedora, RHEL, SUSE and Arch
-- **macOS:** `.dmg` installer and tarball
-- **Windows:** native on Windows 10 and 11, or inside WSL2. Most server modules are Linux and macOS only.
+- **macOS:** `.dmg` installer and tarball, with an ish app to open the shell from Applications, Spotlight or the Dock
+- **Windows:** native on Windows 10 and 11 with an installer and a Start menu shortcut, or inside WSL2. Most server modules are Linux and macOS only.
 
 More: [installing](docs/src/install.md).
 
