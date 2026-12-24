@@ -91,6 +91,7 @@ These print a table, or JSON with `--json`:
 | `history [QUERY]` | command history |
 | `tx`, `snap list` | undo transactions and snapshots |
 | `info [NAME]` | system facts: CPU, memory, disks, network, battery, GPU, containers and more |
+| Find mistakes in a script before you run it: unclosed blocks, `bash` habits, tests that are always false, misspelled names. | `ish check deploy.ish` |
 
 Any of these tables can be filtered and sorted:
 `files | where size > 1mb | sort-by modified`, `procs | where cpu > 20`.

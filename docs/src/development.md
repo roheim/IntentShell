@@ -50,6 +50,7 @@ history, the snapshot store, hooks and info providers.
 | `builtins.rs` | every builtin: the `BUILTINS` list and `run_builtin` |
 | `table.rs`, `filter.rs` | table and `--json` rendering for structured builtins; `where` and `sort-by` |
 | `risk.rs`, `explain.rs`, `dryrun.rs` | the safety layer, each usable alone |
+| `check.rs` | `ish check`: finds mistakes in a script without running it |
 | `snapshot.rs`, `sha256.rs` | snapshot store, transactions, `undo` |
 | `intent.rs` | `?` planning, offline planner |
 | `ai.rs`, `aichat.rs`, `http.rs` | `ai.conf`, provider choice and requests; `ai chat`, `setup`, `test`; the `curl` call |

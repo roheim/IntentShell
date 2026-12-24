@@ -301,6 +301,7 @@ fn exec_pipeline(shell: &mut Shell, pipe: &Pipeline) -> i32 {
             kind,
             redirects,
             raw,
+            ..
         }] => {
             let redirs = expand_redirects(shell, redirects);
             exec_redirected_block(shell, kind, &redirs, raw)
@@ -957,6 +958,7 @@ fn prepare_stage<'a>(shell: &mut Shell, cmd: &'a Command, first: bool) -> Stage<
             kind,
             redirects,
             raw,
+            ..
         } => {
             return Stage {
                 work: Work::Block(kind),

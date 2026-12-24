@@ -457,7 +457,7 @@ end
 eq "$acc.$i" "13.4"
 check "break and continue in while"
 
-break
+break # check: ignore
 eq "$(echo survived)" survived
 check "stray break outside a loop is ignored"
 
@@ -526,7 +526,7 @@ check "shift drops the first argument"
 fn early()
   echo first
   return 0
-  echo never
+  echo never # check: ignore
 end
 eq "$(early)" first
 check "return stops the function"
@@ -557,7 +557,7 @@ eq "$(fact 5)" 120
 check "recursion through substitution"
 
 fn setter()
-  LEAK=inside
+  LEAK=inside # check: ignore
 end
 setter
 eq "${LEAK:-unset}" unset

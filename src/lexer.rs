@@ -57,6 +57,12 @@ impl std::fmt::Display for LexError {
 }
 
 pub fn tokenize(input: &str) -> Result<Vec<SpannedToken>, LexError> {
+    tokenize_at(input).map_err(|(e, _)| e)
+}
+
+/// Like [`tokenize`], but an error comes with the byte offset of the word or
+/// `$` expansion it is about.
+pub fn tokenize_at(input: &str) -> Result<Vec<SpannedToken>, (LexError, usize)> {
     let chars: Vec<char> = input.chars().collect();
     let byte_offsets: Vec<usize> = input
         .char_indices()
@@ -248,14 +254,20 @@ pub fn tokenize(input: &str) -> Result<Vec<SpannedToken>, LexError> {
 
         // Word, or a list assignment NAME=[...]
         let list = if starts_command(&tokens) {
-            lex_list_assignment(&chars, &mut i)?
+            lex_list_assignment(&chars, &mut i)
         } else {
-            None
+            Ok(None)
         };
         let word = match list {
-            Some(w) => w,
-            None => lex_word(&chars, &mut i, WordMode::Normal)?,
-        };
+            Ok(Some(w)) => Ok(w),
+            Ok(None) => lex_word(&chars, &mut i, WordMode::Normal),
+            Err(e) => Err(e),
+        }
+        .map_err(|e| match e {
+            // The lexer stops at the `$`.
+            LexError::BadExpansion(_) | LexError::UnclosedBrace => (e, byte_offsets[i]),
+            _ => (e, start),
+        })?;
         tokens.push(SpannedToken {
             token: Token::Word(word),
             start,

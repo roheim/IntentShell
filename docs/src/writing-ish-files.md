@@ -238,6 +238,18 @@ cd build || die "cannot enter build/"
 - To keep a command's error output in a file, use `cmd &> log.txt`.
 - A syntax error anywhere means nothing in the file runs, and the status is 2.
 
+## Finding mistakes
+
+`ish check` looks for mistakes without running anything: unclosed blocks, forms
+that only work in `bash`, tests that are always false, misspelled names and more.
+
+```console
+$ ish check hello.ish
+hello.ish: no mistakes found
+```
+
+See [Checking a script](language/scripts.md#checking-a-script).
+
 ## Staying safe
 
 A script runs without confirmation prompts. Before running a risky line, look at

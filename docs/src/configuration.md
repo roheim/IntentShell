@@ -43,7 +43,8 @@ Three flags change this. They must come before `-c` or the script name:
 The `rc` builtin lists every file that was considered and whether it was loaded
 (`rc --json` for scripts).
 
-Startup files are not read for `--explain` and `--dry-run`. A missing file is
+Startup files are not read for `--explain` and `--dry-run`, and `ish check` only
+looks up the names they define. A missing file is
 ignored (except one named with `--rcfile`, which is reported). An error inside
 one is reported but does not stop the shell.
 
