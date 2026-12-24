@@ -274,4 +274,4 @@ docs/check-docs.sh              # docs vs code consistency
 INTENTSHELL_HOME=$(mktemp -d) target/release/ish tests/features.ish   # end-to-end feature script
 ```
 
-CI builds and tests on Ubuntu, macOS and Windows for every pull request, runs CodeQL and an advisory clippy/rustfmt job, and a pushed `v*` tag builds release assets (tarballs, Windows zip, `.deb`, `SHA256SUMS`). `tests/mongodb-container.sh` runs the mongodb module against a real server in Docker.
+CI builds and tests on Ubuntu, macOS and Windows for every pull request, runs CodeQL and an advisory clippy/rustfmt job, and a pushed `v*` tag builds release assets (tarballs, macOS `.dmg` files for `ish` and the modules, Windows zip, `.deb`, `SHA256SUMS`). `tests/mongodb-container.sh` runs the mongodb module against a real server in Docker.

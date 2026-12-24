@@ -62,8 +62,36 @@ jobs:
           name: deb
           path: dist/deb/compat/debs/*.deb
 
+  # ish, every module, and ish with all modules, each as a .dmg. Modules are built for
+  # the machine's own architecture, so each one needs its own runner.
+  dmg:
+    name: dmg-${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: arm64, os: macos-latest}
+          - {arch: x86_64, os: macos-15-intel}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: ./build-macos.sh --fail-fast
+      - name: Collect
+        run: |
+          mkdir dmg
+          cp dist/macos/*.dmg dist/modules/macos/*.dmg dmg/
+          want=$(($(ls -d modules/*/main.rs modules/*/src/main.rs | wc -l) + 2))
+          got=$(ls dmg | wc -l)
+          test "$got" -eq "$want" || { echo "made $got of $want disk images"; ls dmg; exit 1; }
+          for f in dmg/*.dmg; do hdiutil verify -quiet "$f"; done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dmg-${{ matrix.arch }}
+          path: dmg/*.dmg
+
   publish:
-    needs: [unix, windows, deb]
+    needs: [unix, windows, deb, dmg]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8

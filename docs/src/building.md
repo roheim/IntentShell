@@ -155,7 +155,7 @@ The repository's workflows are in `.github/workflows/`:
 | `ci.yml` | push to `master`, pull requests | `cargo build --release --locked` and `cargo test --locked` on Ubuntu, macOS and Windows, the standalone module crates tested and every module packaged (Ubuntu and macOS), a Windows smoke test, a Windows zip artifact, and an advisory lint job (`cargo clippy -D warnings`, `cargo fmt --check`) |
 | `codeql.yml` | push, pull requests, weekly | CodeQL code scanning |
 | `docs.yml` | changes to `docs/` or `man/` | runs `docs/check-docs.sh`, builds the book and deploys it to GitHub Pages from `master` |
-| `release.yml` | a pushed `v*` tag, or manually | builds Linux and macOS tarballs, the Windows zip and the `.deb`, writes `SHA256SUMS` and attaches everything to the GitHub release |
+| `release.yml` | a pushed `v*` tag, or manually | builds Linux and macOS tarballs, the macOS `.dmg` files (`ish`, each module, and `ish` with all modules, for Apple silicon and Intel), the Windows zip and the `.deb`, writes `SHA256SUMS` and attaches everything to the GitHub release |
 
 Dependabot proposes cargo and GitHub Actions updates weekly. The RPM, Arch and
 deb packaging directories also carry `github-workflow.yml.example` files, which
@@ -185,4 +185,4 @@ $ ./push.sh                               # just push master and new tags
    man pages.
 4. Commit, then `./build.sh`, then `./push.sh --tag` to publish. Pushing the
    `v<version>` tag also runs `release.yml`, which attaches the tarballs, the
-   Windows zip, the `.deb` and `SHA256SUMS` to the GitHub release.
+   macOS `.dmg` files, the Windows zip, the `.deb` and `SHA256SUMS` to the GitHub release.
