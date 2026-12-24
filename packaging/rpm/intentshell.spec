@@ -68,6 +68,8 @@ cargo build --release --locked --offline
 
 %install
 install -Dpm0755 target/release/ish %{buildroot}%{_bindir}/ish
+install -Dpm0644 packaging/linux/ish.desktop %{buildroot}%{_datadir}/applications/ish.desktop
+install -Dpm0644 assets/logo/ish-icon.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/ish.svg
 install -Dpm0644 man/ish.1 %{buildroot}%{_mandir}/man1/ish.1
 install -Dpm0644 man/ish-config.5 %{buildroot}%{_mandir}/man5/ish-config.5
 install -Dpm0644 man/ish-builtins.7 %{buildroot}%{_mandir}/man7/ish-builtins.7
@@ -103,6 +105,8 @@ fi
 %license LICENSE
 %doc README.md
 %{_bindir}/ish
+%{_datadir}/applications/ish.desktop
+%{_datadir}/icons/hicolor/scalable/apps/ish.svg
 %{_mandir}/man1/ish.1*
 %{_mandir}/man5/ish-config.5*
 %{_mandir}/man7/ish-*.7*

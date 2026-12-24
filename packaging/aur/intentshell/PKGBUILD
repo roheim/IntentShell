@@ -41,6 +41,10 @@ check() {
 package() {
   cd "$_srcdir"
   install -Dm755 target/release/ish "$pkgdir/usr/bin/ish"
+  if [ -f packaging/linux/ish.desktop ]; then # not in 0.7.0
+    install -Dm644 packaging/linux/ish.desktop "$pkgdir/usr/share/applications/ish.desktop"
+    install -Dm644 assets/logo/ish-icon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/ish.svg"
+  fi
   install -Dm644 man/ish.1 "$pkgdir/usr/share/man/man1/ish.1"
   install -Dm644 man/ish-config.5 "$pkgdir/usr/share/man/man5/ish-config.5"
   install -Dm644 -t "$pkgdir/usr/share/man/man7" man/ish-*.7
