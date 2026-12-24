@@ -140,7 +140,7 @@ fn key_from_a_private_file_reaches_anthropic_and_blocks_are_read_by_type() {
     let (head, body) = requests.recv().unwrap();
     assert!(head.to_ascii_lowercase().contains("x-api-key: sk-secret"));
     assert!(!body.contains("sk-secret"));
-    assert!(body.contains(ai::default_model("anthropic")));
+    assert!(body.contains(ai::provider("anthropic").unwrap().model));
 }
 
 #[test]
@@ -190,7 +190,7 @@ fn config_files_are_merged_and_checked() {
     assert_eq!(cfg.provider.as_deref(), Some("openai"));
     for bad in [
         "[openai]\nkey = sk-1\n",
-        "[gemini]\n",
+        "[gemnii]\n",
         "provider = nope\n",
         "model = m\n",
         "timeout = 0\n",
@@ -205,11 +205,68 @@ fn config_files_are_merged_and_checked() {
 
 #[test]
 fn setup_writes_a_file_that_loads_and_never_overwrites() {
-    for name in ["auto", "openai", "anthropic", "ollama", "offline"] {
+    for name in [
+        "auto",
+        "openai",
+        "anthropic",
+        "gemini",
+        "kimi",
+        "deepseek",
+        "ollama",
+        "offline",
+    ] {
         let mut shell = shell_with("");
         assert_eq!(eval_script(&mut shell, &format!("ai setup {name}")), 0);
         let cfg = ai::load_config(None, &shell.intentshell_home).unwrap();
         assert_eq!(cfg.provider.as_deref(), Some(name));
         assert_eq!(eval_script(&mut shell, "ai setup"), 1);
     }
+}
+
+#[test]
+fn openai_style_providers_send_their_own_key_to_their_own_endpoint() {
+    let reply = r#"{"choices":[{"message":{"reasoning_content":"hm","content":"ok"}}]}"#;
+    for name in ["gemini", "kimi", "deepseek"] {
+        let (url, requests) = fake_server(reply);
+        let mut shell = shell_with("");
+        let key = shell.intentshell_home.join("key");
+        fs::write(&key, format!("sk-{name}")).unwrap();
+        let _ = intentshell::sys::set_file_mode(&key, 0o600);
+        // No provider line: `auto` must find the one that is configured.
+        let conf = format!("[{name}]\nkey_file = {}\n", key.display());
+        let conf_path = shell.intentshell_home.join(ai::FILE_NAME);
+        fs::write(&conf_path, &conf).unwrap();
+        let to = ai::resolve(&shell).unwrap();
+        let p = ai::provider(name).unwrap();
+        assert_eq!((to.name.as_str(), to.model.as_str()), (name, p.model));
+        assert!(to.url.starts_with("https://") && to.url.ends_with("/chat/completions"));
+
+        fs::write(&conf_path, format!("{conf}url = {url}/x\n")).unwrap();
+        assert_eq!(capture_command_output(&mut shell, "ai chat hi"), "ok\n");
+        let (head, body) = requests.recv().unwrap();
+        assert!(
+            head.contains(&format!("Authorization: Bearer sk-{name}")),
+            "{head}"
+        );
+        assert!(body.contains(p.model));
+    }
+}
+
+#[test]
+fn familiar_names_choose_the_provider() {
+    let mut shell = shell_with("provider = ChatGPT\n[chatgpt]\nmodel = m\n");
+    let cfg = ai::load_config(None, &shell.intentshell_home).unwrap();
+    assert_eq!(cfg.provider.as_deref(), Some("openai"));
+    assert_eq!(cfg.get("openai", "model"), Some("m"));
+    assert_eq!(eval_script(&mut shell, "ai provider moonshot"), 0);
+    assert_eq!(shell.config.llm_provider, "kimi");
+}
+
+#[test]
+fn gemini_errors_come_in_an_array() {
+    let raw = br#"[{"error":{"code":400,"message":"Please pass a valid API key"}}]"#;
+    assert_eq!(
+        ai::reply_text(raw).unwrap_err(),
+        "Please pass a valid API key"
+    );
 }

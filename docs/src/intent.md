@@ -25,8 +25,8 @@ common tasks. An optional language-model provider handles everything else.
   [Enter] run  [d] dry-run  [e] edit  [?] explain  [q] cancel ›
 ```
 
-The header names the source of the plan (`offline`, `openai`, `anthropic`,
-`ollama` or `custom`) and the risk level, and notes when the command is
+The header names the source of the plan (`offline`, `custom` or a
+[provider](ai.md) name) and the risk level, and notes when the command is
 undoable. Reasons for a CAUTION or DANGEROUS rating appear under the
 explanation.
 

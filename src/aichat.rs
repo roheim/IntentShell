@@ -146,7 +146,10 @@ fn converse(shell: &mut Shell, to: &Resolved) -> i32 {
 pub fn setup(shell: &mut Shell, args: &[String]) -> i32 {
     let name = args.first().map(String::as_str).unwrap_or("auto");
     let Some(name) = ai::known_provider(name) else {
-        return error("usage: ai setup [auto|openai|anthropic|ollama|offline]");
+        return error(&format!(
+            "usage: ai setup [auto|{}|offline]",
+            ai::provider_names("|")
+        ));
     };
     let path = shell.intentshell_home.join(ai::FILE_NAME);
     let fail = |e: io::Error| error(&format!("{}: {e}", path.display()));
@@ -166,17 +169,16 @@ pub fn setup(shell: &mut Shell, args: &[String]) -> i32 {
         return fail(e);
     }
     outln!("{} wrote {}", paint("✦", BRIGHT_MAGENTA), path.display());
-    match name.as_str() {
-        "openai" => outln!("  next: export OPENAI_API_KEY=..., or set key_file / key_command"),
-        "anthropic" => {
-            outln!("  next: export ANTHROPIC_API_KEY=..., or set key_file / key_command")
+    match ai::provider(&name) {
+        Some(p) => match p.key_variable {
+            Some(var) => outln!("  next: export {var}=..., or set key_file / key_command"),
+            None => outln!("  next: start Ollama and run `ollama pull {}`", p.model),
+        },
+        None if name == "offline" => {
+            outln!("  AI requests are off");
+            return 0;
         }
-        "ollama" => outln!(
-            "  next: start Ollama and run `ollama pull {}`",
-            ai::default_model("ollama")
-        ),
-        "offline" => outln!("  AI requests are off"),
-        _ => outln!("  next: add a key or an [ollama] section to that file"),
+        None => outln!("  next: add a key or an [ollama] section to that file"),
     }
     outln!("  then: ai test");
     0

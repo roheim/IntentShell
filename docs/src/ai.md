@@ -6,10 +6,20 @@
 - **`? GOAL`** (or `ai ask GOAL`) turns a goal into a command, which you then
   confirm. This is [the intent bar](intent.md), and it also works without AI.
 
-AI is optional and off until you set up a provider. You can use OpenAI,
-Anthropic, a model on your own machine with Ollama, or any server that speaks
-the OpenAI chat completions protocol. Requests are made with `curl`, which must
-be installed.
+AI is optional and off until you set up a provider. Requests are made with
+`curl`, which must be installed.
+
+| Provider | Name in `ish` | Key variable | Get a key | Default model |
+|---|---|---|---|---|
+| ChatGPT's models (OpenAI) | `openai` or `chatgpt` | `OPENAI_API_KEY` | [OpenAI dashboard](https://platform.openai.com/api-keys) | `gpt-6-luna` |
+| Claude (Anthropic) | `anthropic` or `claude` | `ANTHROPIC_API_KEY` | [Claude Console](https://platform.claude.com/) | `claude-haiku-5-5` |
+| Gemini (Google) | `gemini` or `google` | `GEMINI_API_KEY` | [Google AI Studio](https://aistudio.google.com/apikey) | `gemini-3.8-flash` |
+| Kimi (Moonshot AI) | `kimi` or `moonshot` | `MOONSHOT_API_KEY` | [Kimi platform](https://platform.kimi.ai/) | `kimi-k3.1-pro` |
+| DeepSeek | `deepseek` | `DEEPSEEK_API_KEY` | [DeepSeek platform](https://platform.deepseek.com/) | `deepseek-flash` |
+| Ollama, on your own machine | `ollama` | none | not needed | `qwen2.5-coder:7b` |
+
+[Any other server](#another-openai-compatible-server) that speaks the OpenAI
+chat completions protocol works too.
 
 ## Setting up
 
@@ -18,7 +28,7 @@ be installed.
 If you already have a key in your environment, you are done:
 
 ```console
-$ export ANTHROPIC_API_KEY=...      # or OPENAI_API_KEY
+$ export ANTHROPIC_API_KEY=...      # or another variable from the table
 $ ish
 ~ ↺ ❯ ai test
 asking claude-haiku-5-5 (anthropic) ...
@@ -47,12 +57,11 @@ $ ai test
 | `key_command = COMMAND` | what the command prints, for a keychain or password manager |
 | `key_env = NAME` | in the environment variable `NAME` |
 
-Without any of them, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` is used.
+Without any of them, the provider's variable from the table is used.
 
-### Anthropic
+### Example: a key in the macOS keychain
 
-Create a key in the [Claude Console](https://platform.claude.com/). To keep it
-in the macOS keychain:
+This works the same for every provider; put its name in place of `anthropic`.
 
 ```console
 $ security add-generic-password -a "$USER" -s ish-anthropic -w
@@ -68,10 +77,9 @@ provider = anthropic
 key_command = security find-generic-password -s ish-anthropic -w
 ```
 
-### OpenAI
+### Example: a key in a private file
 
-Create a key in the [OpenAI dashboard](https://platform.openai.com/api-keys),
-save it with an editor in `~/.intentshell/openai.key`, and run
+Save the key with an editor in `~/.intentshell/openai.key` and run
 `chmod 600 ~/.intentshell/openai.key`. Then:
 
 ```ini
@@ -80,6 +88,44 @@ provider = openai
 [openai]
 key_file = ~/.intentshell/openai.key
 ```
+
+### ChatGPT
+
+`ish` uses the models behind ChatGPT through the OpenAI API, so it needs an
+OpenAI API key. Signing in with a ChatGPT account is not supported, and `ish`
+does not see your ChatGPT conversations. API use is paid for separately from a
+ChatGPT subscription, although [some subscriptions include API
+credits](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions).
+
+```console
+$ ai setup chatgpt      # the same as: ai setup openai
+$ export OPENAI_API_KEY=...
+$ ai test
+```
+
+### Several providers
+
+Set up as many as you like, choose the usual one with `provider`, and switch
+for a session with `ai provider`:
+
+```ini
+provider = gemini
+
+[gemini]
+key_file = ~/.intentshell/gemini.key
+
+[deepseek]
+key_file = ~/.intentshell/deepseek.key
+model = deepseek-v4-pro
+```
+
+```console
+$ git diff | ai chat "review this"
+$ ai provider deepseek
+$ git diff | ai chat "review this"
+```
+
+Each key is only sent to its own provider.
 
 ### Ollama: local, no key
 
@@ -181,9 +227,9 @@ win. A file that anyone can write to is refused.
 
 | Where | Setting | Meaning | Default |
 |---|---|---|---|
-| top | `provider` | `auto`, `openai`, `anthropic`, `ollama` or `offline` | `auto` |
-| top | `timeout` | seconds to wait for a reply, 1 to 600 | `30` |
-| `[openai]`, `[anthropic]`, `[ollama]` | `model` | model name | `gpt-6-luna`, `claude-haiku-5-5`, `qwen2.5-coder:7b` |
+| top | `provider` | `auto`, `offline` or a provider name | `auto` |
+| top | `timeout` | seconds to wait for a reply, 1 to 600 | `60` |
+| `[PROVIDER]`, such as `[gemini]` | `model` | model name | see [the table](#using-ai) |
 | same | `url` | endpoint; for Ollama the server's base URL | the provider's own |
 | same | `key_file`, `key_command`, `key_env` | where the key is; at most one | the usual variable |
 
@@ -195,11 +241,12 @@ Settings are looked up in this order, first match first:
 3. your `ai.conf`, then the system one;
 4. the defaults.
 
-Keys are the exception: a key setting in `ai.conf` wins over `OPENAI_API_KEY`
-and `ANTHROPIC_API_KEY`.
+Keys are the exception: a key setting in `ai.conf` wins over the provider's
+variable, such as `OPENAI_API_KEY`.
 
-With `auto`, the first provider that is configured is used: a custom OpenAI
-URL, an OpenAI key, an Anthropic key, then Ollama (`OLLAMA_HOST`, or a `url` or
+With `auto`, the first provider that is configured is used, in the order of the
+table at the top: a custom OpenAI URL or an OpenAI key, then a key for
+Anthropic, Gemini, Kimi or DeepSeek, then Ollama (`OLLAMA_HOST`, or a `url` or
 `model` under `[ollama]`).
 
 Providers retire models. If `ai test` reports an unknown model, set `model` to

@@ -16,37 +16,83 @@ use crate::shell::Shell;
 
 pub const FILE_NAME: &str = "ai.conf";
 
-/// Providers that can be chosen by name (`auto` and `offline` aside).
-pub const PROVIDERS: [&str; 3] = ["openai", "anthropic", "ollama"];
+/// A provider that can be chosen by name (`auto` and `offline` aside).
+pub struct Provider {
+    pub name: &'static str,
+    /// Other names people know it by.
+    aliases: &'static [&'static str],
+    pub model: &'static str,
+    /// The endpoint; for Ollama the server's base URL.
+    url: &'static str,
+    /// The usual variable for its key; `None` when it takes no key.
+    pub key_variable: Option<&'static str>,
+}
 
-const DEFAULT_TIMEOUT_SECS: u32 = 30;
+/// All but Anthropic and Ollama speak OpenAI's chat completions protocol.
+/// `auto` tries them in this order.
+pub const PROVIDERS: [Provider; 6] = [
+    Provider {
+        name: "openai",
+        aliases: &["chatgpt"],
+        model: "gpt-6-luna",
+        url: "https://api.openai.com/v1/chat/completions",
+        key_variable: Some("OPENAI_API_KEY"),
+    },
+    Provider {
+        name: "anthropic",
+        aliases: &["claude"],
+        model: "claude-haiku-5-5",
+        url: "https://api.anthropic.com/v1/messages",
+        key_variable: Some("ANTHROPIC_API_KEY"),
+    },
+    Provider {
+        name: "gemini",
+        aliases: &["google"],
+        model: "gemini-3.8-flash",
+        url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        key_variable: Some("GEMINI_API_KEY"),
+    },
+    Provider {
+        name: "kimi",
+        aliases: &["moonshot"],
+        model: "kimi-k3.1-pro",
+        url: "https://api.moonshot.ai/v1/chat/completions",
+        key_variable: Some("MOONSHOT_API_KEY"),
+    },
+    Provider {
+        name: "deepseek",
+        aliases: &[],
+        model: "deepseek-flash",
+        url: "https://api.deepseek.com/chat/completions",
+        key_variable: Some("DEEPSEEK_API_KEY"),
+    },
+    Provider {
+        name: "ollama",
+        aliases: &[],
+        model: "qwen2.5-coder:7b",
+        url: "http://127.0.0.1:11434",
+        key_variable: None,
+    },
+];
+
+/// Look a provider up by name or alias, in any case.
+pub fn provider(name: &str) -> Option<&'static Provider> {
+    let name = name.to_ascii_lowercase();
+    PROVIDERS
+        .iter()
+        .find(|p| p.name == name || p.aliases.contains(&name.as_str()))
+}
+
+/// The provider names, separated by `sep`.
+pub fn provider_names(sep: &str) -> String {
+    PROVIDERS.map(|p| p.name).join(sep)
+}
+
+/// Several default models think before they answer.
+const DEFAULT_TIMEOUT_SECS: u32 = 60;
 /// Thinking models count their reasoning toward this, so keep it generous.
 const ANTHROPIC_MAX_TOKENS: u32 = 4096;
 const KEY_KEYS: [&str; 3] = ["key_env", "key_file", "key_command"];
-
-pub fn default_model(provider: &str) -> &'static str {
-    match provider {
-        "anthropic" => "claude-haiku-5-5",
-        "ollama" => "qwen2.5-coder:7b",
-        _ => "gpt-6-luna",
-    }
-}
-
-fn default_url(provider: &str) -> &'static str {
-    match provider {
-        "anthropic" => "https://api.anthropic.com/v1/messages",
-        "ollama" => "http://127.0.0.1:11434",
-        _ => "https://api.openai.com/v1/chat/completions",
-    }
-}
-
-fn key_variable(provider: &str) -> Option<&'static str> {
-    match provider {
-        "openai" => Some("OPENAI_API_KEY"),
-        "anthropic" => Some("ANTHROPIC_API_KEY"),
-        _ => None,
-    }
-}
 
 // ------------------------------------------------------------- settings ----
 
@@ -79,11 +125,11 @@ impl FileConfig {
                 continue;
             }
             if let Some(head) = line.strip_prefix('[') {
-                let name = head
+                let found = head
                     .strip_suffix(']')
-                    .filter(|n| PROVIDERS.contains(n))
-                    .ok_or_else(|| fail("expected [openai], [anthropic] or [ollama]".into()))?;
-                section = Some(name.to_string());
+                    .and_then(provider)
+                    .ok_or_else(|| fail(format!("expected one of [{}]", provider_names("], ["))))?;
+                section = Some(found.name.to_string());
                 continue;
             }
             let Some((key, value)) = line.split_once('=') else {
@@ -140,8 +186,11 @@ impl FileConfig {
 
 /// The canonical name of a provider setting, or `None` if it is not one.
 pub fn known_provider(name: &str) -> Option<String> {
+    if let Some(p) = provider(name) {
+        return Some(p.name.to_string());
+    }
     let name = name.to_ascii_lowercase();
-    (PROVIDERS.contains(&name.as_str()) || name == "auto" || name == "offline").then_some(name)
+    (name == "auto" || name == "offline").then_some(name)
 }
 
 /// Read the system and user files. Missing files are fine.
@@ -179,17 +228,18 @@ pub fn template(provider: &str) -> String {
         "# AI settings for ish. See `man ish-intent` or the book page \"Using AI\".\n\
          # Never put an API key in this file: point to it instead.\n\
          provider = {provider}\n\
-         # timeout = 30\n"
+         # timeout = {DEFAULT_TIMEOUT_SECS}\n"
     );
-    for p in PROVIDERS {
-        let on = if p == provider { "" } else { "# " };
-        text.push_str(&format!("\n{on}[{p}]\n# model = {}\n", default_model(p)));
-        match key_variable(p) {
+    for p in &PROVIDERS {
+        let on = if p.name == provider { "" } else { "# " };
+        text.push_str(&format!("\n{on}[{}]\n# model = {}\n", p.name, p.model));
+        match p.key_variable {
             Some(_) => text.push_str(&format!(
-                "# key_file = ~/.intentshell/{p}.key\n\
-                 # key_command = security find-generic-password -s ish-{p} -w\n"
+                "# key_file = ~/.intentshell/{0}.key\n\
+                 # key_command = security find-generic-password -s ish-{0} -w\n",
+                p.name
             )),
-            None => text.push_str("# url = http://127.0.0.1:11434\n"),
+            None => text.push_str(&format!("# url = {}\n", p.url)),
         }
     }
     text
@@ -238,7 +288,7 @@ impl KeySource {
 /// What a request would use right now.
 #[derive(Debug, Clone)]
 pub struct Resolved {
-    /// `offline`, `openai`, `custom`, `anthropic` or `ollama`.
+    /// `offline`, `custom` or the name of one of the [`PROVIDERS`].
     pub name: String,
     pub model: String,
     pub url: String,
@@ -253,20 +303,20 @@ fn env_set(name: &str) -> Option<String> {
     env::var(name).ok().filter(|v| !v.is_empty())
 }
 
-fn key_source(cfg: &FileConfig, provider: &str) -> KeySource {
+fn key_source(cfg: &FileConfig, p: &Provider) -> KeySource {
     // A key named in ai.conf beats the usual variable, so that a key meant for
     // one server is never replaced by another service's.
-    if let Some(f) = cfg.get(provider, "key_file") {
+    if let Some(f) = cfg.get(p.name, "key_file") {
         KeySource::File(f.to_string())
-    } else if let Some(c) = cfg.get(provider, "key_command") {
+    } else if let Some(c) = cfg.get(p.name, "key_command") {
         KeySource::Command(c.to_string())
-    } else if let Some(v) = cfg.get(provider, "key_env") {
+    } else if let Some(v) = cfg.get(p.name, "key_env") {
         match env_set(v) {
             Some(_) => KeySource::Env(v.to_string()),
             None => KeySource::None,
         }
     } else {
-        match key_variable(provider).filter(|v| env_set(v).is_some()) {
+        match p.key_variable.filter(|v| env_set(v).is_some()) {
             Some(v) => KeySource::Env(v.to_string()),
             None => KeySource::None,
         }
@@ -280,58 +330,51 @@ pub fn resolve(shell: &Shell) -> Result<Resolved, String> {
         return Ok(offline(Vec::new(), "offline was chosen"));
     }
     let cfg = load_config(shell.system_dir.as_deref(), &shell.intentshell_home)?;
-    let chosen = match session.as_str() {
-        p if PROVIDERS.contains(&p) => session.clone(),
-        _ => cfg.provider.clone().unwrap_or_else(|| "auto".to_string()),
+    let chosen = match provider(&session) {
+        Some(p) => p.name.to_string(),
+        None => cfg.provider.clone().unwrap_or_else(|| "auto".to_string()),
     };
-    let custom_url = |p: &str| -> Option<String> {
-        let env_url = (p == "openai")
+    let custom_url = |p: &Provider| -> Option<String> {
+        let env_url = (p.name == "openai")
             .then(|| shell.config.llm_url.clone())
             .flatten();
-        env_url.or_else(|| cfg.get(p, "url").map(str::to_string))
+        env_url.or_else(|| cfg.get(p.name, "url").map(str::to_string))
     };
     let ollama_host = env_set("OLLAMA_HOST");
-
-    let provider = match chosen.as_str() {
-        "offline" => return Ok(offline(cfg.files, "offline was chosen")),
-        "auto" => {
-            if custom_url("openai").is_some() || key_source(&cfg, "openai") != KeySource::None {
-                "openai"
-            } else if key_source(&cfg, "anthropic") != KeySource::None {
-                "anthropic"
-            } else if ollama_host.is_some()
+    let configured = |p: &Provider| match p.name {
+        "ollama" => {
+            ollama_host.is_some()
                 || cfg.get("ollama", "url").is_some()
                 || cfg.get("ollama", "model").is_some()
-            {
-                "ollama"
-            } else {
-                return Ok(offline(cfg.files, "no provider is configured"));
-            }
         }
-        p => p,
-    }
-    .to_string();
-
-    let custom = custom_url(&provider);
-    let key = key_source(&cfg, &provider);
-    let needs_key = match provider.as_str() {
-        "openai" => custom.is_none(),
-        "anthropic" => true,
-        _ => false,
+        "openai" if custom_url(p).is_some() => true,
+        _ => key_source(&cfg, p) != KeySource::None,
     };
+
+    let p = match chosen.as_str() {
+        "offline" => return Ok(offline(cfg.files, "offline was chosen")),
+        name => match provider(name).or_else(|| PROVIDERS.iter().find(|p| configured(p))) {
+            Some(p) => p,
+            None => return Ok(offline(cfg.files, "no provider is configured")),
+        },
+    };
+
+    let custom = custom_url(p);
+    let key = key_source(&cfg, p);
+    // Another server in OpenAI's place may well be a local one without keys.
+    let needs_key = p.key_variable.is_some() && !(p.name == "openai" && custom.is_some());
     if needs_key && key == KeySource::None {
         let var = cfg
-            .get(&provider, "key_env")
-            .or(key_variable(&provider))
+            .get(p.name, "key_env")
+            .or(p.key_variable)
             .unwrap_or_default();
         let reason = format!("{var} is not set");
         return Ok(offline(cfg.files, &reason));
     }
 
-    let url = if provider == "ollama" {
-        let base = ollama_host
-            .or(custom.clone())
-            .unwrap_or_else(|| default_url("ollama").to_string());
+    let is_custom = p.name == "openai" && custom.is_some();
+    let url = if p.name == "ollama" {
+        let base = ollama_host.or(custom).unwrap_or_else(|| p.url.to_string());
         let base = if base.contains("://") {
             base
         } else {
@@ -339,23 +382,16 @@ pub fn resolve(shell: &Shell) -> Result<Resolved, String> {
         };
         format!("{}/api/chat", base.trim_end_matches('/'))
     } else {
-        custom
-            .clone()
-            .unwrap_or_else(|| default_url(&provider).to_string())
+        custom.unwrap_or_else(|| p.url.to_string())
     };
     let model = shell
         .config
         .llm_model
         .clone()
-        .or_else(|| cfg.get(&provider, "model").map(str::to_string))
-        .unwrap_or_else(|| default_model(&provider).to_string());
-    let name = if provider == "openai" && custom.is_some() {
-        "custom".to_string()
-    } else {
-        provider
-    };
+        .or_else(|| cfg.get(p.name, "model").map(str::to_string))
+        .unwrap_or_else(|| p.model.to_string());
     Ok(Resolved {
-        name,
+        name: if is_custom { "custom" } else { p.name }.to_string(),
         model,
         url,
         key,
@@ -476,6 +512,11 @@ pub fn reply_text(raw: &[u8]) -> Result<String, String> {
         let start: String = text.trim().chars().take(200).collect();
         format!("the server did not answer with JSON: {start}")
     })?;
+    // Gemini wraps its errors in an array.
+    let resp = match resp {
+        serde_json::Value::Array(mut items) if !items.is_empty() => items.swap_remove(0),
+        other => other,
+    };
     if let Some(err) = resp.get("error").filter(|e| !e.is_null()) {
         let msg = err
             .get("message")

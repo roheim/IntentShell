@@ -87,11 +87,12 @@ end
 | `INTENTSHELL_AUTO_SNAP` | Automatic pre-change snapshots. `0`, `false` and `off` (any case) turn them off; anything else leaves them on. | on |
 | `INTENTSHELL_SNAP_MAX_MB` | Largest total size of the files saved by one transaction or snapshot, in MB. Non-numbers are ignored. | `50` |
 | `INTENTSHELL_AUTO_INTENT` | Plan unknown natural-language input automatically. Only `0` and `false` (any case) turn it off. | on |
-| `INTENTSHELL_LLM_PROVIDER` | `auto`, `openai`, `anthropic`, `ollama` or `offline`. | `auto` |
+| `INTENTSHELL_LLM_PROVIDER` | `auto`, `openai`, `anthropic`, `gemini`, `kimi`, `deepseek`, `ollama` or `offline`. | `auto` |
 | `INTENTSHELL_LLM_MODEL` | Model name for the active provider. Empty means the provider's default. | provider default |
 | `INTENTSHELL_LLM_URL` | Full URL of an OpenAI-compatible chat completions endpoint. | unset |
 | `OPENAI_API_KEY` | API key for OpenAI (also sent to `INTENTSHELL_LLM_URL`, if set). | unset |
 | `ANTHROPIC_API_KEY` | API key for the Anthropic Messages API. | unset |
+| `GEMINI_API_KEY`, `MOONSHOT_API_KEY`, `DEEPSEEK_API_KEY` | API keys for Gemini, Kimi and DeepSeek. | unset |
 | `OLLAMA_HOST` | Base URL of an Ollama server. | `http://127.0.0.1:11434` when the `ollama` provider is chosen |
 | `INTENTSHELL_THEME` | Color theme: `default`, `dracula`, `nord`, `solarized-dark`, `solarized-light`, `gruvbox`, `monokai`, `tokyo-night`, `catppuccin` or `one-dark`. Unknown names are ignored. | `default` |
 | `ISH_EVENT_FILE` | Set by the shell for [native modules](modules.md#native-binary-modules): a file the module appends events and `!` script lines to. Not meant to be set by hand. | set per call |
@@ -115,7 +116,7 @@ on Windows), `XDG_CONFIG_HOME` (for `ish/ishrc`) and `PATH` are read as usual.
 | Command | Effect | Environment equivalent |
 |---|---|---|
 | `snap on` / `snap off` | Automatic snapshots on or off | `INTENTSHELL_AUTO_SNAP` |
-| `ai provider NAME` | Intent provider (`auto`, `openai`, `anthropic`, `ollama` or `offline`) | `INTENTSHELL_LLM_PROVIDER` |
+| `ai provider NAME` | Intent provider (`auto`, `openai`, `anthropic`, `gemini`, `kimi`, `deepseek`, `ollama` or `offline`) | `INTENTSHELL_LLM_PROVIDER` |
 | `ai model NAME` | Model name | `INTENTSHELL_LLM_MODEL` |
 | `ai auto on` / `ai auto off` | Automatic detection of natural language | `INTENTSHELL_AUTO_INTENT` |
 | `theme NAME` | Color theme | `INTENTSHELL_THEME` |
