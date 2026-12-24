@@ -42,7 +42,9 @@ Other ways to run code:
 - **Plans are not run.** In a script, a [`?` goal](../intent.md) is printed as a
   plan and never executed.
 - **No confirmation prompts.** Commands run as written. Automatic snapshots
-  still apply, which you can see with `tx` after the run.
+  still apply, which you can see with `tx` after the run. The one exception is a
+  dangerous [`conn run`](../connections.md#one-command-on-many-servers), which
+  needs `--yes`.
 - **Exit status.** The script's status is that of its last statement, or the
   value given to `exit`. A parse error gives 2; a missing script file gives 127.
 - **A parse error stops everything.** The whole file is parsed before anything

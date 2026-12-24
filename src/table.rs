@@ -10,6 +10,8 @@ pub struct Table {
     pub exact: HashMap<(usize, usize), f64>,
     /// The JSON objects the rows were read from, if they came from JSON.
     pub origin: Vec<serde_json::Value>,
+    /// Longer lines in a cell are cut in the table (not in JSON).
+    pub max_width: usize,
 }
 
 impl Table {
@@ -19,6 +21,7 @@ impl Table {
             rows: Vec::new(),
             exact: HashMap::new(),
             origin: Vec::new(),
+            max_width: 64,
         }
     }
 
@@ -55,14 +58,14 @@ impl Table {
         let mut widths: Vec<usize> = self.headers.iter().map(|h| display_width(h)).collect();
         for row in &self.rows {
             for (i, cell) in row.iter().enumerate().take(cols) {
-                widths[i] = widths[i].max(display_width(cell));
+                for line in cell.lines() {
+                    widths[i] = widths[i].max(display_width(line));
+                }
             }
         }
         // Cap individual column widths to prevent extreme terminal wrapping
         for w in &mut widths {
-            if *w > 64 {
-                *w = 64;
-            }
+            *w = (*w).min(self.max_width);
         }
 
         let mut out = String::new();
@@ -97,28 +100,31 @@ impl Table {
         }
         out.push_str(&paint("┤\n", GRAY));
 
-        // Rows
+        // Rows. A cell with several lines makes the row as high as it needs.
         for row in &self.rows {
-            out.push_str(&paint("│", GRAY));
-            for (i, w) in widths.iter().enumerate() {
-                let cell = row.get(i).map(|s| s.as_str()).unwrap_or("");
-                let cw = display_width(cell);
-                out.push(' ');
-                if cw <= *w {
-                    out.push_str(cell);
-                    out.push_str(&" ".repeat(*w - cw));
-                } else {
-                    let truncated: String = crate::ansi::strip_ansi(cell)
-                        .chars()
-                        .take(w.saturating_sub(1))
-                        .collect();
-                    out.push_str(&truncated);
-                    out.push('…');
-                }
-                out.push(' ');
+            let height = row.iter().take(cols).map(|c| c.lines().count()).max();
+            for n in 0..height.unwrap_or(1).max(1) {
                 out.push_str(&paint("│", GRAY));
+                for (i, w) in widths.iter().enumerate() {
+                    let cell = row.get(i).and_then(|s| s.lines().nth(n)).unwrap_or("");
+                    let cw = display_width(cell);
+                    out.push(' ');
+                    if cw <= *w {
+                        out.push_str(cell);
+                        out.push_str(&" ".repeat(*w - cw));
+                    } else {
+                        let truncated: String = crate::ansi::strip_ansi(cell)
+                            .chars()
+                            .take(w.saturating_sub(1))
+                            .collect();
+                        out.push_str(&truncated);
+                        out.push('…');
+                    }
+                    out.push(' ');
+                    out.push_str(&paint("│", GRAY));
+                }
+                out.push('\n');
             }
-            out.push('\n');
         }
 
         // Bottom border

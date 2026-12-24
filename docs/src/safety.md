@@ -3,8 +3,10 @@
 The safety layer has four parts that can each be used alone: risk assessment,
 `explain`, `dryrun`, and [snapshots with undo](snapshots.md). It **informs and
 records; it does not block**. A command you type runs as typed, whatever its
-risk level. The only place a risk level asks for confirmation is the
-[intent bar](intent.md), where a dangerous plan needs an explicit `y`.
+risk level. A risk level asks for confirmation in two places only: the
+[intent bar](intent.md), where a dangerous plan needs an explicit `y`, and
+[`conn run`](connections.md#one-command-on-many-servers), which acts on other
+machines.
 
 ## Risk levels
 
@@ -43,6 +45,18 @@ inside functions, scripts or substitutions, and it is not a security boundary.
 An assessment also lists the reasons and says whether the change is
 *undoable*, which is true for the commands that
 [automatic snapshots](snapshots.md#what-is-covered) cover.
+
+### Commands on other servers
+
+`conn run ... -- COMMAND` is rated by the command the servers get, and more
+strictly, because `undo` cannot help there. Only commands known to just read
+(`uptime`, `df`, `cat`, `grep`, `systemctl status`, `docker ps` and the like) are
+SAFE. Everything `ish` does not know is CAUTION. The rating also looks inside
+`$(...)`, `sh -c '...'` and behind `&`.
+
+In the interactive shell, CAUTION and DANGEROUS list the servers and ask, and
+Enter means no. In a script, CAUTION runs and DANGEROUS is refused without
+`--yes`. `explain` describes the remote command, and `dryrun` lists the servers.
 
 ## Explain
 

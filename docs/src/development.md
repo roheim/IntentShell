@@ -54,9 +54,11 @@ history, the snapshot store, hooks and info providers.
 | `snapshot.rs`, `sha256.rs` | snapshot store, transactions, `undo` |
 | `intent.rs` | `?` planning, offline planner |
 | `ai.rs`, `aichat.rs`, `http.rs` | `ai.conf`, provider choice and requests; `ai chat`, `setup`, `test`; the `curl` call |
+| `aicontext.rs`, `scrub.rs` | logs, services and connections for `ai chat`, the question before they are sent; secret removal |
 | `modules.rs`, `hooks.rs`, `info.rs` | extensions: `module`, `hook`, `info` |
 | `native.rs` | native (binary) modules: manifest, events file |
 | `connections.rs`, `connections_import.rs` | named connections, the `conn` builtin, `--conn` |
+| `connections_run.rs` | `conn run`: one command on many SSH servers |
 | `logging.rs` | the per-user activity log (written only by the binary) |
 | `sysinfo.rs`, `sysperf.rs`, `sysextra.rs` | `info` data: basic facts, space and performance, and the extra providers |
 | `modules/<name>/` | bundled modules, each a native module binary (`main.rs`, built as `ish-module-NAME`; `nginx`, `apache` and `mongodb` also keep their `module.ish` and helpers, embedded in the binary; `postgres` and `mysql` share `modules/dbcommon/lib.rs`) |

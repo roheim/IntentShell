@@ -19,6 +19,7 @@ syntax highlighting colors as a builtin.
 |---|---|
 | `cd [dir]` | Change directory. No argument goes to `$HOME`. `cd -` returns to the previous directory and prints it. `~` is expanded. Status 1 on failure. |
 | `conn add TYPE.NAME [KEY=VALUE...] [--from FILE] [--system] [--dry-run]` | Add a connection, filled in from the service's config files. See [Adding a connection](connections.md#adding-a-connection). |
+| `conn run NAME\|@GROUP... [-j N] [--timeout SECS] [--yes] [--json] -- COMMAND` | Run a command on several SSH servers at once. See [One command on many servers](connections.md#one-command-on-many-servers). |
 | `conn [list [TYPE] \| show [TYPE.]NAME \| files] [--json]` | Show the [named connections](connections.md) for SSH and databases. Passwords are never shown. |
 | `pwd` | Print the working directory. |
 | `export [NAME[=value] ...]` | Export variables to child processes, optionally assigning. With no arguments, print the environment as `NAME=value` lines. |
@@ -93,7 +94,7 @@ These are described in [Risk levels, explain and dry run](safety.md),
 | `snap [save [LABEL...] \| list \| restore ID \| drop ID \| on \| off \| status]` | Snapshots and the automatic-snapshot switch. `create` is a synonym of `save`, `ls` of `list`, `rm` and `delete` of `drop`. With no subcommand, `snap` lists. |
 | `undo [ID]` | Roll back the most recent automatic transaction, or the named one. Prints `Nothing to undo.` if there is none. |
 | `tx [--json]`, `tx show ID` | List the 30 newest transactions, or show one. |
-| `ai [status \| setup [PROVIDER] \| test \| chat [-] [PROMPT...] \| ask GOAL... \| provider [NAME] \| model [NAME] \| auto [on\|off]]` | [Use AI](ai.md): `chat` answers a question (with piped input), `ask` plans a command, `setup` and `test` configure a provider. `status` is the default. |
+| `ai [status \| setup [PROVIDER] \| test \| chat [-] [--with TOPICS] [PROMPT...] \| ask GOAL... \| provider [NAME] \| model [NAME] \| auto [on\|off]]` | [Use AI](ai.md): `chat` answers a question (with piped input, and with logs, services or connections after you agree), `ask` plans a command, `setup` and `test` configure a provider. `status` is the default. |
 | `history [--json] [QUERY]`, `history clear` | Show the last 40 history entries, or the 40 best fuzzy matches. |
 | `theme [list \| show \| preview NAME \| NAME] [--json]` | List the ten color themes (the active one is starred), show the current one, preview one, or switch to one. See [Color themes](configuration.md#color-themes). |
 | `help` | A command summary. |

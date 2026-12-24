@@ -45,6 +45,7 @@ text form into other tools too.
 | `env [--json] [FILTER]` | Variable, Value | Sorted by name. `FILTER` matches names or values, ignoring case. Values of variables whose names contain `KEY`, `TOKEN`, `SECRET` or `PASS` (in capitals) are shown as bullets. |
 | `tx [--json]` | ID, Kind, State, When, Items, Command | The 30 newest [transactions](snapshots.md), newest first. |
 | `snap list [--json]` | ID, Label, Items, Created, Directory | Manual snapshots, newest first. |
+| `conn run [--json] @GROUP -- COMMAND` | Server, Result, Status, Time, Output | One row per SSH server. See [One command on many servers](connections.md#one-command-on-many-servers). |
 | `history [--json] [QUERY]` | #, When, Exit, Command (a query drops `#`) | See [The interactive shell](repl.md#history). |
 
 `info`, `hook list`, `module list`, `conn list`, `theme` and `rc` print tables as
@@ -68,7 +69,7 @@ $ files ~/Downloads | where size > 100mb | sort-by size -r --json
 - Sizes take the units `kb`, `mb`, `gb` and `tb` (1 KB is 1024 bytes) and times
   `s`, `m`, `h`, `d` and `w`. A larger time is longer ago, so
   `modified < 1h` means within the last hour. Percent signs are optional.
-- `files`, `tx`, `snap list` and `history` compare the exact size and age, not
+- `files`, `tx`, `snap list`, `history` and `conn run` compare the exact size, age or time, not
   the rounded one in the table.
 - Text is compared as written; `contains` ignores case.
 - `sort-by` goes from low to high, or from high to low with `-r`. Rows without a

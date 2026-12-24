@@ -41,7 +41,7 @@ password_command = security find-generic-password -s shop-db -w
 
 | Type | Module command | Keys |
 |---|---|---|
-| `ssh` | `sshx` | `host` (required), `user`, `port`, `key`, `jump` |
+| `ssh` | `sshx` | `host` (required), `user`, `port`, `key`, `jump`, `groups` |
 | `postgres` | `pgdb` | `host`, `port`, `user`, `database`, `sslmode`, `sslrootcert` |
 | `mysql` | `mydb` | `host`, `port`, `user`, `socket`, `ssl_ca` |
 | `mongodb` | `mdb` | `host`, `port`, `user`, `authdb`, `tls`, `tls_ca` |
@@ -100,6 +100,7 @@ anywhere before `--`. The module has to be [loaded](modules.md).
 | `conn list [TYPE] [--json]` | Connections, which file each comes from, and the defaults. |
 | `conn show [TYPE.]NAME [--json]` | The merged settings, including where the password comes from, never the password. |
 | `conn files [--json]` | Both paths and whether each was read. |
+| `conn run NAME\|@GROUP... -- COMMAND` | One command on several SSH servers. See [below](#one-command-on-many-servers). |
 
 `sshx connect`, `sshx tunnel add` and `sshx key copy` take SSH connection names.
 
@@ -144,6 +145,73 @@ connection and in pipelines.
   `--url`.
 - `SSHX_SSH` names another `ssh` program and `SSHX_DIR` another `~/.ssh`, as for
   [`sshx`](ssh.md).
+
+## One command on many servers
+
+Put SSH connections in groups (separated by spaces or commas):
+
+```ini
+[ssh.web1]
+host = web1.example.com
+groups = web, eu
+
+[ssh.web2]
+host = web2.example.com
+groups = web
+```
+
+`conn run` runs a command on all of them at once and shows one table:
+
+```console
+$ conn run @web -- uptime
+$ conn run @web db1 -- 'cd /srv/app && git log -1 --oneline'
+$ conn run @all -- df -h / | where status != 0
+$ conn run @eu -- systemctl is-active nginx | where output != active
+$ hosts=[web1 db1]
+$ conn run $hosts --json -- uname -r
+```
+
+Before the `--`, which is required, come the servers: connection names,
+`@GROUP`, or `@all` for every SSH connection. A server named twice runs the
+command once. If any name is unknown, nothing runs.
+
+| Option | Meaning |
+|---|---|
+| `-j N`, `--jobs N` | Servers at a time (default 10). `-j 1` goes one by one. |
+| `--timeout SECS` | Give up on a server after this long. Without it only connecting has a limit, of 10 seconds. The local `ssh` is stopped; the command may go on running on the server. |
+| `-y`, `--yes` | Do not ask first. |
+| `--json` | JSON instead of a table, with long lines of output in full. |
+
+The table has one row per server, ready for
+[`where` and `sort-by`](tables.md#filtering-and-sorting):
+
+| Column | Content |
+|---|---|
+| Server | The connection name. |
+| Result | `ok`, `failed`, `no connection`, `timed out`, or after Ctrl-C `interrupted` and `not started`. |
+| Status | The command's exit status, or `-`. `ssh` reports its own errors as 255. |
+| Time | Seconds. Compare it as a number: `where time > 2`. |
+| Output | What the command printed, then its error output, up to 1 MB of each. |
+
+The status of `conn run` is 0 if the command succeeded on every server, 1 if
+not, 2 for wrong usage and 130 after Ctrl-C.
+
+**Quoting.** A single quoted word is a command line for the server's shell, so
+`'cd /srv && ls *.log'` works there. Several words arrive on the server as the
+same words. Unquoted `*`, `$NAME`, `|`, `&&` and `>` belong to the shell you type in.
+
+**Asking first.** Because one line can now change many machines, `conn run`
+lists the servers and asks before running anything that is not known to only
+read, such as `systemctl restart nginx` or a script of yours. Commands like
+`uptime`, `df` and `systemctl status` run right away. Scripts are not asked, but
+a command rated [DANGEROUS](safety.md#commands-on-other-servers) is refused there
+without `--yes`. `undo` does not reach other machines.
+
+**Logging in.** `ssh` runs without password or host key questions, so use a key
+or `ssh-agent`, and connect once with `sshx connect NAME` to accept a new host
+key. The servers get no standard input. `conn run` needs only the `ssh`
+program, not the `ssh` module; it follows `SSHX_SSH` and `SSHX_DIR` like the
+module does.
 
 ## Which value wins
 

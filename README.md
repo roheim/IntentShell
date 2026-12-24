@@ -27,6 +27,7 @@ For a shorter overview with links to every guide, see [FEATURES.md](FEATURES.md)
 
 - **AI (`ai chat`, optional)**
   - Ask a question, or ask about piped text: `cargo build 2>&1 | ai chat "why does this fail?"`. `ai chat` alone starts a conversation; replies are only text and never run.
+  - It can use your logs, services and connections: `ai chat --with services "is anything broken?"`, or the model asks. You are shown the exact text, with recognized passwords and keys removed, and nothing is sent without a yes. Scripts never send any of it.
   - ChatGPT's models (OpenAI), Claude (Anthropic), Gemini, Kimi, DeepSeek, local Ollama, or any OpenAI-compatible server. Set the provider's key variable (such as `OPENAI_API_KEY`), or run `ai setup` and keep the key in a keychain or private file; then `ai test`. Setup and usage: [docs/src/ai.md](docs/src/ai.md).
 
 - **Built-in Explain Engine (`explain <cmd>` / `Ctrl+X` / `Alt+E`)**
@@ -238,7 +239,7 @@ user = david
 password_command = security find-generic-password -s shop-db -w
 ```
 
-Then `pgdb --conn prod status`, `sshx connect NAME` and `conn list`. Add `via = NAME` to reach a database through one of your SSH servers. Passwords are never written in the file. Details: [named connections](docs/src/connections.md).
+Then `pgdb --conn prod status`, `sshx connect NAME` and `conn list`. Add `via = NAME` to reach a database through one of your SSH servers. Run one command on a group of SSH servers with `conn run @web -- uptime | where status != 0`; it asks before anything that may change them. Passwords are never written in the file. Details: [named connections](docs/src/connections.md).
 
 ### AI provider
 

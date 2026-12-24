@@ -24,9 +24,11 @@ store first, so the change can be rolled back.
 .PP
 The layer informs and records; it does not block.
 A command that you type is run as typed, whatever its risk level.
-The only place where a risk level asks for confirmation is the intent planner
-(see
-.BR ish\-intent (7)).
+A risk level asks for confirmation in two places only: the intent planner (see
+.BR ish\-intent (7))
+and
+.BR "conn run" ,
+which acts on other machines.
 .SH RISK LEVELS
 Risk is estimated from the text of the command line by looking at each part of
 a pipeline or list (split at
@@ -145,6 +147,13 @@ an output redirection with
 .TP
 .B SAFE
 Everything else.
+.PP
+.B conn run
+is rated by the command the servers get.
+There only commands known to just read are SAFE, and unknown ones are CAUTION.
+The interactive shell lists the servers and asks before CAUTION and DANGEROUS;
+a script refuses DANGEROUS without
+.BR \-\-yes .
 .PP
 Besides the level, an assessment lists reasons and tells whether the change
 is

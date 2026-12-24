@@ -107,6 +107,9 @@ fn preview_pipeline(shell: &mut Shell, pipe: &crate::ast::Pipeline, out: &mut St
                 "touch" => preview_touch(rest, out),
                 "mkdir" => preview_mkdir(rest, out),
                 "truncate" => preview_truncate(rest, out),
+                "conn" if rest.first().is_some_and(|a| a == "run") => {
+                    out.push_str(&crate::connections_run::preview(shell, &rest[1..]));
+                }
                 _ => {
                     out.push_str(&format!(
                         "  {} Would execute: {} {}\n",

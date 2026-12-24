@@ -31,7 +31,7 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 /// Keys of the built-in types. Other types (third-party modules) take any key.
 pub(crate) fn known_keys(kind: &str) -> Option<&'static [&'static str]> {
     Some(match kind {
-        "ssh" => &["host", "user", "port", "key", "jump"],
+        "ssh" => &["host", "user", "port", "key", "jump", "groups"],
         "postgres" => &[
             "host",
             "port",
@@ -181,7 +181,7 @@ fn merge(into: &mut Connections, sections: Vec<Connection>) {
     }
 }
 
-fn valid_name(s: &str) -> bool {
+pub(crate) fn valid_name(s: &str) -> bool {
     !s.is_empty()
         && !s.starts_with('-')
         && s.chars()
@@ -255,6 +255,9 @@ pub fn parse(text: &str, path: &Path, user: bool) -> Result<Vec<Connection>, Str
             }
             "port" if value.parse::<u16>().is_err() => {
                 return Err(fail(format!("invalid port '{value}'")));
+            }
+            "groups" if kind == "ssh" => {
+                crate::connections_run::check_groups(&value).map_err(fail)?;
             }
             "default" | "tls" => {
                 let b = boolean(&value).ok_or_else(|| fail(format!("'{key}' is yes or no")))?;
@@ -485,7 +488,7 @@ pub fn take_conn_option(args: &mut Vec<String>) -> Result<Option<String>, String
 // ------------------------------------------------------------- builtin ----
 
 const USAGE: &str =
-    "usage: conn list [TYPE] [--json] | conn show [TYPE.]NAME | conn files | conn add TYPE.NAME";
+    "usage: conn list [TYPE] [--json] | conn show [TYPE.]NAME | conn files | conn add TYPE.NAME | conn run NAME|@GROUP... -- COMMAND";
 
 /// The `conn` builtin.
 pub fn cmd(shell: &mut crate::shell::Shell, args: &[String]) -> i32 {
@@ -505,6 +508,9 @@ pub fn cmd(shell: &mut crate::shell::Shell, args: &[String]) -> i32 {
                 1
             }
         };
+    }
+    if args.first().map(String::as_str) == Some("run") {
+        return crate::connections_run::cmd(shell, &args[1..]);
     }
     let json = args.iter().any(|a| a == "--json");
     let rest: Vec<&str> = args
@@ -530,7 +536,9 @@ fn report(all: &Connections, args: &[&str]) -> Result<Table, String> {
     match args {
         [] | ["list"] | ["list", _] => {
             let kind = args.get(1);
-            let mut t = Table::new(vec!["Type", "Name", "Host", "Via", "Default", "From"]);
+            let mut t = Table::new(vec![
+                "Type", "Name", "Host", "Via", "Default", "From", "Groups",
+            ]);
             for c in all.iter().filter(|c| kind.map_or(true, |k| c.kind == *k)) {
                 let mut from: Vec<&str> = c
                     .keys
@@ -547,6 +555,7 @@ fn report(all: &Connections, args: &[&str]) -> Result<Table, String> {
                     c.get("via").unwrap_or("").to_string(),
                     if default { "yes" } else { "" }.to_string(),
                     from.join("+"),
+                    c.get("groups").unwrap_or("").to_string(),
                 ]);
             }
             Ok(t)

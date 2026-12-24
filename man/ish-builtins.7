@@ -39,6 +39,23 @@ or from
 .IR FILE .
 Passwords are never copied.
 .TP
+.BR "conn run" " " \fINAME\fR | @\fIGROUP\fR | @all "... [\-j " \fIN\fR "] [\-\-timeout " \fISECS\fR "] [\-\-yes] [\-\-json] \-\- " \fICOMMAND\fR
+Run a command on several named SSH servers at once, 10 at a time unless
+.B \-j
+says otherwise, and print a table with the columns Server, Result, Status, Time
+and Output, one row per server.
+A group is made of the connections that name it in their
+.B groups
+key;
+.B @all
+is every SSH connection.
+A command given as one quoted word is a line for the server's shell.
+Unless the command is known to only read, the interactive shell lists the
+servers and asks first; a script needs
+.B \-\-yes
+for a dangerous one.
+The status is 0 if the command succeeded on every server.
+.TP
 .BR conn " [list [" \fITYPE\fR "] | show [" \fITYPE\fR .] \fINAME\fR " | files] [\-\-json]"
 Show the named connections read from
 .BR connections.conf ;
@@ -326,9 +343,12 @@ Write a starter
 .B test
 Send a tiny request and report the result.
 .TP
-.BR chat " [" \- "] [\fIprompt\fR ...]"
+.BR chat " [" \- "] [" \-\-with " \fItopics\fR] [\fIprompt\fR ...]"
 Print the model's answer to a prompt and any piped input, or start a
 conversation.
+.B \-\-with
+offers logs, services or connections, which are shown and sent only if you
+agree.
 .TP
 .BR provider " [\fIname\fR]"
 Show or set the provider for this session:

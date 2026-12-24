@@ -130,8 +130,20 @@ fn explain_stage(stage: &str, out: &mut String) {
         ));
     }
 
+    // `conn run ... -- COMMAND`: explain the command the servers get.
+    let remote = crate::risk::remote_command(bin, args);
+    if let Some((line, end)) = &remote {
+        for (_, stage) in split_pipeline_stages(line) {
+            out.push_str(&format!("  {}\n", paint("on each server, runs →", YELLOW)));
+            explain_stage(&stage, out);
+        }
+        if *end < args.len() {
+            out.push_str(&format!("  {}\n", paint("with the table here →", YELLOW)));
+        }
+    }
+
     // Describe notable flags and redirections
-    let mut i = 0;
+    let mut i = remote.map_or(0, |(_, end)| end);
     while i < args.len() {
         let a = &args[i];
         // `where size > 1mb` compares; a redirect can only follow a full test.
@@ -210,6 +222,10 @@ fn describe_binary(bin: &str, args: &[String]) -> &'static str {
             "keep the table rows that pass a test"
         }
         "sort-by" => "sort table rows by a column",
+        "conn" if args.first().is_some_and(|a| a == "run") => {
+            "run one command on several SSH servers and collect the results in a table"
+        }
+        "conn" => "IntentShell named connections for SSH and databases",
         "cd" => "change current working directory",
         "pwd" => "print current working directory",
         "cat" => "concatenate and print file contents",

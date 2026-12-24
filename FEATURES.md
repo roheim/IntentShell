@@ -18,6 +18,7 @@ details. For installing and building, start with the [README](README.md).
 | Plain English is detected without the `?` when the first word is not a command. | `show largest folders` |
 | An offline planner covers common tasks (files, disk space, ports, git, processes, archives) with no network. | `? show listening ports` |
 | Ask an AI model a question, with piped input if you like. Replies are text and never run. | `cargo build 2>&1 \| ai chat "why does this fail?"` |
+| Let the model see your logs, services or connections. The exact text is shown first, secrets removed, and only a yes sends it. | `ai chat --with services,logs "what broke?"` |
 | Choose a provider: OpenAI, Anthropic, Gemini, Kimi, DeepSeek, local Ollama, or any OpenAI-compatible server. | `ai setup`, `ai test`, `ai status` |
 
 AI is optional. Without a provider the offline planner is used. A plan runs
@@ -149,6 +150,9 @@ machine, then use the name: `conn add postgres.prod`, `conn list`,
 connections file; it points to a private file, an environment variable or a
 command such as a keychain lookup. With `via = web`, a database is reached
 through your SSH server `web`.
+Run one command on a whole group of servers and filter the results:
+`conn run @web -- uptime | where status != 0`. It lists the servers and asks
+before anything that may change them.
 More: [named connections](docs/src/connections.md).
 
 ## Configuration and logging

@@ -9,6 +9,7 @@ use std::io;
 use std::os::windows::io::{AsHandle, FromRawHandle, RawHandle};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 type Handle = *mut c_void;
 type Bool = i32;
@@ -38,6 +39,7 @@ extern "system" {
     fn SetConsoleCtrlHandler(handler: Option<HandlerRoutine>, add: Bool) -> Bool;
     fn SetConsoleOutputCP(cp: u32) -> Bool;
     fn SetConsoleCP(cp: u32) -> Bool;
+    fn FlushConsoleInputBuffer(h: Handle) -> Bool;
     fn CreatePipe(read: *mut Handle, write: *mut Handle, attrs: *mut c_void, size: Dword) -> Bool;
 }
 
@@ -149,10 +151,36 @@ impl Drop for RawModeGuard {
 
 // ---- signals and processes --------------------------------------------------
 
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
+/// Note Ctrl-C from now on, for a builtin that runs several programs and has
+/// to stop starting them.
+pub fn watch_interrupt() {
+    INTERRUPTED.store(false, Ordering::Relaxed);
+}
+
+/// Was Ctrl-C pressed since `watch_interrupt`?
+pub fn interrupted() -> bool {
+    INTERRUPTED.load(Ordering::Relaxed)
+}
+
+/// End `watch_interrupt`.
+pub fn unwatch_interrupt() {
+    INTERRUPTED.store(false, Ordering::Relaxed);
+}
+
 unsafe extern "system" fn ctrl_handler(event: Dword) -> Bool {
     // Swallow Ctrl-C / Ctrl-Break in the shell itself; the foreground child
     // sharing the console still receives the event and terminates.
+    INTERRUPTED.store(true, Ordering::Relaxed);
     (event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT) as Bool
+}
+
+/// Forget keys that were typed but not read yet.
+pub fn discard_typed_input() {
+    unsafe {
+        FlushConsoleInputBuffer(GetStdHandle(STD_INPUT_HANDLE));
+    }
 }
 
 /// Keep Ctrl-C from terminating the shell.

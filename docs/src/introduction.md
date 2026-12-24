@@ -45,8 +45,9 @@ own interpreter. [Differences from POSIX sh](limitations.md) lists everything
 that matters.
 
 The safety layer informs and records; it does not stop you. A command that you
-type runs as typed. The one place where a confirmation is required is a
-*dangerous* command proposed by the intent bar.
+type runs as typed. Confirmation is required in two places: for a *dangerous*
+command proposed by the intent bar, and for a command that may change other
+machines through [`conn run`](connections.md#one-command-on-many-servers).
 
 ## Where to go next
 

@@ -156,6 +156,12 @@ applies unless a connection variable is set.
 uses the user's connection, else the
 .I ~/.ssh/config
 host, else the system connection.
+An SSH connection can be in
+.BR groups ,
+for
+.B conn run
+(see
+.BR ish\-builtins (7)).
 .PP
 A database section with
 .BI "via = " name
