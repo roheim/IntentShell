@@ -2,11 +2,14 @@ use crate::ast::{
     Command, List, ListOp, MatchArm, Pipeline, Redirect, RedirectKind, Script, SimpleCommand,
     Statement, StmtKind, Word, WordPart,
 };
-use crate::lexer::{tokenize, SpannedToken, Token};
+use crate::lexer::{tokenize_at, SpannedToken, Token};
 
 #[derive(Debug, Clone)]
 pub struct ParseError {
     pub message: String,
+    /// Byte offset in the source of the token at fault. For a block that is
+    /// never closed, that is the word that opens it.
+    pub at: usize,
 }
 
 impl std::fmt::Display for ParseError {
@@ -16,21 +19,30 @@ impl std::fmt::Display for ParseError {
 }
 
 pub fn parse_script(input: &str) -> Result<Script, ParseError> {
+    parse_script_to(input).map(|(script, _)| script)
+}
+
+/// Like [`parse_script`], plus the byte offset where parsing stopped: a `)`
+/// without a `(` ends the script early.
+pub fn parse_script_to(input: &str) -> Result<(Script, usize), ParseError> {
     let trimmed = input.trim_start();
     // Direct intent query: "? ..." or "?\t..."
     if let Some(rest) = trimmed.strip_prefix('?') {
         if rest.is_empty() || rest.starts_with(char::is_whitespace) {
-            return Ok(Script {
+            let script = Script {
                 statements: vec![Statement {
                     kind: StmtKind::Intent(rest.trim().to_string()),
                     background: false,
+                    start: input.len() - trimmed.len(),
                 }],
-            });
+            };
+            return Ok((script, input.len()));
         }
     }
 
-    let tokens = tokenize(input).map_err(|e| ParseError {
+    let tokens = tokenize_at(input).map_err(|(e, at)| ParseError {
         message: e.to_string(),
+        at,
     })?;
     let mut parser = Parser {
         tokens,
@@ -39,7 +51,8 @@ pub fn parse_script(input: &str) -> Result<Script, ParseError> {
         block_stops: Vec::new(),
     };
     let statements = parser.parse_statements(&[])?;
-    Ok(Script { statements })
+    let end = parser.offset();
+    Ok((Script { statements }, end))
 }
 
 struct Parser<'a> {
@@ -53,6 +66,14 @@ impl<'a> Parser<'a> {
     fn is_active_stop(&self, word: &str) -> bool {
         self.block_stops.contains(&word)
     }
+
+    /// Byte offset of the current token, or of the end of the source.
+    fn offset(&self) -> usize {
+        self.tokens
+            .get(self.pos)
+            .map_or(self.source.len(), |t| t.start)
+    }
+
     fn peek(&self) -> Option<&Token> {
         self.tokens.get(self.pos).map(|t| &t.token)
     }
@@ -136,6 +157,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_statement(&mut self) -> Result<Statement, ParseError> {
+        let start = self.offset();
         let kind = if self.peek_word().as_deref() == Some("fn") {
             self.parse_fn()?
         } else {
@@ -160,10 +182,15 @@ impl<'a> Parser<'a> {
         } else {
             false
         };
-        Ok(Statement { kind, background })
+        Ok(Statement {
+            kind,
+            background,
+            start,
+        })
     }
 
     fn parse_if(&mut self) -> Result<StmtKind, ParseError> {
+        let opener = self.offset();
         self.next_tok(); // consume 'if'
         let saved = self.block_stops.clone();
         self.block_stops = vec!["then", "elif", "else", "end", "fi"];
@@ -201,6 +228,7 @@ impl<'a> Parser<'a> {
             _ => {
                 return Err(ParseError {
                     message: "expected 'end' (or 'fi') to close 'if'".to_string(),
+                    at: opener,
                 });
             }
         }
@@ -213,6 +241,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_for(&mut self) -> Result<StmtKind, ParseError> {
+        let opener = self.offset();
         self.next_tok(); // consume 'for'
         let var = match self.next_tok() {
             Some(SpannedToken {
@@ -220,16 +249,19 @@ impl<'a> Parser<'a> {
                 ..
             }) => w.as_literal().ok_or_else(|| ParseError {
                 message: "expected variable name in 'for' loop".to_string(),
+                at: self.offset(),
             })?,
             _ => {
                 return Err(ParseError {
                     message: "expected variable name after 'for'".to_string(),
+                    at: self.offset(),
                 });
             }
         };
         if self.peek_word().as_deref() != Some("in") {
             return Err(ParseError {
                 message: "expected 'in' in 'for' loop".to_string(),
+                at: self.offset(),
             });
         }
         self.next_tok(); // consume 'in'
@@ -253,6 +285,7 @@ impl<'a> Parser<'a> {
             _ => {
                 return Err(ParseError {
                     message: "expected 'end' (or 'done') to close 'for'".to_string(),
+                    at: opener,
                 });
             }
         }
@@ -260,6 +293,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_while(&mut self) -> Result<StmtKind, ParseError> {
+        let opener = self.offset();
         self.next_tok(); // consume 'while'
         let saved = self.block_stops.clone();
         self.block_stops = vec!["do", "end", "done"];
@@ -277,6 +311,7 @@ impl<'a> Parser<'a> {
             _ => {
                 return Err(ParseError {
                     message: "expected 'end' (or 'done') to close 'while'".to_string(),
+                    at: opener,
                 });
             }
         }
@@ -284,6 +319,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_fn(&mut self) -> Result<StmtKind, ParseError> {
+        let opener = self.offset();
         self.next_tok(); // consume 'fn'
         let name = match self.next_tok() {
             Some(SpannedToken {
@@ -291,10 +327,12 @@ impl<'a> Parser<'a> {
                 ..
             }) => w.as_literal().ok_or_else(|| ParseError {
                 message: "expected function name after 'fn'".to_string(),
+                at: self.offset(),
             })?,
             _ => {
                 return Err(ParseError {
                     message: "expected function name after 'fn'".to_string(),
+                    at: self.offset(),
                 });
             }
         };
@@ -329,6 +367,7 @@ impl<'a> Parser<'a> {
             _ => {
                 return Err(ParseError {
                     message: "expected 'end' to close 'fn'".to_string(),
+                    at: opener,
                 });
             }
         }
@@ -336,6 +375,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_match(&mut self) -> Result<StmtKind, ParseError> {
+        let opener = self.offset();
         self.next_tok(); // consume 'match'
         let subject = match self.next_tok() {
             Some(SpannedToken {
@@ -345,6 +385,7 @@ impl<'a> Parser<'a> {
             _ => {
                 return Err(ParseError {
                     message: "expected a word after 'match'".to_string(),
+                    at: self.offset(),
                 });
             }
         };
@@ -386,6 +427,7 @@ impl<'a> Parser<'a> {
                 Some(w) => {
                     return Err(ParseError {
                         message: format!("expected 'PATTERN then' in 'match', found '{w}'"),
+                        at: self.offset(),
                     });
                 }
                 None => break,
@@ -393,6 +435,7 @@ impl<'a> Parser<'a> {
         }
         Err(ParseError {
             message: "expected 'end' to close 'match'".to_string(),
+            at: opener,
         })
     }
 
@@ -420,6 +463,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_try(&mut self) -> Result<StmtKind, ParseError> {
+        let opener = self.offset();
         self.next_tok(); // consume 'try'
         let body = self.parse_statements(&["catch", "end"])?;
         let catch_body = if self.peek_word().as_deref() == Some("catch") {
@@ -431,6 +475,7 @@ impl<'a> Parser<'a> {
         if self.peek_word().as_deref() != Some("end") {
             return Err(ParseError {
                 message: "expected 'end' to close 'try'".to_string(),
+                at: opener,
             });
         }
         self.next_tok();
@@ -516,6 +561,7 @@ impl<'a> Parser<'a> {
         Ok(Command::Block {
             kind: Box::new(kind),
             redirects,
+            start,
             raw: self.source.get(start..end).unwrap_or("").to_string(),
         })
     }
@@ -543,6 +589,7 @@ impl<'a> Parser<'a> {
                 _ => {
                     return Err(ParseError {
                         message: "expected filename after redirection operator".to_string(),
+                        at: self.offset(),
                     });
                 }
             },
@@ -635,6 +682,7 @@ impl<'a> Parser<'a> {
         if assignments.is_empty() && words.is_empty() && redirects.is_empty() {
             return Err(ParseError {
                 message: "expected command".to_string(),
+                at: self.offset(),
             });
         }
 
@@ -649,6 +697,7 @@ impl<'a> Parser<'a> {
             assignments,
             words,
             redirects,
+            start: start_byte,
             raw,
         })
     }

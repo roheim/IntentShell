@@ -114,6 +114,7 @@ ish -c "files --json"         # Execute a command string
 ish script.ish                # Execute an IntentShell script
 ish --explain "rm -rf dist"   # Explain a command without running it
 ish --dry-run "rm *.log"      # Preview impact without touching disk
+ish check deploy.ish          # Find mistakes in a script without running it
 ish --version                 # Show version
 ```
 

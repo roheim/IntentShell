@@ -23,7 +23,8 @@ tell a deliberate design choice from a gap. Everything here is true of version
 ## Not supported
 
 These produce a parse error or "command not found", or are treated as plain
-text:
+text. [`ish check`](language/scripts.md#checking-a-script) finds most of them in a
+script:
 
 - `until`, subshells `( ... )`, brace groups `{ ...; }`, `[[ ... ]]`
 - here-documents (`<<`) and here-strings (`<<<`)

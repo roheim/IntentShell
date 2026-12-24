@@ -61,6 +61,7 @@ More: [the interactive shell](docs/src/repl.md),
 - `try ... catch ... end` for commands that may fail, and `set -e`
 - Integer arithmetic with `$((...))`
 - No word splitting: a value is always one word, even with spaces in it
+- `ish check script.ish` finds mistakes before you run it: unclosed blocks, `bash` habits, tests that are always false, misspelled names
 
 ```ish
 fn count_logs(dir)
