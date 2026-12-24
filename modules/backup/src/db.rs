@@ -100,13 +100,33 @@ impl Db {
             Db::Mongo(n) => {
                 need("mongodump")?;
                 let mut c = Command::new("mongodump");
-                match env.iter().find(|(k, _)| k == "MONGO_URI") {
-                    Some((_, u)) => c.arg(format!("--uri={u}")),
-                    None => c.args(["--db", n]),
-                };
-                c.arg(format!("--archive={}", out.display())).arg("--gzip").arg("--quiet");
+                if let Some((_, u)) = env.iter().find(|(k, _)| k == "MONGO_URI") {
+                    c.arg(format!("--uri={u}"));
+                }
+                c.args(["--db", n])
+                    .arg(format!("--archive={}", out.display()))
+                    .arg("--gzip");
                 apply(&mut c, env);
-                run(&mut c).map_err(|e| format!("{}: {}", self.label(), e))?;
+                let o = c
+                    .stdin(Stdio::null())
+                    .output()
+                    .map_err(|e| format!("mongodump: {e}"))?;
+                let log = String::from_utf8_lossy(&o.stderr);
+                if !o.status.success() {
+                    return Err(format!(
+                        "{} dump failed ({}): {}",
+                        self.label(),
+                        o.status,
+                        last_lines(log.trim(), 5)
+                    ));
+                }
+                // mongodump succeeds with an empty archive for a database that is not there
+                if !log.contains("done dumping") {
+                    return Err(format!(
+                        "{}: nothing was dumped (no such database, or it has no collections)",
+                        self.label()
+                    ));
+                }
                 return nonempty(out);
             }
             Db::Cmd(_, sh) => {

@@ -497,7 +497,7 @@ fn _mdb_pid()
   end
   if test -n "$p" && ! _mdb_valid_pid "$p" then p="" end
   if test -z "$p" && test -z "$MDB_PID" && test "$MDB_SERVICE" != systemd then
-    p=$(ps -A -o pid=,comm=,args= 2>/dev/null | awk -v conf="$MDB_CONF" '$2 ~ /(^|\/)mongod$/ { if (index($0, conf) > 0) { print $1; found = 1; exit } if (!first) first = $1 } END { if (!found && first) print first }')
+    p=$(ps -A -o pid=,args= 2>/dev/null | awk -v conf="$MDB_CONF" '$2 ~ /(^|\/)mongod$/ { if (index($0, conf) > 0) { print $1; found = 1; exit } if (!first && $0 !~ / (--config|-f)[ =]/) first = $1 } END { if (!found && first) print first }')
   end
   echo "$p"
 end
@@ -548,7 +548,37 @@ fn _mdb_start_cmd()
     x=""
     if test -z "$(_mdb_conf_get systemLog.path)" then x="$x --logpath '$(_mdb_log_path)'" end
     if test -n "$MDB_PID" then x="$x --pidfilepath '$MDB_PID'" end
-    echo "'$MDB_BIN' --config '$MDB_CONF' --fork$x"
+    if test "$MDB_OS" = Darwin then
+      # mongod refuses --fork on macOS
+      echo "( nohup '$MDB_BIN' --config '$MDB_CONF'$x >/dev/null 2>&1 </dev/null & )"
+    else
+      echo "'$MDB_BIN' --config '$MDB_CONF' --fork$x"
+    end
+  end
+end
+
+# Start, stop and restart act on this machine's mongod, so refuse when the
+# connection settings point at a different server.
+fn _mdb_target_ok()
+  h=$MDB_HOST
+  p=$MDB_PORT
+  if test -n "$MDB_URI" then
+    # through the environment: the URI may hold a password
+    export _MDB_TARGET="$MDB_URI"
+    hp=$(sh -c 'a=${_MDB_TARGET#*://}; a=${a%%/*}; a=${a%%\?*}; printf %s "${a##*@}"')
+    unset _MDB_TARGET
+    h=$(sh -c 'printf %s "${1%:*}"' _ "$hp")
+    p=$(sh -c 'case $1 in *:*) printf %s "${1##*:}" ;; *) printf 27017 ;; esac' _ "$hp")
+  end
+  if test -n "$h" && test "$h" != localhost && test "$h" != 127.0.0.1 && test "$h" != "::1" && test "$h" != "[::1]" then
+    _mdb_err "service control only acts on the server of this machine, not $h"
+    return 1
+  end
+  port=$(_mdb_conf_get net.port)
+  if test -z "$port" then port=27017 end
+  if test -n "$p" && test "$p" != "$port" then
+    _mdb_err "the server here listens on port $port, not $p; set MDB_CONF to the configuration file of that server, or unset the port"
+    return 1
   end
 end
 
@@ -619,6 +649,7 @@ fn _mdb_cmd_start(a1, a2)
   for a in $1 $2 do
     if test "$a" = --dry-run then dry=1 end
   end
+  if ! _mdb_target_ok then return 1 end
   if ! _mdb_preflight then return 1 end
   if test -n "$(_mdb_pid)" then
     echo "mdb: mongod is already running (pid $(_mdb_pid))"
@@ -654,6 +685,7 @@ fn _mdb_cmd_stop(a1, a2)
     end
   end
   if ! _mdb_need_bin then return 1 end
+  if ! _mdb_target_ok then return 1 end
   pid=$(_mdb_pid)
   if test -z "$pid" then
     echo "mdb: mongod is not running"
@@ -680,6 +712,7 @@ fn _mdb_cmd_restart(a1, a2)
     elif test -n "$a" then _mdb_err "unknown option: $a"; return 1
     end
   end
+  if ! _mdb_target_ok then return 1 end
   if ! _mdb_preflight then return 1 end
   pid=$(_mdb_pid)
   if test -z "$pid" then

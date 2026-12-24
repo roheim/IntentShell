@@ -187,5 +187,7 @@ fn connect_and_known_hosts_call_the_tools() {
     assert!(out.contains("unknown command 'bogus'"), "{out}");
     let log = e.log();
     assert!(log.contains("ssh web uptime"), "{log}");
-    assert!(log.contains("keygen -R web.example.com"), "{log}");
+    let known = e.root.join("ssh").join("known_hosts");
+    let want = format!("keygen -R web.example.com -f {}", known.display());
+    assert!(log.contains(&want), "{log}");
 }

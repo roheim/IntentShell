@@ -493,11 +493,26 @@ fn cmd_discard(g: &Gx, a: &[String]) -> i32 {
         pr!("would discard changes in: {}", a.join(" "));
         return 0;
     }
-    let id = backup(g, "discard");
-    for f in a {
-        run(&["checkout", "HEAD", "--", f]);
+    if !has_commits() {
+        err("there are no commits yet, so there is nothing to go back to");
+        return 1;
     }
-    pr!("gx: discarded (backup {id}; get it back with: gx restore {id})");
+    let id = backup(g, "discard");
+    let failed = a
+        .iter()
+        .filter(|f| run(&["checkout", "HEAD", "--", f]) != 0)
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    if failed.len() < a.len() {
+        pr!("gx: discarded (backup {id}; get it back with: gx restore {id})");
+    }
+    if !failed.is_empty() {
+        err(&format!(
+            "not discarded (no committed version to go back to): {}",
+            failed.join(" ")
+        ));
+        return 1;
+    }
     0
 }
 

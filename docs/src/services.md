@@ -35,7 +35,8 @@ Output works in pipelines (`svc failed --json | jq ...`).
   Logs come from `journalctl -u`.
 * **launchd**: `NAME` may be a unique part of the label (`svc restart nginx`).
   The domain is `gui/<uid>`, or `system` with `--system`. A job counts as
-  failed when it has no PID and a non-zero last exit status. Logs come from
+  failed when it has no PID and a non-zero last exit status, other than a TERM
+  or KILL signal (a normal stop, or macOS ending an idle job). Logs come from
   `log show` / `log stream` filtered on the process named like the last part
   of the label, so they are a best guess for jobs that run another binary.
 * Changing system services usually needs root, so run `sudo ish -c 'svc restart nginx'`

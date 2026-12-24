@@ -58,6 +58,10 @@ $ redis --json clients | jq .
 
 ## Service control
 
+A systemd or Homebrew service is only started, stopped or restarted when the
+command targets the local server on the port in that service's `redis.conf`
+(or `REDIS_CONFIG`); for any other target, set `REDIS_SERVICE_CMD`.
+
 `redis service` picks the first manager that applies: a command given in
 `REDIS_SERVICE_CMD` (it runs as `CMD ACTION`), a systemd unit (`redis-server`,
 `redis` or `valkey`), Homebrew (`brew services`), or else the programs

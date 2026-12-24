@@ -29,7 +29,8 @@ $ backup add shop --db postgres:shop --db sqlite:/var/lib/app/app.db \
 ```
 
 Database specs: `sqlite:/abs/file.db`, `postgres:NAME`, `mysql:NAME`,
-`mongo:NAME` (set `MONGO_URI` with `--env` to use a connection string), and
+`mongo:NAME` (set `MONGO_URI` with `--env` to use a connection string; a dump
+that contains no collections fails), and
 `cmd:LABEL=COMMAND` for anything else: the standard output of COMMAND is the dump.
 
 Jobs are plain text files in `$INTENTSHELL_HOME/backup/jobs/NAME.job`, created

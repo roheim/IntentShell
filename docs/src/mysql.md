@@ -34,6 +34,10 @@ Starting and stopping the server and editing `my.cnf` need privileges. When you
 are not root the module runs those steps through `sudo -n`; set `MYDB_SUDO=0` to
 never do that. Everything that only reads runs as you.
 
+Starting, stopping and restarting act on the server that the service of this
+machine manages. They are refused when the host is remote or the port differs
+from the one in its configuration file.
+
 ## Connecting, and credentials
 
 By default the `mysql` client reads `~/.my.cnf` and the system configuration, so

@@ -681,6 +681,43 @@ fn manager_name(m: &Manager) -> String {
     }
 }
 
+/// The port in a redis.conf, or Redis's own default.
+fn conf_port(text: &str) -> u16 {
+    text.lines()
+        .filter_map(|l| l.trim().strip_prefix("port "))
+        .filter_map(|p| p.trim().parse().ok())
+        .next_back()
+        .unwrap_or(6379)
+}
+
+/// A system service manages one server on this machine, so it must not be
+/// started or stopped when the command is aimed at a different one.
+fn check_target(o: &Opts, m: &Manager) -> Result<(), String> {
+    let confs: &[&str] = match m {
+        Manager::Systemd(_) => &["/etc/redis/redis.conf", "/etc/redis.conf"],
+        Manager::Brew => &["/opt/homebrew/etc/redis.conf", "/usr/local/etc/redis.conf"],
+        _ => return Ok(()),
+    };
+    let own = std::env::var("REDIS_CONFIG").ok();
+    let managed = own
+        .iter()
+        .map(String::as_str)
+        .chain(confs.iter().copied())
+        .find_map(|p| std::fs::read_to_string(p).ok())
+        .map(|t| conf_port(&t))
+        .unwrap_or(6379);
+    let local = matches!(o.host.as_str(), "127.0.0.1" | "::1" | "localhost");
+    if local && o.port == managed {
+        return Ok(());
+    }
+    Err(format!(
+        "{} manages the local server on port {managed}, not {}:{}; set REDIS_SERVICE_CMD to control that one",
+        manager_name(m),
+        o.host,
+        o.port
+    ))
+}
+
 fn run_visible(prog: &str, args: &[&str]) -> Result<(), String> {
     let st = Command::new(prog)
         .args(args)
@@ -728,6 +765,7 @@ fn cmd_service(o: &Opts, a: &[String]) -> Result<Report, String> {
             ("address".into(), format!("{}:{}", o.host, o.port)),
         ]));
     }
+    check_target(o, &m)?;
     let direct_stop = |o: &Opts| -> Result<(), String> {
         let mut c = Conn::open(o)?;
         c.send_only(&["SHUTDOWN"])
@@ -966,6 +1004,19 @@ mod tests {
         assert_eq!(fmt_time(1_700_000_000), "2023-11-14 22:13:20");
         assert_eq!(fmt_ms(12345), "12.345");
         assert_eq!(fmt_bytes(1536), "1.50K");
+    }
+
+    #[test]
+    fn service_manager_only_acts_on_its_own_server() {
+        assert_eq!(conf_port("# port 1\nport 7000\n"), 7000);
+        assert_eq!(conf_port("bind 127.0.0.1\n"), 6379);
+        let mut o = default_opts().unwrap();
+        o.host = "db.example".into();
+        assert!(check_target(&o, &Manager::Brew).is_err());
+        assert!(check_target(&o, &Manager::Direct).is_ok());
+        o.host = "127.0.0.1".into();
+        o.port = 1;
+        assert!(check_target(&o, &Manager::Systemd("redis".into())).is_err());
     }
 
     #[test]

@@ -89,7 +89,9 @@ fn parse_launchd(text: &str) -> Vec<Service> {
         let Ok(code) = status.parse::<i32>() else { continue };
         let (active, sub) = if pid != "-" {
             ("active", "running")
-        } else if code != 0 {
+        } else if code != 0 && code != -9 && code != -15 {
+            // launchd reports a signal as a negative status. TERM is a normal
+            // stop, and macOS ends idle jobs with KILL all the time.
             ("failed", "failed")
         } else {
             ("inactive", "idle")
@@ -533,6 +535,8 @@ mod tests {
         assert_eq!(v.len(), 3);
         assert!(v[0].running() && !v[1].failed() && v[2].failed());
         assert_eq!(v[2].description, "last exit status 78");
+        let v = parse_launchd("-\t-9\tcom.d.idle\n-\t-15\tcom.e.stopped\n-\t-11\tcom.f.crash\n");
+        assert!(!v[0].failed() && !v[1].failed() && v[2].failed());
     }
 
     #[test]

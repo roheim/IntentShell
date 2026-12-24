@@ -10,6 +10,7 @@
 //! template, which Docker and Podman both support, so the output is parsed
 //! the same way for either engine.
 
+use std::io::IsTerminal;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -554,7 +555,9 @@ fn cmd_sh(e: &Engine, args: &[String]) -> Result<i32, String> {
     let Some(name) = args.first() else {
         return Err("usage: dk sh NAME [COMMAND...]".into());
     };
-    let mut a: Vec<&str> = vec!["exec", "-it", name];
+    // A TTY only when there is one, so `dk sh NAME COMMAND` works in scripts.
+    let tty = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    let mut a: Vec<&str> = vec!["exec", if tty { "-it" } else { "-i" }, name];
     if args.len() > 1 {
         a.extend(args[1..].iter().map(String::as_str));
     } else {

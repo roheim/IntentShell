@@ -530,7 +530,12 @@ fn start_stop_restart_status_cycle() {
     let (out, rc) = rig.run("mdb start --dry-run");
     assert_eq!(rc, 0, "{out}");
     assert!(
-        out.contains("would run:") && out.contains("--fork"),
+        out.contains("would run:")
+            && out.contains(if cfg!(target_os = "macos") {
+                "nohup "
+            } else {
+                "--fork"
+            }),
         "{out}"
     );
     assert!(
@@ -569,6 +574,33 @@ fn start_stop_restart_status_cycle() {
     assert!(out.contains("mongod stopped"), "{out}");
     let (out, _) = rig.run("mdb stop");
     assert!(out.contains("not running"), "{out}");
+}
+
+#[test]
+fn service_commands_stay_on_the_server_they_are_aimed_at() {
+    let rig = Rig::new("target");
+    for (var, value) in [
+        ("MDB_PORT", "27999"),
+        ("MDB_HOST", "db.example"),
+        ("MDB_URI", "mongodb://u:p%40x@db.example:27017/admin"),
+        ("MDB_URI", "mongodb://127.0.0.1:27999"),
+    ] {
+        for cmd in ["mdb start", "mdb stop", "mdb restart"] {
+            let (out, rc) = rig.run_with(cmd, "", &[(var, value)]);
+            assert_eq!(rc, 1, "{var}={value} {cmd}: {out}");
+            assert!(
+                out.contains("server") && !out.contains("p%40x"),
+                "{var}={value} {cmd}: {out}"
+            );
+        }
+    }
+    assert!(!rig.dir.join("mongod.pid").exists(), "a server was started");
+    let (out, rc) = rig.run_with(
+        "mdb start --dry-run",
+        "",
+        &[("MDB_URI", "mongodb://u:pw@localhost/admin")],
+    );
+    assert_eq!(rc, 0, "{out}");
 }
 
 #[test]

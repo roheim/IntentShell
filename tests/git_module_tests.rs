@@ -219,6 +219,21 @@ fn undo_and_restore_bring_work_back() {
 }
 
 #[test]
+fn discard_does_not_claim_to_discard_what_it_cannot() {
+    need_git!();
+    let r = Rig::new("discardnew");
+    r.seed();
+    r.write("new.txt", "mine\n");
+    let (out, code) = r.gx("gx discard new.txt");
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("not discarded") && !out.contains("gx: discarded"),
+        "{out}"
+    );
+    assert_eq!(r.read("new.txt"), "mine\n");
+}
+
+#[test]
 fn lost_commits_can_be_recovered() {
     need_git!();
     let r = Rig::new("lost");
