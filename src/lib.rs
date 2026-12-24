@@ -6,6 +6,7 @@ pub mod ansi;
 pub mod arith;
 pub mod ast;
 pub mod builtins;
+pub mod check;
 pub mod complete;
 pub mod connections;
 pub mod connections_import;

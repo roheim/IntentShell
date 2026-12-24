@@ -12,7 +12,7 @@ All packages install the man pages too (see [Man pages](man-pages.md)).
 | Arch Linux, Manjaro, EndeavourOS | [pacman package](#arch-linux-pacman) |
 | Windows 10/11 | [Zip with installer](#windows) (native) or WSL2 with a Linux package |
 | Anything else with Rust | [From source](building.md), or the `start-*.sh` launchers |
-| Bundled modules (nginx, git, the databases, Docker, SSH, ...) | [Module packages](#module-packages) |
+| Bundled modules (nginx, git, the databases, Docker, Kubernetes, SSH, ...) | [Module packages](#module-packages) |
 
 The packages are built by the scripts in this repository (`build.sh`,
 `packaging/rpm/build-rpm.sh`, `packaging/deb/build-deb.sh`,

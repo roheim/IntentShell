@@ -7,6 +7,8 @@ pub struct Script {
 pub struct Statement {
     pub kind: StmtKind,
     pub background: bool,
+    /// Byte offset in the parsed source.
+    pub start: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -82,6 +84,8 @@ pub enum Command {
     Block {
         kind: Box<StmtKind>,
         redirects: Vec<Redirect>,
+        /// Byte offset in the parsed source.
+        start: usize,
         raw: String,
     },
 }
@@ -91,6 +95,8 @@ pub struct SimpleCommand {
     pub assignments: Vec<(String, Word)>,
     pub words: Vec<Word>,
     pub redirects: Vec<Redirect>,
+    /// Byte offset in the parsed source.
+    pub start: usize,
     pub raw: String,
 }
 
