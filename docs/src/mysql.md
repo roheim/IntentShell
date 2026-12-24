@@ -143,8 +143,8 @@ reported as "could not check" or an error while the rest still works.
 
 ## Limits
 
-- Native modules do not register hooks or `info` providers (yet), so unlike the
-  `mongodb` module this one fires no `mydb:` events and has no `info mysql`;
+- Unlike the `mongodb` module, this one fires no `mydb:` events and has no
+  `info mysql`;
   `mydb status --json` serves scripts.
 - `mydb config set` edits one file; it does not follow `!include` directives and
   does not run `SET GLOBAL` or `SET PERSIST`.

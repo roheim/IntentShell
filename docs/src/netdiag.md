@@ -11,7 +11,8 @@ modules/netdiag/build.sh          # builds modules/netdiag/module.bin
 module load netdiag               # or: module enable netdiag
 ```
 
-The binary is not committed. See [Native (binary) modules](modules.md#native-binary-modules)
+The binary is not committed. It is also packaged as `ish-module-netdiag`
+(`./build.sh modules`), see [Module packages](install.md#module-packages). See [Native (binary) modules](modules.md#native-binary-modules)
 for how the shell finds and runs it.
 
 ## Commands

@@ -1,5 +1,5 @@
 .\" IntentShell manual page: modules, hooks and system info.
-.TH ISH-MODULES 7 "2026-12-22" "IntentShell 0.5.0" "Miscellaneous Information Manual"
+.TH ISH-MODULES 7 "2026-12-24" "IntentShell 0.5.0" "Miscellaneous Information Manual"
 .SH NAME
 ish-modules \- modules, hooks and system information in IntentShell
 .SH DESCRIPTION
@@ -7,21 +7,20 @@ Three builtins extend the shell without changing its source.
 .BR module
 loads modules, which are
 .B ish
-scripts.
+scripts or native programs.
 .BR hook
 attaches commands to events the shell fires.
 .BR info
 reads system facts such as CPU, memory and uptime, from built-in providers and
 from providers that modules register.
 .SH MODULES
-A module is an ordinary
+A script module is an ordinary
 .B ish
 script, either
 .IR NAME .ish
 or
 .IR NAME /module.ish ,
-found in
-in the first of these directories that has the name, so per-user modules
+found in the first of these directories that has the name, so per-user modules
 shadow system-wide ones:
 .TP
 Linux
@@ -92,7 +91,7 @@ It is not sandboxed.
 The design limits the exposure:
 modules are interpreted
 .B ish
-scripts, never native libraries;
+scripts or separate programs, never libraries loaded into the shell;
 nothing is downloaded;
 names resolve only inside the module directories, never in the current
 directory (an explicit path is required for a file elsewhere);
@@ -101,8 +100,56 @@ names may contain only letters, digits and
 .BR \- _ . ;
 and on Unix a module file writable by group or others is refused at startup and
 warned about when loaded by hand.
-Commands a module runs still pass through automatic snapshots and risk
-assessment.
+Commands a script module runs still pass through automatic snapshots and risk
+assessment; what a native module does inside its own process does not.
+.SH NATIVE MODULES
+A native module is an executable,
+.IR NAME /module.bin
+.RI ( module.bin.exe
+on Windows) or
+.BI ish\-module\- NAME
+in a module directory.
+It wins over a script of the same name.
+.B module load
+runs it with
+.B \-\-ish\-manifest
+and reads
+.BR description: ", " version: ", " command: ", " hook: ", " info: ", " env:
+and
+.B connection:
+lines.
+Each command runs the program as a separate process, so it works in pipelines
+and redirections.
+.PP
+The bundled modules are all native.
+Their commands are
+.B apache
+(Apache HTTPD),
+.B backup
+(restore\-tested backups),
+.B dk
+(Docker and Podman),
+.B gx
+(git),
+.BR math " and " calc ,
+.B mdb
+(MongoDB),
+.B mydb
+(MySQL and MariaDB),
+.B netdiag
+(DNS, ports, TLS),
+.B ngx
+(NGINX),
+.B pgdb
+(PostgreSQL),
+.BR redis ,
+.B svc
+(systemd and launchd) and
+.B sshx
+(SSH).
+Run
+.BI "COMMAND" " help"
+for each one's usage.
 .SH HOOKS
 A hook is a function or command run with the event's arguments as
 .BR $1 ,

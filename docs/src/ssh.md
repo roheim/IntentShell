@@ -18,6 +18,9 @@ $ module enable ssh
 $ sshx help
 ```
 
+It is also packaged as `ish-module-ssh` (`./build.sh modules`), see
+[Module packages](install.md#module-packages).
+
 ## Hosts
 
 | Command | What it does |
@@ -65,5 +68,5 @@ the background.
 
 `SSHX_DIR` (default `~/.ssh`), `SSHX_SSH`, `SSHX_KEYGEN`, `SSHX_COPY_ID`
 (replace the programs), `INTENTSHELL_HOME`. Tests use fake `ssh` scripts
-(`tests/ssh_module_tests.rs`). Native modules do not register hooks yet, so
-`sshx` fires no events.
+(`tests/ssh_module_tests.rs`). The module
+registers no hooks and fires no events.

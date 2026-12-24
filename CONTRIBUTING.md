@@ -17,7 +17,7 @@ Read `docs/src/development.md` and `AGENTS.md` for the architecture. A few rules
 - The only dependencies are `libc`, `serde` and `serde_json`. Extend existing
   modules rather than adding crates.
 - Platform-specific code lives in `src/sys`. Builtin output goes through `ioctx`.
-- New builtins must be registered in `all_builtins()`.
+- New builtins must be added to `BUILTINS` in `src/builtins.rs`.
 - Modules that need new core hooks add them; existing hooks never change.
 - Update `README.md` and `docs/` for user-facing changes (`docs/check-docs.sh`
   checks docs against the code).

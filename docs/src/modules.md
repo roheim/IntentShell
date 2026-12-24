@@ -2,7 +2,8 @@
 
 Three builtins let you extend `ish` without changing its source:
 
-- `module` installs and loads **modules**, which are `ish` scripts.
+- `module` installs and loads **modules**, which are `ish` scripts or
+  [native programs](#native-binary-modules).
 - `hook` attaches commands to **events** the shell fires: before each prompt,
   after `cd`, and so on.
 - `info` reads **system facts** (CPU, memory, load, uptime, processes, disk, OS)
@@ -13,7 +14,7 @@ publish its own `info` provider.
 
 ## Modules
 
-A module is an ordinary `ish` script, stored as either a single file or a
+A script module is an ordinary `ish` script, stored as either a single file or a
 directory with a `module.ish` in it, so it can ship other files:
 
 ```text
@@ -96,9 +97,10 @@ A module is **code that runs inside your shell with your privileges**, exactly
 like `~/.ishrc`. Install only modules you would be willing to put in your rc
 file. The design keeps the trust surface small:
 
-- Modules are `ish` scripts, evaluated by the same interpreter as everything
-  else. There is **no native plugin loading** (no `dlopen`, no shared
-  libraries), so a module cannot run anything the shell language could not.
+- Script modules are evaluated by the same interpreter as everything else.
+  [Native modules](#native-binary-modules) are separate programs. There is **no
+  native plugin loading** (no `dlopen`, no shared libraries), so no module code
+  runs inside the shell process except as `ish` script.
 - **No fetching.** `ish` never downloads a module. You copy files into the
   module directory yourself.
 - **No implicit search of the current directory.** Names resolve only inside
@@ -112,12 +114,13 @@ file. The design keeps the trust surface small:
   could change what runs.
 - Module names are limited to letters, digits, `-`, `_` and `.`, so a name can
   not climb out of the module directory.
-- Commands a module runs go through the normal executor, so automatic
-  snapshots, `undo` and the usual risk assessment still apply.
+- Commands a script module runs go through the normal executor, so automatic
+  snapshots, `undo` and the usual risk assessment still apply. What a native
+  module does inside its own process is not snapshotted.
 
-This is a convention, not a sandbox: a module can do anything a script can. If
-you do not trust a module's author, read it first (`module info NAME` shows the
-file).
+This is a convention, not a sandbox: a module can do anything you can. If you do
+not trust a module's author, read it first (`module info NAME` shows the file);
+for a native module, read its source and build it yourself.
 
 ## Hooks
 
@@ -288,8 +291,9 @@ until you `unset PROMPT_EXTRA`).
 
 ## Writing a module that does real work
 
-The bundled `nginx`, `apache`, `git`, `mongodb` and `math` modules show the pattern. The `git` module keeps its diff scanning and tables in `gx.sh`, and `math` its arithmetic in `math.awk`, for the same reason. What
-they learned the hard way, for the next author:
+The bundled `nginx`, `apache` and `mongodb` modules each carry an `ish` script
+inside a native program. What they learned the hard way, for the next author of
+a script module:
 
 - Ship helper files next to `module.ish` and copy `$MODULE_DIR` into a variable
   while the module loads (`DIR="$MODULE_DIR"`); it is unset afterwards. The
@@ -346,12 +350,30 @@ name).
 connections. The binary's own path is also run as given, which is how hooks and info providers call it, and
 `ISH_MODULE_BIN` holds that path.
 
-### Bundled native modules
+### Bundled modules
 
-The bundled modules are all native: `math`, `git`, `nginx`, `apache`, `mongodb`, `postgres`,
-`mysql`, `docker`, `ssh`, `backup`, `netdiag`, `redis` and `services`. Most are a directory under `modules/` with `main.rs`, the Rust source,
-built as `[[bin]] name = "ish-module-NAME"` in the root `Cargo.toml`. `modules/dbcommon/lib.rs` is
-shared code that the two database modules include with `#[path]`.
+The bundled modules are all native. Each has its own page.
+
+| Module | Command | What it manages |
+|---|---|---|
+| [`apache`](apache.md) | `apache` | Apache HTTPD 2.4 |
+| [`backup`](backup.md) | `backup` | scheduled, restore-tested backups |
+| [`docker`](docker.md) | `dk` | Docker and Podman |
+| [`git`](git.md) | `gx` | local git repositories |
+| [`math`](math.md) | `math`, `calc` | calculator and maths toolbox |
+| [`mongodb`](mongodb.md) | `mdb` | MongoDB |
+| [`mysql`](mysql.md) | `mydb` | MySQL and MariaDB |
+| [`netdiag`](netdiag.md) | `netdiag` | DNS, ports and TLS certificates |
+| [`nginx`](nginx.md) | `ngx` | NGINX |
+| [`postgres`](postgres.md) | `pgdb` | PostgreSQL |
+| [`redis`](redis.md) | `redis` | Redis and Valkey |
+| [`services`](services.md) | `svc` | systemd and launchd services |
+| [`ssh`](ssh.md) | `sshx` | SSH hosts, keys and tunnels |
+
+Most are a directory under `modules/` with `main.rs`, the Rust source, built as
+`[[bin]] name = "ish-module-NAME"` in the root `Cargo.toml`.
+`modules/dbcommon/lib.rs` is shared code that the two database modules include
+with `#[path]`.
 
 `backup`, `netdiag`, `redis` and `services` are standalone crates instead (`modules/NAME/Cargo.toml`
 with `src/main.rs`, not part of the shell's build). The module packager builds them itself.

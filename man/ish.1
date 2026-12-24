@@ -1,8 +1,8 @@
 .\" IntentShell manual page. Written in man(7) macros so that it renders with
 .\" groff (Linux) and mandoc (macOS, BSD) alike.
-.TH ISH 1 "2026-12-22" "IntentShell 0.5.0" "User Commands"
+.TH ISH 1 "2026-12-24" "IntentShell 0.5.0" "User Commands"
 .SH NAME
-ish \- intent-aware, snapshot-safe shell for macOS and Linux
+ish \- intent-aware, snapshot-safe shell for macOS, Linux and Windows
 .SH SYNOPSIS
 .B ish
 .br
@@ -58,6 +58,12 @@ structured table commands (\c
 that also emit JSON; and
 .IP \(bu 3
 a line editor with syntax highlighting, history suggestions and completion.
+.PP
+It can be extended with modules (see
+.BR ish\-modules (7)),
+keeps named SSH and database connections (see
+.BR ish\-config (5))
+and logs each user's commands.
 .PP
 .B ish
 is not a POSIX
@@ -200,6 +206,9 @@ command, a script, piped input, or the interactive shell,
 .B ish
 runs, in this order, those of the following files that exist:
 .TP
+.I /etc/ish/config.intentshell
+System\-wide.
+.TP
 .I $HOME/.intentshellrc
 .TP
 .I $INTENTSHELL_HOME/config.intentshell
@@ -272,6 +281,15 @@ See
 .BR OPENAI_API_KEY ", " ANTHROPIC_API_KEY ", " OLLAMA_HOST
 Enable the corresponding language-model provider.
 .TP
+.B INTENTSHELL_LOG
+Set to
+.BR off ,
+.BR 0 ,
+.B false
+or
+.B no
+to turn off the activity log.
+.TP
 .B NO_COLOR
 If set, colors are disabled.
 .SH EXIT STATUS
@@ -312,6 +330,17 @@ Snapshot store:
 holds file contents named by SHA-256, and
 .I tx/
 holds one JSON record per transaction.
+.TP
+.I ~/.intentshell/logs/ish.log
+Activity log, rotated by
+.BR logrotate (8)
+if it is installed.
+Secrets are redacted on a best\-effort basis.
+.TP
+.I ~/.intentshell/connections.conf
+.TQ
+.I /etc/ish/connections.conf
+Named connections.
 .TP
 .I ~/.intentshell/config.intentshell
 .TQ

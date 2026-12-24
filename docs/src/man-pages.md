@@ -1,8 +1,8 @@
 # Man pages
 
 IntentShell ships eight manual pages. They contain the same material as this
-book, in the form `man` expects, and are installed by the RPM and DEB packages
-and included in the macOS tarball.
+book, in the form `man` expects, and are installed by the RPM, DEB and
+Arch packages and included in the macOS tarball.
 
 | Page | Contents |
 |---|---|

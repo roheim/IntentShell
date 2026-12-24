@@ -128,7 +128,8 @@ runs as an unprivileged user in the container. Override the image with
 ## Module packages
 
 Every directory under `modules/` is packaged on its own as `ish-module-<name>`
-(deb, noarch rpm, Arch, and a macOS tarball or `.pkg`). They depend on
+(deb, rpm, Arch, and a macOS tarball or `.pkg`; per CPU architecture for native
+modules, which all the bundled ones are). They depend on
 `intentshell`, install into the system module directory (`/usr/lib/ish/modules`
 on Linux, `/usr/local/share/ish/modules` on macOS) and do not enable the module.
 
@@ -149,7 +150,7 @@ The repository's workflows are in `.github/workflows/`:
 
 | Workflow | When | What |
 |---|---|---|
-| `ci.yml` | push to `master`, pull requests | `cargo build --release --locked` and `cargo test --locked` on Ubuntu, macOS and Windows, a Windows smoke test, a Windows zip artifact, and an advisory lint job (`cargo clippy -D warnings`, `cargo fmt --check`) |
+| `ci.yml` | push to `master`, pull requests | `cargo build --release --locked` and `cargo test --locked` on Ubuntu, macOS and Windows, the standalone module crates tested and every module packaged (Ubuntu and macOS), a Windows smoke test, a Windows zip artifact, and an advisory lint job (`cargo clippy -D warnings`, `cargo fmt --check`) |
 | `codeql.yml` | push, pull requests, weekly | CodeQL code scanning |
 | `docs.yml` | changes to `docs/` or `man/` | runs `docs/check-docs.sh`, builds the book and deploys it to GitHub Pages from `master` |
 | `release.yml` | a pushed `v*` tag, or manually | builds Linux and macOS tarballs, the Windows zip and the `.deb`, writes `SHA256SUMS` and attaches everything to the GitHub release |

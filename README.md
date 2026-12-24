@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/roheim/IntentShell/actions/workflows/ci.yml/badge.svg)](https://github.com/roheim/IntentShell/actions/workflows/ci.yml) [![License: GPL-2.0](https://img.shields.io/badge/license-GPL--2.0-blue.svg)](LICENSE)
 
-**An intent-aware, snapshot-safe, AI-native shell for macOS and Linux — written in Rust.**
+**An intent-aware, snapshot-safe, AI-native shell for macOS, Linux and Windows, written in Rust.**
 
 IntentShell combines seamless POSIX/Unix command passthrough with a built-in safety and intent layer: natural-language planning, offline command explanation, dry-run impact previews, automatic content-addressed undo snapshots, structured tables with JSON output, and a responsive interactive REPL.
 
@@ -24,7 +24,7 @@ IntentShell combines seamless POSIX/Unix command passthrough with a built-in saf
   - Previews exact files, counts, byte totals, overwrites, and permission changes for `rm`, `mv`, `cp`, `chmod`, `touch`, `mkdir`, `truncate`, and `>`/`>>` redirections without touching disk.
 
 - **Transactional Undo & Content-Addressed Snapshots (`snap`, `undo`, `tx`)**
-  - Automatically snapshots targeted files before mutating commands (`rm`, `mv`, `cp`, `chmod`, `truncate`, `>`/`>>`) in `~/.intentshell/store/` using SHA-256 deduplicated blobs.
+  - Automatically snapshots targeted files before mutating commands (`rm`, `mv`, `cp`, `chmod`, `touch`, `mkdir`, `truncate`, `>`/`>>`) in `~/.intentshell/store/` using SHA-256 deduplicated blobs.
   - Run `undo` to roll back the latest transaction (or `undo <tx-id>` for a specific one).
   - Create manual directory checkpoints with `snap save "before refactor"`, inspect with `snap list`, and restore with `snap restore <id>`.
 
@@ -44,7 +44,7 @@ IntentShell combines seamless POSIX/Unix command passthrough with a built-in saf
   - Themes recolor the prompt, syntax highlighting, risk labels, explain output and tables; `NO_COLOR` still disables everything. Uses 24-bit color when `COLORTERM=truecolor`, else the 256-color palette.
 
 - **Modules, Hooks and System Info (`module`, `hook`, `info`)**
-  - Modules are plain `ish` scripts kept in `~/.local/share/ish/modules/` (macOS also `~/Library/Application Support/ish/modules/`, Windows `%LOCALAPPDATA%\ish\modules\`) or system-wide in `/usr/local/share/ish/modules/` (`%ProgramFiles%\ish\modules\`): `module new NAME`, `module load NAME`, `module enable NAME` (load at startup), `module unload NAME`. They run with your privileges like `~/.ishrc`; nothing is downloaded, nothing loads unless enabled, per user (`module enable`, `module load` in your rc) or system-wide (`/etc/ish/modules.enabled`, `/etc/ish/config.intentshell`). See the safety notes in the docs.
+  - Modules are `ish` scripts or native programs (run as a separate process, never loaded into the shell), kept in `~/.local/share/ish/modules/` (macOS also `~/Library/Application Support/ish/modules/`, Windows `%LOCALAPPDATA%\ish\modules\`) or system-wide in `/usr/local/share/ish/modules/` (`%ProgramFiles%\ish\modules\`): `module new NAME`, `module load NAME`, `module enable NAME` (load at startup), `module unload NAME`. They run with your privileges like `~/.ishrc`; nothing is downloaded, nothing loads unless enabled, per user (`module enable`, `module load` in your rc) or system-wide (`/etc/ish/modules.enabled`, `/etc/ish/config.intentshell`). See the safety notes in the docs.
   - A bundled `nginx` module (`modules/nginx/`, copy it into a module directory) manages NGINX: `ngx start|stop|restart|status|health`, `ngx add|edit|rm|enable|disable DOMAIN` from static/proxy/redirect/load-balancer templates, Let's Encrypt via certbot, per-domain log summaries, a security audit, rate limiting and IP blocking. Every change is tested with `nginx -t` and rolled back on failure; `--dry-run` previews it. See `docs/src/nginx.md`.
   - A bundled `git` module (`modules/git/`) looks after local repositories with the command `gx`: `gx status` (says what to do next), `gx save` (scans staged changes for secrets, huge files and conflict markers before committing), `gx sync`, `gx undo`/`gx restore` (automatic backup before anything destructive), `gx conflicts`, `gx health`, `gx cleanup`, `gx release`, `gx wt`, `gx repos`. `--dry-run` previews any change. See `docs/src/git.md`.
   - `modules/netdiag/` is a native (Rust) network diagnostics module: `netdiag dns HOST`, `netdiag port HOST 80,443`, `netdiag tls HOST --warn 30` for DNS, open ports and TLS certificate expiry. Build it with `modules/netdiag/build.sh`. See `docs/src/netdiag.md`.
@@ -54,6 +54,7 @@ IntentShell combines seamless POSIX/Unix command passthrough with a built-in saf
   - `modules/mongodb/` manages MongoDB (command `mdb`): `mdb start|stop|restart|status|check`, `mdb health`, `mdb perf`, `mdb ops|slow|killop`, `mdb repl`, `mdb dbs|colls|indexes`, `mdb users|roles`, `mdb config set` (checked and rolled back), `mdb logs`, `mdb backup|restore`. Passwords never reach a command line, `--json` and `--dry-run` work throughout. See [docs/src/mongodb.md](docs/src/mongodb.md).
   - `modules/redis/` is a native (Rust binary) module for Redis (command `redis`): `redis service start|stop|restart|status`, `redis memory [key K]`, `redis clients [count|kill|kill-idle]`, `redis slow [N|threshold|reset]`, `redis status`, with `--json` throughout. No dependencies. See [docs/src/redis.md](docs/src/redis.md).
   - `modules/backup/` is a native (Rust) module that adds `backup`: scheduled file and database backups (SQLite, PostgreSQL, MySQL, MongoDB, any dump command) with checksums, retention, and restore tests that really restore. See [docs/src/backup.md](docs/src/backup.md).
+  - `modules/ssh/` is a native (Rust) module (command `sshx`) for SSH hosts, keys and saved tunnels. See [docs/src/ssh.md](docs/src/ssh.md).
   - `modules/postgres/` (command `pgdb`) and `modules/mysql/` (command `mydb`, MySQL and MariaDB) are native Rust modules, each its own package: service control, `health`, `perf`, `queries`/`locks`/`kill`, `replication`, `sizes`, `indexes`, `users`, `config set` (checked and rolled back), `logs`, `backup`/`restore`. Reads run read-only, passwords never reach a command line, `--json` and `--dry-run` work throughout. See [docs/src/postgres.md](docs/src/postgres.md) and [docs/src/mysql.md](docs/src/mysql.md).
   - `modules/docker/` is a native (Rust) module for Docker and Podman (command `dk`): `dk ps|images|stats`, `dk logs` with `--grep`/`--errors`, `dk sh`, lifecycle, and `dk clean` (a dry run until `--yes`). See [docs/src/docker.md](docs/src/docker.md).
   - Hooks let modules react to the core: `hook add chdir my_fn` (events: `startup`, `prompt`, `preexec`, `postexec`, `chdir`, `exit`).
@@ -170,11 +171,11 @@ Built in an `archlinux` container with `makepkg`; installs the man pages and reg
 
 ### Install a module package
 
-Each module (`modules/<name>/`, such as `nginx`, `apache`, `git`, `mongodb`, `postgres`, `mysql` and `math`) is packaged separately as `ish-module-<name>`, so you only install the ones you want:
+Each of the thirteen modules (`apache`, `backup`, `docker`, `git`, `math`, `mongodb`, `mysql`, `netdiag`, `nginx`, `postgres`, `redis`, `services`, `ssh`) is packaged separately as `ish-module-<name>`, so you only install the ones you want:
 
 ```bash
 ./build.sh modules                    # deb, rpm, arch and macOS packages for every module -> dist/modules/
-sudo apt install ./dist/modules/deb/ish-module-nginx_*_all.deb    # or dnf/zypper/pacman -U, or sudo tar -xzf ...-macos.tar.gz -C /usr/local
+sudo apt install ./dist/modules/deb/ish-module-nginx_*.deb    # or dnf/zypper/pacman -U, or sudo tar -xzf ...-macos.tar.gz -C /usr/local
 ```
 
 The packages depend on `intentshell`, install into the system module directory and do not enable anything; run `module enable nginx` in ish. A new directory under `modules/` is picked up automatically. See [`packaging/modules/README.md`](packaging/modules/README.md).
