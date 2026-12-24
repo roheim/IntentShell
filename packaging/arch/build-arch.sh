@@ -38,7 +38,7 @@ inner() {
     if [ "$(id -u)" -eq 0 ]; then
         # makepkg refuses to run as root: install the toolchain, then build as a throwaway user.
         # --disable-sandbox: pacman's seccomp download sandbox fails under emulated (amd64-on-arm64) containers.
-        pacman --disable-sandbox -Syu --noconfirm --needed base-devel rust sudo
+        pacman --disable-sandbox -Syu --noconfirm --needed base-devel rust sudo logrotate  # logrotate: in depends=, which makepkg checks
         useradd -m builder
         chown -R builder "$work"
         chmod 777 "$out_dir/pkgs"
