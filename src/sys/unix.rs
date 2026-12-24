@@ -56,6 +56,11 @@ pub fn stdout_stdio() -> io::Result<Stdio> {
     Ok(Stdio::from(io::stdout().as_fd().try_clone_to_owned()?))
 }
 
+/// The process's stderr as a `Stdio` for a child's stdout.
+pub fn stderr_stdio() -> io::Result<Stdio> {
+    Ok(Stdio::from(io::stderr().as_fd().try_clone_to_owned()?))
+}
+
 // ---- terminal raw mode ------------------------------------------------------
 
 /// Puts stdin into raw mode and restores the previous mode on drop.

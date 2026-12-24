@@ -83,6 +83,8 @@ pub struct Shell {
     pub should_exit: Option<i32>,
     pub return_signal: Option<i32>,
     pub loop_signal: Option<LoopSignal>,
+    /// Status of the last `$(...)` in the command being expanded.
+    pub subst_status: Option<i32>,
     pub jobs: Vec<Job>,
     /// Child handles of background jobs, by job id (kept so they can be polled and waited on).
     pub job_children: HashMap<usize, std::process::Child>,
@@ -143,6 +145,7 @@ impl Shell {
             should_exit: None,
             return_signal: None,
             loop_signal: None,
+            subst_status: None,
             jobs: Vec::new(),
             job_children: HashMap::new(),
             next_job_id: 1,
@@ -251,6 +254,12 @@ impl Shell {
     pub fn unset_var(&mut self, name: &str) {
         self.vars.remove(name);
         env::remove_var(name);
+    }
+
+    /// Is something unwinding the evaluator (`exit`, `return`, or a pipe whose
+    /// reader is gone)?
+    pub fn unwinding(&self) -> bool {
+        self.should_exit.is_some() || self.return_signal.is_some() || crate::ioctx::pipe_closed()
     }
 
     pub fn git_branch(&self) -> Option<String> {

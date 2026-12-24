@@ -40,15 +40,12 @@ to depend on something only your machine has.
 | `$0` | the script's path |
 | `$1`, `$2`, ... | the arguments |
 | `$#` | how many there are |
-| `$@` | all of them, joined into **one** word |
-
-Because `$@` is one word, `for a in "$@"` runs once. To visit each argument, use
-`shift`:
+| `$@` | all of them, each as its own word |
+| `$*` | all of them, joined into one word |
 
 ```ish
-while test $# -gt 0 do
-  echo "argument: $1"
-  shift
+for a in "$@" do
+  echo "argument: $a"
 end
 ```
 
@@ -114,23 +111,22 @@ The `test -f` matters: a pattern that matches nothing stays as typed, so without
 matches the loop runs once with `f` set to `*.log`.
 
 A `for` loop gets one item per word you write or per file a pattern matches. It
-does **not** split a variable or `$(...)` into lines. To go through a file line
-by line, count the lines and pick each one:
+does **not** split a variable or `$(...)` into lines. To go through lines, use
+`while read` with a file or a pipe:
 
 ```ish
 printf 'alpha\nbeta\n' > names.txt
 
-total=$(wc -l < names.txt)
-i=1
-while test $i -le $total do
-  line=$(sed -n ${i}p names.txt)
-  echo "$i: $line"
-  i=$((i + 1))
-end
+count=0
+while read line do
+  count=$((count + 1))
+  echo "$count: $line"
+end < names.txt
+
+ls | while read name do echo "entry: $name" end
 ```
 
-Do not write `while read line do ... end < names.txt` or `cat names.txt | while
-...`. A redirection after `end` and a pipe into a loop do not work.
+Variables set in the loop are still there after it.
 
 ## Functions
 
@@ -145,7 +141,8 @@ echo "area is $size"
 
 Parameters are named and separated by commas. **Variables changed inside a
 function are lost when it returns.** Hand results back by printing them and
-capturing with `$(...)`, or with `return N` for a status:
+capturing with `$(...)`, or with `return N` for a status. A function's output can
+also be piped or redirected like that of any command.
 
 ```ish
 fn is_empty(dir)
@@ -175,7 +172,7 @@ Check the commands that matter:
 
 ```ish
 fn die(message)
-  sh -c 'echo "$1" >&2' _ "$message"   # write to standard error
+  echo "$message" >&2
   exit 1
 end
 
@@ -184,10 +181,10 @@ cd build || die "cannot enter build/"
 ```
 
 - `$?` holds the status of the last command.
-- `exit N` ends the script with status `N`. This is also true inside `$(...)`,
-  where `sh` would only leave the substitution.
-- To keep a command's error output in a file, use `cmd &> log.txt`. `>&2` is not
-  supported, hence the `sh -c` in `die`.
+- `x=$(cmd)` has the status of `cmd`, so `x=$(cmd) || die "cmd failed"` works.
+- `exit N` ends the script with status `N`. Inside `$(...)` it only leaves the
+  substitution, so call `die` outside of it.
+- To keep a command's error output in a file, use `cmd &> log.txt`.
 - A syntax error anywhere means nothing in the file runs, and the status is 2.
 
 ## Staying safe
@@ -258,9 +255,7 @@ source "$here/lib.ish"
 | `fi`, `done` | `end` (`fi` and `done` are also accepted) |
 | `name() { ...; }` | `fn name(a, b) ... end` |
 | `case` | `if` / `elif` |
-| `for a in "$@"` | `while test $# -gt 0` with `shift` |
 | `set -e` | `command \|\| die "message"` |
-| `echo oops >&2` | `sh -c 'echo "$1" >&2' _ "oops"` |
 | `<<EOF` here-documents | `printf` or several `echo` lines |
 
 More in [Differences from POSIX sh](limitations.md). If a script must also run

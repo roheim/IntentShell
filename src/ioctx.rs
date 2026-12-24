@@ -16,27 +16,36 @@ use std::io::{self, Read, Write};
 pub enum Sink {
     Real,
     File(File),
+    /// The write end of a pipe to the next pipeline stage.
+    Pipe(File),
     Buffer(Vec<u8>),
+    /// The stderr of the enclosing scope (`>&2`).
+    Stderr,
 }
 
 /// Where logical stderr goes.
 pub enum ErrSink {
     Real,
     File(File),
-    /// Follow whatever stdout currently is (`2>&1`).
+    /// This scope's stdout (`2>&1`).
     ToStdout,
+    /// The enclosing scope's stdout (`2>&1 > file`).
+    ToOuterStdout,
 }
 
-/// Where logical stdin comes from.
+/// Where logical stdin comes from. Files and pipes are handed to child
+/// processes as they are, so a child only consumes what it reads.
 pub enum Source {
     Real,
-    Reader(Box<dyn Read + Send>),
+    File(File),
 }
 
 struct Layer {
     out: Option<Sink>,
     err: Option<ErrSink>,
     stdin: Option<Source>,
+    /// The reader of this layer's `Sink::Pipe` has gone away.
+    closed: bool,
 }
 
 thread_local! {
@@ -55,7 +64,12 @@ impl Scope {
     pub fn push(out: Option<Sink>, err: Option<ErrSink>, stdin: Option<Source>) -> Scope {
         let depth = STACK.with(|s| {
             let mut s = s.borrow_mut();
-            s.push(Layer { out, err, stdin });
+            s.push(Layer {
+                out,
+                err,
+                stdin,
+                closed: false,
+            });
             s.len()
         });
         Scope { depth }
@@ -90,106 +104,170 @@ impl Drop for Scope {
     }
 }
 
-/// How the current scope routes stdout, for building the `Stdio` of an
-/// external process.
-pub enum OutKind {
-    Real,
-    File(File),
-    Buffer,
+/// Where a stream ends up once every scope is taken into account.
+#[derive(Clone, Copy)]
+enum Slot {
+    RealOut,
+    RealErr,
+    /// The `out` / `err` sink of the layer with this index.
+    Out(usize),
+    Err(usize),
 }
 
-pub fn current_out() -> OutKind {
-    STACK.with(|s| {
-        for l in s.borrow().iter().rev() {
-            match &l.out {
-                Some(Sink::File(f)) => {
-                    return f.try_clone().map(OutKind::File).unwrap_or(OutKind::Real)
-                }
-                Some(Sink::Buffer(_)) => return OutKind::Buffer,
-                Some(Sink::Real) => return OutKind::Real,
-                None => {}
+fn resolve(layers: &[Layer], mut want_err: bool) -> Slot {
+    // Only layers below `top` are visible.
+    let mut top = layers.len();
+    loop {
+        if want_err {
+            match layers[..top].iter().rposition(|l| l.err.is_some()) {
+                None => return Slot::RealErr,
+                Some(i) => match &layers[i].err {
+                    Some(ErrSink::ToStdout) => top = i + 1,
+                    Some(ErrSink::ToOuterStdout) => top = i,
+                    Some(ErrSink::File(_)) => return Slot::Err(i),
+                    _ => return Slot::RealErr,
+                },
+            }
+        } else {
+            match layers[..top].iter().rposition(|l| l.out.is_some()) {
+                None => return Slot::RealOut,
+                Some(i) => match &layers[i].out {
+                    Some(Sink::Stderr) => top = i,
+                    Some(Sink::Real) | None => return Slot::RealOut,
+                    Some(_) => return Slot::Out(i),
+                },
             }
         }
-        OutKind::Real
+        want_err = !want_err;
+    }
+}
+
+/// The destination of a stream, for building the `Stdio` of an external
+/// process.
+pub enum Dest {
+    Stdout,
+    Stderr,
+    File(File),
+    /// An in-memory buffer; pass the number to `write_buffer`.
+    Buffer(usize),
+}
+
+fn dest(want_err: bool) -> Dest {
+    STACK.with(|s| {
+        let s = s.borrow();
+        let slot = resolve(&s, want_err);
+        let file = match slot {
+            Slot::RealOut => return Dest::Stdout,
+            Slot::RealErr => return Dest::Stderr,
+            Slot::Out(i) => match &s[i].out {
+                Some(Sink::File(f) | Sink::Pipe(f)) => f,
+                _ => return Dest::Buffer(i),
+            },
+            Slot::Err(i) => match &s[i].err {
+                Some(ErrSink::File(f)) => f,
+                _ => return Dest::Stderr,
+            },
+        };
+        match file.try_clone() {
+            Ok(f) => Dest::File(f),
+            Err(_) if want_err => Dest::Stderr,
+            Err(_) => Dest::Stdout,
+        }
     })
 }
 
-pub enum ErrKind {
-    Real,
-    File(File),
-    ToStdout,
+pub fn out_dest() -> Dest {
+    dest(false)
 }
 
-pub fn current_err() -> ErrKind {
+pub fn err_dest() -> Dest {
+    dest(true)
+}
+
+/// Append to the buffer that `Dest::Buffer` named.
+pub fn write_buffer(index: usize, bytes: &[u8]) {
+    STACK.with(|s| {
+        if let Some(l) = s.borrow_mut().get_mut(index) {
+            if let Some(Sink::Buffer(b)) = &mut l.out {
+                b.extend_from_slice(bytes);
+            }
+        }
+    });
+}
+
+/// True once the next pipeline stage has stopped reading, so that loops
+/// writing to it can stop too.
+pub fn pipe_closed() -> bool {
+    STACK.with(|s| s.borrow().iter().any(|l| l.closed))
+}
+
+/// Note that a child was killed for writing to a pipe nobody reads.
+pub fn child_hit_closed_pipe() {
+    STACK.with(|s| {
+        let mut s = s.borrow_mut();
+        if let Slot::Out(i) = resolve(&s, false) {
+            if matches!(s[i].out, Some(Sink::Pipe(_))) {
+                s[i].closed = true;
+            }
+        }
+    });
+}
+
+/// The innermost redirected stdin. `Ok(None)` is the process's own stdin.
+/// Reading from the returned handle advances the scope's stdin as well.
+pub fn stdin_file() -> io::Result<Option<File>> {
     STACK.with(|s| {
         for l in s.borrow().iter().rev() {
-            match &l.err {
-                Some(ErrSink::File(f)) => {
-                    return f.try_clone().map(ErrKind::File).unwrap_or(ErrKind::Real)
-                }
-                Some(ErrSink::ToStdout) => return ErrKind::ToStdout,
-                Some(ErrSink::Real) => return ErrKind::Real,
+            match &l.stdin {
+                Some(Source::File(f)) => return f.try_clone().map(Some),
+                Some(Source::Real) => return Ok(None),
                 None => {}
             }
         }
-        ErrKind::Real
-    })
-}
-
-/// Take the current logical stdin so it can be handed to a child process;
-/// the scope falls back to the real stdin afterwards.
-pub fn take_stdin() -> Source {
-    STACK.with(|s| {
-        for l in s.borrow_mut().iter_mut().rev() {
-            if l.stdin.is_some() {
-                return l.stdin.replace(Source::Real).unwrap_or(Source::Real);
-            }
-        }
-        Source::Real
+        Ok(None)
     })
 }
 
 pub fn write_out(bytes: &[u8]) {
-    STACK.with(|s| {
-        let mut s = s.borrow_mut();
-        for l in s.iter_mut().rev() {
-            match &mut l.out {
-                Some(Sink::File(f)) => {
-                    let _ = f.write_all(bytes);
-                    return;
-                }
-                Some(Sink::Buffer(b)) => {
-                    b.extend_from_slice(bytes);
-                    return;
-                }
-                Some(Sink::Real) => break,
-                None => {}
-            }
-        }
-        let _ = io::stdout().write_all(bytes);
-    });
+    write(false, bytes);
 }
 
 pub fn write_err(bytes: &[u8]) {
-    let to_stdout = STACK.with(|s| {
+    write(true, bytes);
+}
+
+fn write(want_err: bool, bytes: &[u8]) {
+    STACK.with(|s| {
         let mut s = s.borrow_mut();
-        for l in s.iter_mut().rev() {
-            match &mut l.err {
-                Some(ErrSink::File(f)) => {
+        match resolve(&s, want_err) {
+            Slot::RealOut => {
+                let _ = io::stdout().write_all(bytes);
+            }
+            Slot::RealErr => {
+                let _ = io::stderr().write_all(bytes);
+            }
+            Slot::Err(i) => {
+                if let Some(ErrSink::File(f)) = &mut s[i].err {
                     let _ = f.write_all(bytes);
-                    return false;
                 }
-                Some(ErrSink::ToStdout) => return true,
-                Some(ErrSink::Real) => break,
-                None => {}
+            }
+            Slot::Out(i) => {
+                let layer = &mut s[i];
+                match &mut layer.out {
+                    Some(Sink::File(f)) => {
+                        let _ = f.write_all(bytes);
+                    }
+                    Some(Sink::Pipe(f)) => {
+                        if let Err(e) = f.write_all(bytes) {
+                            layer.closed |= e.kind() == io::ErrorKind::BrokenPipe;
+                        }
+                    }
+                    Some(Sink::Buffer(b)) => b.extend_from_slice(bytes),
+                    _ => {}
+                }
             }
         }
-        let _ = io::stderr().write_all(bytes);
-        false
     });
-    if to_stdout {
-        write_out(bytes);
-    }
 }
 
 pub fn flush() {
@@ -208,7 +286,7 @@ pub fn read_line(line: &mut String) -> io::Result<usize> {
             if let Some(src) = &mut l.stdin {
                 return match src {
                     Source::Real => break,
-                    Source::Reader(r) => read_line_from(r.as_mut(), line),
+                    Source::File(f) => read_line_from(f, line),
                 };
             }
         }

@@ -308,9 +308,9 @@ a script module:
   NAME="$(cmd)"`), and `test` has no `-r` or `-w` (ask `sh -c 'test -r "$1"' _
   FILE`).
 - `${VAR:-default}` works, but not nested (`${5:-$OTHER}`) and not `${VAR:+x}`.
-- Functions cannot be piped or redirected; capture them with `$(...)` first.
-  `$(...)` assignments always leave `$?` at 0, so print the status as a last
-  line and read it back.
+- Functions can be piped and redirected, and `x=$(cmd)` keeps the status of
+  `cmd` in `$?`. Neither works in ish 0.7.0 and earlier, so a module that must
+  run there captures first and prints the status as a last line.
 - Unquoted variables are never split, so pass fixed option lists as one word
   and split them in an `sh` helper.
 - Test against stubs and a fake of the tool you wrap (see `tests/`), so a test

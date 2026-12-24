@@ -17,6 +17,7 @@ pub enum Token {
     TwoGt,       // 2>
     TwoGtGt,     // 2>>
     TwoGtAmpOne, // 2>&1
+    GtAmpTwo,    // >&2
     AmpGt,       // &>
     AmpGtGt,     // &>>
 }
@@ -169,6 +170,21 @@ pub fn tokenize(input: &str) -> Result<Vec<SpannedToken>, LexError> {
             }
             continue;
         }
+        // `>&2`, also written `1>&2`
+        let dup = if c == '1' { i + 1 } else { i };
+        if peek(&chars, dup) == Some('>')
+            && peek(&chars, dup + 1) == Some('&')
+            && peek(&chars, dup + 2) == Some('2')
+            && peek(&chars, dup + 3).map_or(true, is_delimiter)
+        {
+            i = dup + 3;
+            tokens.push(SpannedToken {
+                token: Token::GtAmpTwo,
+                start,
+                end: byte_offsets[i],
+            });
+            continue;
+        }
         if c == '>' {
             if peek(&chars, i + 1) == Some('>') {
                 i += 2;
@@ -240,6 +256,13 @@ fn peek(chars: &[char], idx: usize) -> Option<char> {
     chars.get(idx).copied()
 }
 
+fn is_delimiter(c: char) -> bool {
+    matches!(
+        c,
+        ' ' | '\t' | '\r' | '\n' | '|' | '&' | ';' | '>' | '<' | '(' | ')'
+    )
+}
+
 fn lex_word(chars: &[char], i: &mut usize) -> Result<Word, LexError> {
     let mut parts: Vec<WordPart> = Vec::new();
     let mut lit = String::new();
@@ -252,10 +275,7 @@ fn lex_word(chars: &[char], i: &mut usize) -> Result<Word, LexError> {
 
     while *i < chars.len() {
         let c = chars[*i];
-        if matches!(
-            c,
-            ' ' | '\t' | '\r' | '\n' | '|' | '&' | ';' | '>' | '<' | '(' | ')'
-        ) {
+        if is_delimiter(c) {
             break;
         }
         match c {
@@ -546,7 +566,12 @@ pub fn needs_continuation(input: &str) -> bool {
             let mut at_stmt_start = true;
             for st in &tokens {
                 match &st.token {
-                    Token::Semi | Token::Newline | Token::AndAnd | Token::OrOr => {
+                    Token::Semi
+                    | Token::Newline
+                    | Token::AndAnd
+                    | Token::OrOr
+                    | Token::Pipe
+                    | Token::RParen => {
                         at_stmt_start = true;
                     }
                     Token::Word(w) => {

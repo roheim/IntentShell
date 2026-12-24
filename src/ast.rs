@@ -53,7 +53,20 @@ pub enum ListOp {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pipeline {
     pub negated: bool,
-    pub commands: Vec<SimpleCommand>,
+    pub commands: Vec<Command>,
+}
+
+/// One stage of a pipeline.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
+    Simple(SimpleCommand),
+    /// `if`, `for`, `while`, `return`, `break` or `continue` used as a
+    /// command, with the redirections written after it.
+    Block {
+        kind: Box<StmtKind>,
+        redirects: Vec<Redirect>,
+        raw: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -78,6 +91,7 @@ pub enum RedirectKind {
     StderrTrunc,  // 2>
     StderrAppend, // 2>>
     StderrToOut,  // 2>&1
+    StdoutToErr,  // >&2
     BothTrunc,    // &>
     BothAppend,   // &>>
 }

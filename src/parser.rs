@@ -1,6 +1,6 @@
 use crate::ast::{
-    List, ListOp, Pipeline, Redirect, RedirectKind, Script, SimpleCommand, Statement, StmtKind,
-    Word,
+    Command, List, ListOp, Pipeline, Redirect, RedirectKind, Script, SimpleCommand, Statement,
+    StmtKind, Word,
 };
 use crate::lexer::{tokenize, SpannedToken, Token};
 
@@ -126,21 +126,23 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_statement(&mut self) -> Result<Statement, ParseError> {
-        let kind = match self.peek_word().as_deref() {
-            Some("if") => self.parse_if()?,
-            Some("for") => self.parse_for()?,
-            Some("while") => self.parse_while()?,
-            Some("fn") => self.parse_fn()?,
-            Some("return") => self.parse_return()?,
-            Some("break") => {
-                self.next_tok();
-                StmtKind::Break
+        let kind = if self.peek_word().as_deref() == Some("fn") {
+            self.parse_fn()?
+        } else {
+            let mut list = self.parse_list()?;
+            // A block on its own is a plain statement.
+            let pipe = &mut list.first;
+            let lone = list.rest.is_empty() && !pipe.negated && pipe.commands.len() == 1;
+            match pipe.commands.pop() {
+                Some(Command::Block {
+                    kind, redirects, ..
+                }) if lone && redirects.is_empty() => *kind,
+                Some(last) => {
+                    pipe.commands.push(last);
+                    StmtKind::List(list)
+                }
+                None => StmtKind::List(list),
             }
-            Some("continue") => {
-                self.next_tok();
-                StmtKind::Continue
-            }
-            _ => StmtKind::List(self.parse_list()?),
         };
         let background = if matches!(self.peek(), Some(Token::Amp)) {
             self.pos += 1;
@@ -325,11 +327,13 @@ impl<'a> Parser<'a> {
 
     fn parse_return(&mut self) -> Result<StmtKind, ParseError> {
         self.next_tok(); // consume 'return'
-        let val = if let Some(Token::Word(w)) = self.peek().cloned() {
-            self.next_tok();
-            Some(w)
-        } else {
-            None
+        let at_stop = self.peek_word().is_some_and(|w| self.is_active_stop(&w));
+        let val = match self.peek().cloned() {
+            Some(Token::Word(w)) if !at_stop => {
+                self.next_tok();
+                Some(w)
+            }
+            _ => None,
         };
         Ok(StmtKind::Return(val))
     }
@@ -360,16 +364,76 @@ impl<'a> Parser<'a> {
         } else {
             false
         };
-        let first = self.parse_simple_command()?;
+        let first = self.parse_command()?;
         let mut commands = vec![first];
         while matches!(self.peek(), Some(Token::Pipe)) {
             self.next_tok();
             while matches!(self.peek(), Some(Token::Newline)) {
                 self.next_tok();
             }
-            commands.push(self.parse_simple_command()?);
+            commands.push(self.parse_command()?);
         }
         Ok(Pipeline { negated, commands })
+    }
+
+    /// One pipeline stage: a block or a simple command.
+    fn parse_command(&mut self) -> Result<Command, ParseError> {
+        let start = self.tokens.get(self.pos).map(|t| t.start).unwrap_or(0);
+        let kind = match self.peek_word().as_deref() {
+            Some("if") => self.parse_if()?,
+            Some("for") => self.parse_for()?,
+            Some("while") => self.parse_while()?,
+            Some("return") => self.parse_return()?,
+            Some("break") => {
+                self.next_tok();
+                StmtKind::Break
+            }
+            Some("continue") => {
+                self.next_tok();
+                StmtKind::Continue
+            }
+            _ => return Ok(Command::Simple(self.parse_simple_command()?)),
+        };
+        let mut redirects = Vec::new();
+        while let Some(r) = self.parse_redirect()? {
+            redirects.push(r);
+        }
+        let end = self.tokens[self.pos - 1].end;
+        Ok(Command::Block {
+            kind: Box::new(kind),
+            redirects,
+            raw: self.source.get(start..end).unwrap_or("").to_string(),
+        })
+    }
+
+    /// A redirection at the current position, if there is one.
+    fn parse_redirect(&mut self) -> Result<Option<Redirect>, ParseError> {
+        let kind = match self.peek() {
+            Some(Token::TwoGtAmpOne) => RedirectKind::StderrToOut,
+            Some(Token::GtAmpTwo) => RedirectKind::StdoutToErr,
+            Some(Token::Gt) => RedirectKind::StdoutTrunc,
+            Some(Token::GtGt) => RedirectKind::StdoutAppend,
+            Some(Token::Lt) => RedirectKind::Stdin,
+            Some(Token::TwoGt) => RedirectKind::StderrTrunc,
+            Some(Token::TwoGtGt) => RedirectKind::StderrAppend,
+            Some(Token::AmpGt) => RedirectKind::BothTrunc,
+            Some(Token::AmpGtGt) => RedirectKind::BothAppend,
+            _ => return Ok(None),
+        };
+        self.pos += 1;
+        let target = match kind {
+            RedirectKind::StderrToOut => Word::plain("&1"),
+            RedirectKind::StdoutToErr => Word::plain("&2"),
+            _ => match self.next_tok().map(|t| t.token) {
+                Some(Token::Word(target)) => target,
+                _ => {
+                    return Err(ParseError {
+                        message: "expected filename after redirection operator".to_string(),
+                    });
+                }
+            },
+        };
+        Ok(Some(Redirect { kind, target }))
     }
 
     fn parse_simple_command(&mut self) -> Result<SimpleCommand, ParseError> {
@@ -403,49 +467,13 @@ impl<'a> Parser<'a> {
                     end_byte = st.end;
                     self.pos += 1;
                 }
-                Token::TwoGtAmpOne => {
-                    redirects.push(Redirect {
-                        kind: RedirectKind::StderrToOut,
-                        target: Word::plain("&1"),
-                    });
-                    end_byte = st.end;
-                    self.pos += 1;
-                }
-                Token::Gt
-                | Token::GtGt
-                | Token::Lt
-                | Token::TwoGt
-                | Token::TwoGtGt
-                | Token::AmpGt
-                | Token::AmpGtGt => {
-                    let kind = match st.token {
-                        Token::Gt => RedirectKind::StdoutTrunc,
-                        Token::GtGt => RedirectKind::StdoutAppend,
-                        Token::Lt => RedirectKind::Stdin,
-                        Token::TwoGt => RedirectKind::StderrTrunc,
-                        Token::TwoGtGt => RedirectKind::StderrAppend,
-                        Token::AmpGt => RedirectKind::BothTrunc,
-                        Token::AmpGtGt => RedirectKind::BothAppend,
-                        _ => unreachable!(),
-                    };
-                    self.pos += 1;
-                    match self.next_tok() {
-                        Some(SpannedToken {
-                            token: Token::Word(target),
-                            end,
-                            ..
-                        }) => {
-                            end_byte = end;
-                            redirects.push(Redirect { kind, target });
-                        }
-                        _ => {
-                            return Err(ParseError {
-                                message: "expected filename after redirection operator".to_string(),
-                            });
-                        }
+                _ => match self.parse_redirect()? {
+                    Some(r) => {
+                        redirects.push(r);
+                        end_byte = self.tokens[self.pos - 1].end;
                     }
-                }
-                _ => break,
+                    None => break,
+                },
             }
         }
 

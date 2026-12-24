@@ -1,18 +1,19 @@
 use std::fs::{File, OpenOptions};
-use std::io::{self, Cursor, Read};
-use std::process::{Command, Stdio};
+use std::io::{self, Read, Write};
+use std::process::{Command as Process, Stdio};
+use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 
 use crate::ansi::{paint, DIM, MAGENTA, RED, YELLOW};
 use crate::ast::{
-    List, ListOp, Pipeline, Redirect, RedirectKind, SimpleCommand, Statement, StmtKind,
+    Command, List, ListOp, Pipeline, Redirect, RedirectKind, SimpleCommand, Statement, StmtKind,
 };
 use crate::builtins::{is_builtin, run_builtin};
 use crate::expand::{expand_word_single, expand_words};
 use crate::intent::{handle_intent_interactive, looks_like_natural_language};
-use crate::ioctx::{self, ErrKind, ErrSink, OutKind, Scope, Sink, Source};
+use crate::ioctx::{self, Dest, ErrSink, Scope, Sink, Source};
 use crate::parser::parse_script;
-use crate::shell::{Job, LoopSignal, Shell};
+use crate::shell::{FunctionDef, Job, LoopSignal, Shell};
 use crate::snapshot::{extract_mutated_paths, TxKind};
 use crate::sys;
 
@@ -37,7 +38,7 @@ pub fn eval_script(shell: &mut Shell, input: &str) -> i32 {
         shell.last_status = status;
         // A stray `break`/`continue` outside any loop is ignored.
         shell.loop_signal = None;
-        if shell.should_exit.is_some() || shell.return_signal.is_some() {
+        if shell.unwinding() {
             break;
         }
     }
@@ -45,26 +46,54 @@ pub fn eval_script(shell: &mut Shell, input: &str) -> i32 {
 }
 
 pub fn capture_command_output(shell: &mut Shell, input: &str) -> String {
+    capture_command(shell, input).0
+}
+
+/// Run `input` for `$(...)`: its standard output and exit status.
+pub fn capture_command(shell: &mut Shell, input: &str) -> (String, i32) {
+    if input.trim().is_empty() {
+        return (String::new(), 0);
+    }
     // Run in-process with stdout routed into a buffer; external commands get a
     // pipe whose output is copied into the same buffer.
     let scope = Scope::push(Some(Sink::Buffer(Vec::new())), None, None);
     let prev_interactive = shell.config.interactive;
     shell.config.interactive = false;
-    let _ = eval_script(shell, input);
+    let status = contained(shell, |sh| eval_script(sh, input));
     shell.config.interactive = prev_interactive;
-    String::from_utf8_lossy(&scope.finish()).into_owned()
+    let text = String::from_utf8_lossy(&scope.finish()).into_owned();
+    (text, status)
+}
+
+/// Run something that `exit`, `return` or `break` can end without
+/// ending the shell, function or loop around it.
+fn contained(shell: &mut Shell, run: impl FnOnce(&mut Shell) -> i32) -> i32 {
+    let status = run(shell);
+    let exit = shell.should_exit.take();
+    let ret = shell.return_signal.take();
+    shell.loop_signal = None;
+    exit.or(ret).unwrap_or(status)
 }
 
 pub fn exec_statement(shell: &mut Shell, stmt: &Statement) -> i32 {
     if stmt.background {
         if let StmtKind::List(list) = &stmt.kind {
-            if list.first.commands.len() == 1 && list.rest.is_empty() {
-                return exec_background(shell, &list.first.commands[0]);
+            if let ([Command::Simple(cmd)], true) =
+                (list.first.commands.as_slice(), list.rest.is_empty())
+            {
+                // Functions run in the shell itself, so in the foreground.
+                let name = cmd.words.first().and_then(|w| w.as_literal());
+                if !name.is_some_and(|n| shell.functions.contains_key(&n)) {
+                    return exec_background(shell, cmd);
+                }
             }
         }
     }
+    exec_kind(shell, &stmt.kind)
+}
 
-    match &stmt.kind {
+fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
+    match kind {
         StmtKind::Intent(query) => handle_intent_interactive(shell, query),
         StmtKind::List(list) => exec_list(shell, list),
         StmtKind::If {
@@ -73,11 +102,19 @@ pub fn exec_statement(shell: &mut Shell, stmt: &Statement) -> i32 {
             elif_branches,
             else_body,
         } => {
-            if exec_list(shell, condition) == 0 {
+            let status = exec_list(shell, condition);
+            if shell.unwinding() {
+                return status;
+            }
+            if status == 0 {
                 return exec_block(shell, then_body);
             }
             for (cond, body) in elif_branches {
-                if exec_list(shell, cond) == 0 {
+                let status = exec_list(shell, cond);
+                if shell.unwinding() {
+                    return status;
+                }
+                if status == 0 {
                     return exec_block(shell, body);
                 }
             }
@@ -92,7 +129,7 @@ pub fn exec_statement(shell: &mut Shell, stmt: &Statement) -> i32 {
             for item in expanded {
                 shell.set_var(var, &item);
                 status = exec_block(shell, body);
-                if shell.should_exit.is_some() || shell.return_signal.is_some() {
+                if shell.unwinding() {
                     break;
                 }
                 if loop_should_break(shell) {
@@ -104,9 +141,9 @@ pub fn exec_statement(shell: &mut Shell, stmt: &Statement) -> i32 {
         StmtKind::While { condition, body } => {
             let mut status = 0;
             let mut guard = 0usize;
-            while exec_list(shell, condition) == 0 {
+            while exec_list(shell, condition) == 0 && !shell.unwinding() {
                 status = exec_block(shell, body);
-                if shell.should_exit.is_some() || shell.return_signal.is_some() {
+                if shell.unwinding() {
                     break;
                 }
                 if loop_should_break(shell) {
@@ -159,10 +196,7 @@ fn exec_block(shell: &mut Shell, stmts: &[Statement]) -> i32 {
     for s in stmts {
         status = exec_statement(shell, s);
         shell.last_status = status;
-        if shell.should_exit.is_some()
-            || shell.return_signal.is_some()
-            || shell.loop_signal.is_some()
-        {
+        if shell.unwinding() || shell.loop_signal.is_some() {
             break;
         }
     }
@@ -170,139 +204,140 @@ fn exec_block(shell: &mut Shell, stmts: &[Statement]) -> i32 {
 }
 
 fn exec_list(shell: &mut Shell, list: &List) -> i32 {
-    let mut status = exec_pipeline(shell, &list.first);
-    shell.last_status = status;
-    for (op, pipe) in &list.rest {
+    let mut status = 0;
+    let stages = std::iter::once((None, &list.first))
+        .chain(list.rest.iter().map(|(op, pipe)| (Some(*op), pipe)));
+    for (op, pipe) in stages {
         match op {
-            ListOp::And => {
-                if status == 0 {
-                    status = exec_pipeline(shell, pipe);
-                    shell.last_status = status;
-                }
-            }
-            ListOp::Or => {
-                if status != 0 {
-                    status = exec_pipeline(shell, pipe);
-                    shell.last_status = status;
-                }
-            }
+            Some(ListOp::And) if status != 0 => continue,
+            Some(ListOp::Or) if status == 0 => continue,
+            _ => {}
+        }
+        status = exec_pipeline(shell, pipe);
+        shell.last_status = status;
+        if shell.unwinding() || shell.loop_signal.is_some() {
+            break;
         }
     }
     status
 }
 
 fn exec_pipeline(shell: &mut Shell, pipe: &Pipeline) -> i32 {
-    let status = if pipe.commands.len() == 1 {
-        exec_simple(shell, &pipe.commands[0])
-    } else {
-        exec_multi_pipeline(shell, &pipe.commands)
-    };
-    if pipe.negated {
-        if status == 0 {
-            1
-        } else {
-            0
+    let status = match pipe.commands.as_slice() {
+        [Command::Simple(cmd)] => exec_simple(shell, cmd),
+        [Command::Block {
+            kind,
+            redirects,
+            raw,
+        }] => {
+            let redirs = expand_redirects(shell, redirects);
+            exec_redirected_block(shell, kind, &redirs, raw)
         }
+        cmds => exec_multi_pipeline(shell, cmds),
+    };
+    if pipe.negated && !shell.unwinding() {
+        i32::from(status == 0)
     } else {
         status
     }
 }
 
-fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
-    let args = expand_words(shell, &cmd.words);
-    let assigns: Vec<(String, String)> = cmd
-        .assignments
+fn exec_redirected_block(shell: &mut Shell, kind: &StmtKind, redirs: &[Redir], raw: &str) -> i32 {
+    if redirs.is_empty() {
+        return exec_kind(shell, kind);
+    }
+    maybe_auto_snapshot(shell, &[], &written_files(redirs), raw);
+    with_redirects(redirs, || exec_kind(shell, kind))
+}
+
+fn expand_assignments(shell: &mut Shell, cmd: &SimpleCommand) -> Vec<(String, String)> {
+    cmd.assignments
         .iter()
         .map(|(k, v)| (k.clone(), expand_word_single(shell, v)))
-        .collect();
+        .collect()
+}
 
-    // Pure variable assignment: x=hello
+fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
+    shell.subst_status = None;
+    let args = expand_words(shell, &cmd.words);
+
+    // Only assignments (x=hello) and redirections (> file). The status is
+    // that of the last `$(...)`.
     if args.is_empty() {
-        for (k, v) in assigns {
+        for (k, v) in expand_assignments(shell, cmd) {
             shell.set_var(&k, &v);
         }
-        return 0;
+        let redirs = expand_redirects(shell, &cmd.redirects);
+        let status = shell.subst_status.take().unwrap_or(0);
+        if redirs.is_empty() {
+            return status;
+        }
+        maybe_auto_snapshot(shell, &[], &written_files(&redirs), &cmd.raw);
+        return with_redirects(&redirs, || status);
     }
+
+    let assigns = expand_assignments(shell, cmd);
+    let redirs = expand_redirects(shell, &cmd.redirects);
+    run_command(shell, &args, &assigns, &redirs, &cmd.raw)
+}
+
+/// The text that alias `name` stands for, unless it starts with itself.
+fn alias_text(shell: &Shell, name: &str) -> Option<String> {
+    shell
+        .aliases
+        .get(name)
+        .filter(|text| text.split_whitespace().next() != Some(name))
+        .cloned()
+}
+
+/// Run a command whose words are already expanded.
+fn run_command(
+    shell: &mut Shell,
+    args: &[String],
+    assigns: &[(String, String)],
+    redirs: &[Redir],
+    raw: &str,
+) -> i32 {
+    let bin = &args[0];
 
     // Check alias expansion (single level, avoid infinite recursion)
-    if let Some(alias_val) = shell.aliases.get(&args[0]).cloned() {
-        if alias_val.split_whitespace().next() != Some(args[0].as_str()) {
-            let mut expanded = alias_val;
-            if args.len() > 1 {
-                expanded.push(' ');
-                expanded.push_str(
-                    &args[1..]
-                        .iter()
-                        .map(|a| quote_if_needed(a))
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                );
-            }
-            return eval_script(shell, &expanded);
+    if let Some(mut expanded) = alias_text(shell, bin) {
+        for a in &args[1..] {
+            expanded.push(' ');
+            expanded.push_str(&quote_if_needed(a));
         }
+        maybe_auto_snapshot(shell, &[], &written_files(redirs), raw);
+        return with_redirects(redirs, || eval_script(shell, &expanded));
     }
-
-    let bin = &args[0];
 
     // Shell function call
     if let Some(fdef) = shell.functions.get(bin).cloned() {
-        let saved_pos = shell.positional_args.clone();
-        let saved_vars = shell.vars.clone();
-        shell.positional_args = args[1..].to_vec();
-        for (idx, param) in fdef.params.iter().enumerate() {
-            let val = args.get(idx + 1).cloned().unwrap_or_default();
-            shell.vars.insert(param.clone(), val);
-        }
-        for (k, v) in &assigns {
-            shell.vars.insert(k.clone(), v.clone());
-        }
-        let mut status = exec_block(shell, &fdef.body);
-        shell.loop_signal = None;
-        if let Some(ret) = shell.return_signal.take() {
-            status = ret;
-        }
-        shell.positional_args = saved_pos;
-        shell.vars = saved_vars;
-        return status;
+        maybe_auto_snapshot(shell, &[], &written_files(redirs), raw);
+        return with_redirects(redirs, || call_function(shell, &fdef, &args[1..], assigns));
     }
 
     // Check auto-snapshot before mutating commands or output redirections
-    let redir_targets: Vec<String> = cmd
-        .redirects
-        .iter()
-        .filter(|r| {
-            matches!(
-                r.kind,
-                RedirectKind::StdoutTrunc
-                    | RedirectKind::StdoutAppend
-                    | RedirectKind::BothTrunc
-                    | RedirectKind::BothAppend
-            )
-        })
-        .map(|r| expand_word_single(shell, &r.target))
-        .collect();
-
-    maybe_auto_snapshot(shell, &args, &redir_targets, &cmd.raw);
+    maybe_auto_snapshot(shell, args, &written_files(redirs), raw);
 
     // Builtins
     if is_builtin(bin) {
-        return run_builtin_with_redirects(shell, bin, &args[1..], &cmd.redirects);
+        return with_redirects(redirs, || run_builtin(shell, bin, &args[1..]));
     }
 
     // Command provided by a native (binary) module
-    if let Some(status) = native_dispatch(shell, &args, &assigns, &cmd.redirects) {
+    if let Some(status) = native_dispatch(shell, args, assigns, redirs) {
         return status;
     }
 
     // External command?
     if Shell::find_executable(bin).is_some() {
-        return exec_external(shell, &args, &assigns, &[], &cmd.redirects);
+        return with_redirects(redirs, || exec_external(args, assigns, &[]));
     }
 
     // Auto-intent fallback: if it looks like natural language and no binary matches
-    if shell.config.auto_intent && cmd.redirects.is_empty() && assigns.is_empty() {
-        let raw_line = if !cmd.raw.is_empty() {
-            cmd.raw.clone()
+    if shell.config.auto_intent && redirs.is_empty() && assigns.is_empty() {
+        let raw_line = if !raw.is_empty() {
+            raw.to_string()
         } else {
             args.join(" ")
         };
@@ -323,6 +358,10 @@ fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
         }
     }
 
+    with_redirects(redirs, || command_not_found(bin))
+}
+
+fn command_not_found(bin: &str) -> i32 {
     errln!(
         "{} command not found: {}  {}",
         paint("intentshell:", RED),
@@ -330,6 +369,32 @@ fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
         paint("(tip: prefix with '?' for intent mode)", DIM)
     );
     127
+}
+
+fn call_function(
+    shell: &mut Shell,
+    fdef: &FunctionDef,
+    args: &[String],
+    assigns: &[(String, String)],
+) -> i32 {
+    let saved_pos = std::mem::replace(&mut shell.positional_args, args.to_vec());
+    let saved_vars = shell.vars.clone();
+    let params = fdef
+        .params
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (p.clone(), args.get(i).cloned().unwrap_or_default()));
+    for (k, v) in params.chain(assigns.iter().cloned()) {
+        shell.vars.insert(k, v);
+    }
+    let mut status = exec_block(shell, &fdef.body);
+    shell.loop_signal = None;
+    if let Some(ret) = shell.return_signal.take() {
+        status = ret;
+    }
+    shell.positional_args = saved_pos;
+    shell.vars = saved_vars;
+    status
 }
 
 /// A command provided by a native module runs as `BIN COMMAND ARGS...` with
@@ -457,7 +522,7 @@ fn native_dispatch(
     shell: &mut Shell,
     args: &[String],
     assigns: &[(String, String)],
-    redirects: &[Redirect],
+    redirs: &[Redir],
 ) -> Option<i32> {
     let Rewritten {
         args: nargs,
@@ -477,7 +542,8 @@ fn native_dispatch(
         N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     nassigns.push(("ISH_EVENT_FILE".to_string(), evfile.display().to_string()));
-    let status = exec_external(shell, &nargs, &nassigns, &unset, redirects);
+    // Only the module's own output is redirected, not that of its hooks.
+    let status = with_redirects(redirs, || exec_external(&nargs, &nassigns, &unset));
     if let Ok(text) = std::fs::read_to_string(&evfile) {
         let _ = std::fs::remove_file(&evfile);
         let owner = shell
@@ -507,18 +573,31 @@ fn native_dispatch(
     Some(status)
 }
 
-/// The redirections of one command, opened in order.
-struct Resolved {
-    out: Option<File>,
-    err: ResolvedErr,
-    stdin: Option<File>,
+/// A redirection with its target expanded.
+type Redir = (RedirectKind, String);
+
+fn expand_redirects(shell: &mut Shell, redirects: &[Redirect]) -> Vec<Redir> {
+    redirects
+        .iter()
+        .map(|r| (r.kind, expand_word_single(shell, &r.target)))
+        .collect()
 }
 
-enum ResolvedErr {
-    Inherit,
-    File(File),
-    /// `2>&1` with stdout not redirected to a file by this command.
-    ToStdout,
+/// The files that take part in automatic snapshots.
+fn written_files(redirs: &[Redir]) -> Vec<String> {
+    redirs
+        .iter()
+        .filter(|(kind, _)| {
+            matches!(
+                kind,
+                RedirectKind::StdoutTrunc
+                    | RedirectKind::StdoutAppend
+                    | RedirectKind::BothTrunc
+                    | RedirectKind::BothAppend
+            )
+        })
+        .map(|(_, target)| target.clone())
+        .collect()
 }
 
 fn open_for_write(target: &str, append: bool) -> Result<File, String> {
@@ -530,69 +609,84 @@ fn open_for_write(target: &str, append: bool) -> Result<File, String> {
     .map_err(|e| format!("{target}: {e}"))
 }
 
-fn resolve_redirects(shell: &mut Shell, redirects: &[Redirect]) -> Result<Resolved, String> {
-    let mut r = Resolved {
-        out: None,
-        err: ResolvedErr::Inherit,
-        stdin: None,
-    };
-    for rd in redirects {
-        let target = expand_word_single(shell, &rd.target);
-        match rd.kind {
-            RedirectKind::StdoutTrunc => r.out = Some(open_for_write(&target, false)?),
-            RedirectKind::StdoutAppend => r.out = Some(open_for_write(&target, true)?),
+/// Run `f` with the redirections in effect, or fail with status 1 if a file
+/// cannot be opened.
+fn with_redirects(redirs: &[Redir], f: impl FnOnce() -> i32) -> i32 {
+    if redirs.is_empty() {
+        return f();
+    }
+    match enter_redirects(redirs) {
+        Ok(_scope) => f(),
+        Err(e) => {
+            errln!("{} {e}", paint("intentshell:", RED));
+            1
+        }
+    }
+}
+
+/// Apply redirections from left to right, as a new innermost scope.
+fn enter_redirects(redirs: &[Redir]) -> Result<Scope, String> {
+    let mut out: Option<Sink> = None;
+    let mut err: Option<ErrSink> = None;
+    let mut stdin: Option<Source> = None;
+    let clone = |f: &File| f.try_clone().map_err(|e| e.to_string());
+    for (kind, target) in redirs {
+        // `2>&1 > file`: stderr stays where stdout was.
+        if matches!(
+            kind,
+            RedirectKind::StdoutTrunc | RedirectKind::StdoutAppend | RedirectKind::StdoutToErr
+        ) && matches!(err, Some(ErrSink::ToStdout))
+        {
+            err = Some(ErrSink::ToOuterStdout);
+        }
+        match kind {
+            RedirectKind::StdoutTrunc => out = Some(Sink::File(open_for_write(target, false)?)),
+            RedirectKind::StdoutAppend => out = Some(Sink::File(open_for_write(target, true)?)),
             RedirectKind::Stdin => {
-                r.stdin = Some(File::open(&target).map_err(|e| format!("{target}: {e}"))?)
+                let f = File::open(target).map_err(|e| format!("{target}: {e}"))?;
+                stdin = Some(Source::File(f));
             }
-            RedirectKind::StderrTrunc => r.err = ResolvedErr::File(open_for_write(&target, false)?),
-            RedirectKind::StderrAppend => r.err = ResolvedErr::File(open_for_write(&target, true)?),
+            RedirectKind::StderrTrunc => err = Some(ErrSink::File(open_for_write(target, false)?)),
+            RedirectKind::StderrAppend => err = Some(ErrSink::File(open_for_write(target, true)?)),
             RedirectKind::BothTrunc | RedirectKind::BothAppend => {
-                let f = open_for_write(&target, rd.kind == RedirectKind::BothAppend)?;
-                let f2 = f.try_clone().map_err(|e| e.to_string())?;
-                r.out = Some(f);
-                r.err = ResolvedErr::File(f2);
+                let f = open_for_write(target, *kind == RedirectKind::BothAppend)?;
+                err = Some(ErrSink::File(clone(&f)?));
+                out = Some(Sink::File(f));
             }
             RedirectKind::StderrToOut => {
-                r.err = match &r.out {
-                    Some(f) => ResolvedErr::File(f.try_clone().map_err(|e| e.to_string())?),
-                    None => ResolvedErr::ToStdout,
-                };
+                err = match &out {
+                    Some(Sink::File(f)) => Some(ErrSink::File(clone(f)?)),
+                    // stdout already is the old stderr
+                    Some(_) => None,
+                    None => Some(ErrSink::ToStdout),
+                }
+            }
+            RedirectKind::StdoutToErr => {
+                out = match &err {
+                    Some(ErrSink::File(f)) => Some(Sink::File(clone(f)?)),
+                    // stderr already is the old stdout
+                    Some(_) => None,
+                    None => Some(Sink::Stderr),
+                }
             }
         }
     }
-    Ok(r)
-}
-
-/// A command ready to spawn, plus what the shell must do around the spawn.
-struct Prepared {
-    command: Command,
-    /// Data to copy into the child's stdin on a helper thread.
-    feed: Option<Box<dyn Read + Send>>,
-    /// Read end of the pipe holding the child's stdout (pipeline hand-off or
-    /// capture), if any.
-    out_reader: Option<File>,
-    /// `out_reader` must be drained into the shell's logical stdout.
-    capture: bool,
+    Ok(Scope::push(out, err, stdin))
 }
 
 struct Running {
     child: std::process::Child,
-    out_reader: Option<File>,
-    capture: bool,
-    feeder: Option<JoinHandle<()>>,
+    /// Output that goes to in-memory buffers, collected by helper threads.
+    captures: Vec<(usize, JoinHandle<Vec<u8>>)>,
 }
 
-fn prepare_external(
-    shell: &mut Shell,
+/// Start a program with the logical streams as its stdin, stdout and stderr.
+fn spawn_external(
     args: &[String],
     assigns: &[(String, String)],
     unset: &[String],
-    redirects: &[Redirect],
-    input: Option<Source>,
-    pipe_out: bool,
-) -> Result<Prepared, String> {
-    let res = resolve_redirects(shell, redirects)?;
-    let mut command = Command::new(&args[0]);
+) -> io::Result<Running> {
+    let mut command = Process::new(&args[0]);
     command.args(&args[1..]);
     for k in unset {
         command.env_remove(k);
@@ -600,144 +694,89 @@ fn prepare_external(
     for (k, v) in assigns {
         command.env(k, v);
     }
-
-    // stdin: an explicit `<` wins, then the previous pipeline stage, then the
-    // enclosing scope's stdin.
-    let mut feed = None;
-    match res.stdin {
-        Some(f) => {
-            command.stdin(Stdio::from(f));
-        }
-        None => {
-            let src = match input {
-                Some(s) => s,
-                None => ioctx::take_stdin(),
-            };
-            if let Source::Reader(r) = src {
-                command.stdin(Stdio::piped());
-                feed = Some(r);
-            }
-        }
+    if let Some(f) = ioctx::stdin_file()? {
+        command.stdin(Stdio::from(f));
     }
 
-    // stdout
-    let mut out_reader = None;
-    let mut capture = false;
-    let stdout_w: Option<File> = if let Some(f) = res.out {
-        Some(f)
-    } else if pipe_out {
-        let (r, w) = sys::pipe_pair().map_err(|e| e.to_string())?;
-        out_reader = Some(r);
-        Some(w)
-    } else {
-        match ioctx::current_out() {
-            OutKind::Real => None,
-            OutKind::File(f) => Some(f),
-            OutKind::Buffer => {
-                let (r, w) = sys::pipe_pair().map_err(|e| e.to_string())?;
-                out_reader = Some(r);
-                capture = true;
-                Some(w)
-            }
+    // One pipe per buffer, shared when stdout and stderr go to the same one.
+    let mut pipes: Vec<(usize, File, File)> = Vec::new();
+    let mut buffer_writer = |index: usize| -> io::Result<Stdio> {
+        if let Some((_, _, w)) = pipes.iter().find(|(i, _, _)| *i == index) {
+            return Ok(Stdio::from(w.try_clone()?));
         }
+        let (r, w) = sys::pipe_pair()?;
+        let stdio = Stdio::from(w.try_clone()?);
+        pipes.push((index, r, w));
+        Ok(stdio)
     };
-    if let Some(w) = &stdout_w {
-        command.stdout(Stdio::from(w.try_clone().map_err(|e| e.to_string())?));
+    match ioctx::out_dest() {
+        Dest::Stdout => {}
+        Dest::Stderr => {
+            command.stdout(sys::stderr_stdio()?);
+        }
+        Dest::File(f) => {
+            command.stdout(Stdio::from(f));
+        }
+        Dest::Buffer(i) => {
+            command.stdout(buffer_writer(i)?);
+        }
     }
-
-    // stderr
-    let err_kind = match res.err {
-        ResolvedErr::File(f) => ErrKind::File(f),
-        ResolvedErr::ToStdout => ErrKind::ToStdout,
-        ResolvedErr::Inherit => ioctx::current_err(),
-    };
-    match err_kind {
-        ErrKind::Real => {}
-        ErrKind::File(f) => {
+    match ioctx::err_dest() {
+        Dest::Stdout => {
+            command.stderr(sys::stdout_stdio()?);
+        }
+        Dest::Stderr => {}
+        Dest::File(f) => {
             command.stderr(Stdio::from(f));
         }
-        ErrKind::ToStdout => match &stdout_w {
-            Some(w) => {
-                command.stderr(Stdio::from(w.try_clone().map_err(|e| e.to_string())?));
-            }
-            None => {
-                command.stderr(sys::stdout_stdio().map_err(|e| e.to_string())?);
-            }
-        },
+        Dest::Buffer(i) => {
+            command.stderr(buffer_writer(i)?);
+        }
     }
-    drop(stdout_w);
 
     sys::restore_sigint_in_child(&mut command);
-    Ok(Prepared {
-        command,
-        feed,
-        out_reader,
-        capture,
-    })
-}
-
-fn spawn_prepared(p: Prepared) -> io::Result<Running> {
-    let Prepared {
-        mut command,
-        feed,
-        out_reader,
-        capture,
-    } = p;
     ioctx::flush();
-    let mut child = command.spawn()?;
+    let child = command.spawn()?;
     // Close the shell's copies of the child's pipe ends so readers see EOF.
     drop(command);
-    let feeder = feed.map(|mut reader| {
-        let mut stdin = child.stdin.take();
-        thread::spawn(move || {
-            if let Some(w) = stdin.as_mut() {
-                let _ = io::copy(&mut reader, w);
-            }
+    let captures = pipes
+        .into_iter()
+        .map(|(index, mut reader, writer)| {
+            drop(writer);
+            let handle = thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = reader.read_to_end(&mut buf);
+                buf
+            });
+            (index, handle)
         })
-    });
-    Ok(Running {
-        child,
-        out_reader,
-        capture,
-        feeder,
-    })
+        .collect();
+    Ok(Running { child, captures })
 }
 
-/// Drain captured output into the logical stdout, then wait for the child.
+/// Collect captured output, then wait for the child.
 fn finish_running(mut run: Running) -> i32 {
-    if run.capture {
-        if let Some(mut r) = run.out_reader.take() {
-            let mut buf = Vec::new();
-            let _ = r.read_to_end(&mut buf);
-            ioctx::write_out(&buf);
+    for (index, handle) in run.captures {
+        if let Ok(bytes) = handle.join() {
+            ioctx::write_buffer(index, &bytes);
         }
     }
-    let code = match run.child.wait() {
+    match run.child.wait() {
         Ok(st) => sys::exit_status_code(st),
         Err(_) => 1,
-    };
-    if let Some(h) = run.feeder.take() {
-        let _ = h.join();
     }
-    code
 }
 
-fn exec_external(
-    shell: &mut Shell,
-    args: &[String],
-    assigns: &[(String, String)],
-    unset: &[String],
-    redirects: &[Redirect],
-) -> i32 {
-    let prepared = match prepare_external(shell, args, assigns, unset, redirects, None, false) {
-        Ok(p) => p,
-        Err(e) => {
-            errln!("{} {e}", paint("intentshell:", RED));
-            return 1;
+fn exec_external(args: &[String], assigns: &[(String, String)], unset: &[String]) -> i32 {
+    match spawn_external(args, assigns, unset) {
+        Ok(run) => {
+            let status = finish_running(run);
+            // 128 + SIGPIPE
+            if status == 141 {
+                ioctx::child_hit_closed_pipe();
+            }
+            status
         }
-    };
-    match spawn_prepared(prepared) {
-        Ok(run) => finish_running(run),
         Err(e) => {
             errln!("{} {}: {e}", paint("intentshell:", RED), args[0]);
             126
@@ -750,172 +789,281 @@ fn exec_background(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
     if args.is_empty() {
         return 0;
     }
-    let assigns: Vec<(String, String)> = cmd
-        .assignments
-        .iter()
-        .map(|(k, v)| (k.clone(), expand_word_single(shell, v)))
-        .collect();
-    let prepared = match prepare_external(shell, &args, &assigns, &[], &cmd.redirects, None, false)
-    {
-        Ok(p) => p,
-        Err(e) => {
-            errln!("{} {e}", paint("intentshell:", RED));
-            return 1;
-        }
-    };
-    match spawn_prepared(prepared) {
+    let assigns = expand_assignments(shell, cmd);
+    let redirs = expand_redirects(shell, &cmd.redirects);
+    let mut started = None;
+    let status = with_redirects(&redirs, || match spawn_external(&args, &assigns, &[]) {
         Ok(run) => {
-            let pid = run.child.id();
-            let id = shell.next_job_id;
-            shell.job_children.insert(id, run.child);
-            shell.next_job_id += 1;
-            outln!("[{id}] {pid}  {}", cmd.raw);
-            shell.jobs.push(Job {
-                id,
-                pid,
-                command: cmd.raw.clone(),
-                running: true,
-            });
+            started = Some(run.child);
             0
         }
         Err(e) => {
             errln!("{} {}: {e}", paint("intentshell:", RED), args[0]);
             126
         }
+    });
+    if let Some(child) = started {
+        let pid = child.id();
+        let id = shell.next_job_id;
+        shell.job_children.insert(id, child);
+        shell.next_job_id += 1;
+        outln!("[{id}] {pid}  {}", cmd.raw);
+        shell.jobs.push(Job {
+            id,
+            pid,
+            command: cmd.raw.clone(),
+            running: true,
+        });
+    }
+    status
+}
+
+/// One stage of a pipeline, expanded and ready to run.
+struct Stage<'a> {
+    work: Work<'a>,
+    redirs: Vec<Redir>,
+    raw: &'a str,
+}
+
+enum Work<'a> {
+    /// A separate process.
+    External {
+        args: Vec<String>,
+        assigns: Vec<(String, String)>,
+        unset: Vec<String>,
+    },
+    /// A function, alias or builtin, run by the shell itself.
+    Internal {
+        args: Vec<String>,
+        assigns: Vec<(String, String)>,
+    },
+    Block(&'a StmtKind),
+    Assignments(&'a SimpleCommand),
+    NotFound(String),
+    /// Could not be prepared; the message is already printed.
+    Failed,
+}
+
+impl Stage<'_> {
+    fn is_external(&self) -> bool {
+        matches!(self.work, Work::External { .. })
     }
 }
 
-fn exec_multi_pipeline(shell: &mut Shell, cmds: &[SimpleCommand]) -> i32 {
-    // Output of the previous stage, handed to the next one as its stdin.
-    let mut prev: Option<Source> = None;
-    let mut running: Vec<Running> = Vec::new();
-    let total = cmds.len();
-    let mut last_builtin_status: Option<i32> = None;
-
-    for (idx, cmd) in cmds.iter().enumerate() {
-        let is_last = idx + 1 == total;
-        let args = expand_words(shell, &cmd.words);
-        if args.is_empty() {
-            continue;
-        }
-        let assigns: Vec<(String, String)> = cmd
-            .assignments
-            .iter()
-            .map(|(k, v)| (k.clone(), expand_word_single(shell, v)))
-            .collect();
-
-        if is_builtin(&args[0]) {
-            let (status, bytes) = run_builtin_stage(
-                shell,
-                &args[0],
-                &args[1..],
-                &cmd.redirects,
-                prev.take(),
-                !is_last,
-            );
-            if is_last {
-                last_builtin_status = Some(status);
-            } else {
-                prev = Some(Source::Reader(Box::new(Cursor::new(bytes))));
+fn prepare_stage<'a>(shell: &mut Shell, cmd: &'a Command) -> Stage<'a> {
+    let cmd = match cmd {
+        Command::Simple(cmd) => cmd,
+        Command::Block {
+            kind,
+            redirects,
+            raw,
+        } => {
+            return Stage {
+                work: Work::Block(kind),
+                redirs: expand_redirects(shell, redirects),
+                raw,
             }
-            continue;
         }
-
-        let (args, assigns, unset) = match native_rewrite(shell, &args, &assigns) {
-            Some(Ok(r)) => (r.args, r.assigns, r.unset),
-            Some(Err(e)) => {
-                errln!("{} {e}", paint("intentshell:", RED));
-                return 1;
-            }
-            None => (args, assigns, Vec::new()),
+    };
+    let args = expand_words(shell, &cmd.words);
+    if args.is_empty() {
+        return Stage {
+            work: Work::Assignments(cmd),
+            redirs: Vec::new(),
+            raw: &cmd.raw,
         };
-        let prepared = match prepare_external(
-            shell,
-            &args,
-            &assigns,
-            &unset,
-            &cmd.redirects,
-            prev.take(),
-            !is_last,
-        ) {
-            Ok(p) => p,
+    }
+    let assigns = expand_assignments(shell, cmd);
+    let redirs = expand_redirects(shell, &cmd.redirects);
+    let bin = &args[0];
+    let internal =
+        alias_text(shell, bin).is_some() || shell.functions.contains_key(bin) || is_builtin(bin);
+    let work = if internal {
+        Work::Internal { args, assigns }
+    } else if let Some(rewritten) = native_rewrite(shell, &args, &assigns) {
+        match rewritten {
+            Ok(r) => Work::External {
+                args: r.args,
+                assigns: r.assigns,
+                unset: r.unset,
+            },
+            Err(e) => {
+                errln!("{} {e}", paint("intentshell:", RED));
+                Work::Failed
+            }
+        }
+    } else if Shell::find_executable(bin).is_some() {
+        Work::External {
+            args,
+            assigns,
+            unset: Vec::new(),
+        }
+    } else {
+        Work::NotFound(args[0].clone())
+    };
+    Stage {
+        work,
+        redirs,
+        raw: &cmd.raw,
+    }
+}
+
+/// Programs run side by side. Stages that the shell runs itself go one after
+/// another, once every program has started: between two of them the output is
+/// buffered, and towards a program it streams.
+fn exec_multi_pipeline(shell: &mut Shell, cmds: &[Command]) -> i32 {
+    let stages: Vec<Stage> = cmds.iter().map(|c| prepare_stage(shell, c)).collect();
+    let total = stages.len();
+    let mut stdins: Vec<Option<File>> = (0..total).map(|_| None).collect();
+    let mut stdouts: Vec<Option<File>> = (0..total).map(|_| None).collect();
+    let mut internal_before = false;
+    for i in 0..total - 1 {
+        internal_before |= !stages[i].is_external();
+        if !stages[i].is_external() && !stages[i + 1].is_external() {
+            continue;
+        }
+        let pipe = sys::pipe_pair().and_then(|(r, w)| {
+            // The reader may not start before an earlier internal stage has
+            // finished, so keep the program in between from blocking on it.
+            let stall = internal_before && stages[i].is_external() && !stages[i + 1].is_external();
+            Ok((if stall { spool(r)? } else { r }, w))
+        });
+        match pipe {
+            Ok((r, w)) => {
+                stdins[i + 1] = Some(r);
+                stdouts[i] = Some(w);
+            }
             Err(e) => {
                 errln!("{} {e}", paint("intentshell:", RED));
                 return 1;
             }
+        }
+    }
+
+    let mut running: Vec<(usize, Running)> = Vec::new();
+    let mut statuses = vec![0; total];
+    for (i, stage) in stages.iter().enumerate() {
+        let Work::External {
+            args,
+            assigns,
+            unset,
+        } = &stage.work
+        else {
+            continue;
         };
-        match spawn_prepared(prepared) {
-            Ok(mut run) => {
-                if !is_last {
-                    if let Some(r) = run.out_reader.take() {
-                        prev = Some(Source::Reader(Box::new(r)));
-                    }
-                } else {
-                    last_builtin_status = None;
+        maybe_auto_snapshot(shell, args, &written_files(&stage.redirs), stage.raw);
+        let scope = Scope::push(
+            stdouts[i].take().map(Sink::Pipe),
+            None,
+            stdins[i].take().map(Source::File),
+        );
+        let mut started = None;
+        statuses[i] = with_redirects(&stage.redirs, || {
+            match spawn_external(args, assigns, unset) {
+                Ok(run) => {
+                    started = Some(run);
+                    0
                 }
-                running.push(run);
+                Err(e) => {
+                    errln!("{} {}: {e}", paint("intentshell:", RED), args[0]);
+                    126
+                }
             }
-            Err(e) => {
-                errln!("{} {}: {e}", paint("intentshell:", RED), args[0]);
-                return 127;
-            }
+        });
+        drop(scope);
+        running.extend(started.map(|r| (i, r)));
+    }
+
+    // Output of the previous internal stage.
+    let mut handed: Option<Source> = None;
+    for (i, stage) in stages.iter().enumerate() {
+        if stage.is_external() {
+            continue;
+        }
+        let stdin = stdins[i].take().map(Source::File).or(handed.take());
+        if i + 1 == total {
+            let scope = Scope::push(None, None, stdin);
+            statuses[i] = run_internal_stage(shell, stage);
+            drop(scope);
+            continue;
+        }
+        let next_internal = !stages[i + 1].is_external();
+        let out = match stdouts[i].take() {
+            Some(w) => Sink::Pipe(w),
+            None => Sink::Buffer(Vec::new()),
+        };
+        let scope = Scope::push(Some(out), None, stdin);
+        statuses[i] = contained(shell, |sh| run_internal_stage(sh, stage));
+        let bytes = scope.finish();
+        if next_internal {
+            handed = match feed(bytes) {
+                Ok(f) => Some(Source::File(f)),
+                Err(e) => {
+                    errln!("{} {e}", paint("intentshell:", RED));
+                    None
+                }
+            };
         }
     }
 
-    let mut status = 0;
-    for run in running {
-        status = finish_running(run);
+    for (i, run) in running {
+        statuses[i] = finish_running(run);
     }
-    last_builtin_status.unwrap_or(status)
+    statuses[total - 1]
 }
 
-fn run_builtin_with_redirects(
-    shell: &mut Shell,
-    bin: &str,
-    args: &[String],
-    redirects: &[Redirect],
-) -> i32 {
-    if redirects.is_empty() {
-        return run_builtin(shell, bin, args);
-    }
-    run_builtin_stage(shell, bin, args, redirects, None, false).0
-}
-
-/// Run a builtin with its redirections applied to the logical streams.
-/// `input` feeds its stdin (previous pipeline stage); with `capture` its
-/// stdout is returned as bytes (for the next stage) unless redirected.
-fn run_builtin_stage(
-    shell: &mut Shell,
-    bin: &str,
-    args: &[String],
-    redirects: &[Redirect],
-    input: Option<Source>,
-    capture: bool,
-) -> (i32, Vec<u8>) {
-    let res = match resolve_redirects(shell, redirects) {
-        Ok(r) => r,
-        Err(e) => {
-            errln!("intentshell: {e}");
-            return (1, Vec::new());
+fn run_internal_stage(shell: &mut Shell, stage: &Stage) -> i32 {
+    match &stage.work {
+        Work::Internal { args, assigns } => {
+            run_command(shell, args, assigns, &stage.redirs, stage.raw)
         }
-    };
-    let out = match res.out {
-        Some(f) => Some(Sink::File(f)),
-        None if capture => Some(Sink::Buffer(Vec::new())),
-        None => None,
-    };
-    let err = match res.err {
-        ResolvedErr::Inherit => None,
-        ResolvedErr::File(f) => Some(ErrSink::File(f)),
-        ResolvedErr::ToStdout => Some(ErrSink::ToStdout),
-    };
-    let stdin = match res.stdin {
-        Some(f) => Some(Source::Reader(Box::new(f))),
-        None => input,
-    };
-    let scope = Scope::push(out, err, stdin);
-    let code = run_builtin(shell, bin, args);
-    (code, scope.finish())
+        Work::Block(kind) => exec_redirected_block(shell, kind, &stage.redirs, stage.raw),
+        Work::Assignments(cmd) => exec_simple(shell, cmd),
+        Work::NotFound(bin) => {
+            maybe_auto_snapshot(shell, &[], &written_files(&stage.redirs), stage.raw);
+            with_redirects(&stage.redirs, || command_not_found(bin))
+        }
+        Work::External { .. } | Work::Failed => 1,
+    }
+}
+
+/// A pipe that delivers `bytes`, filled by a helper thread.
+fn feed(bytes: Vec<u8>) -> io::Result<File> {
+    let (r, mut w) = sys::pipe_pair()?;
+    thread::spawn(move || {
+        let _ = w.write_all(&bytes);
+    });
+    Ok(r)
+}
+
+/// Read `from` as fast as it delivers, keeping what the reader of the
+/// returned pipe has not asked for yet in memory.
+fn spool(mut from: File) -> io::Result<File> {
+    let (r, mut w) = sys::pipe_pair()?;
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    thread::spawn(move || {
+        let mut buf = [0u8; 16 * 1024];
+        loop {
+            match from.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if tx.send(buf[..n].to_vec()).is_err() {
+                        break;
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
+    });
+    thread::spawn(move || {
+        for chunk in rx {
+            if w.write_all(&chunk).is_err() {
+                break;
+            }
+        }
+    });
+    Ok(r)
 }
 
 fn maybe_auto_snapshot(shell: &Shell, args: &[String], redir_targets: &[String], raw_cmd: &str) {

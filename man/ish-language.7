@@ -68,6 +68,9 @@ performs
 .I "no word splitting"
 and no field splitting: a variable or command substitution always yields
 exactly one word, however many spaces it contains.
+The exception is
+.BR $@ ,
+which gives one word per argument.
 Quoting therefore matters for keeping text out of glob expansion, not for
 protecting spaces.
 .SS Reserved words
@@ -185,7 +188,11 @@ Process ID of the shell.
 .B $#
 Number of positional parameters.
 .TP
-.BR $@ ", " $*
+.B $@
+All positional parameters, each as a separate word, whether quoted or not.
+Expands to no word at all when there are none.
+.TP
+.B $*
 All positional parameters joined by single spaces, as one word.
 .TP
 .BR $0 ", " $1 ", " $2 ", ..."
@@ -211,6 +218,10 @@ runs
 .I command
 and is replaced by its standard output with trailing newlines removed.
 Substitutions nest and may contain pipelines and quotes.
+.B exit
+inside one ends only the substitution.
+A command that only assigns variables has the status of its last
+substitution, or 0 if there is none.
 Backquotes are not special.
 .SS Arithmetic
 .BI $(( expression ))
@@ -308,7 +319,17 @@ Connects standard output of
 .I cmd1
 to standard input of
 .IR cmd2 .
-Builtins can take part on either side of a pipe.
+Builtins, functions, aliases and blocks can take part on either side of a pipe.
+They run inside the shell: variables set by the last stage are kept, while
+.BR exit ,
+.B return
+and
+.B break
+in an earlier stage end only that stage.
+Between two such stages the first finishes before the second starts.
+A program started in a
+.B while read
+loop shares the loop's input.
 The status is that of the last command; earlier stages are ignored.
 A newline is allowed after
 .BR | .
@@ -335,6 +356,11 @@ failed.
 and
 .B ||
 have equal precedence and are evaluated from left to right.
+Either side can be a block,
+.BR return ,
+.B break
+or
+.BR continue .
 A newline is allowed after either.
 .TP
 .IB a " ; " b
@@ -379,24 +405,20 @@ Write or append standard error.
 Write or append both standard output and standard error.
 .TP
 .B 2>&1
-Send standard error to the shell's own standard output.
-This differs from POSIX: it does not follow a
-.B >
-or
-.B |
-on the same command, so
-.B "cmd > file 2>&1"
-leaves error output on the terminal.
-Use
-.B &>
-to capture both streams in a file.
-Inside
-.B $(...)
-the shell's standard output is the substitution, so
-.B 2>&1
-works there as expected.
+Send standard error to where standard output goes.
+.TP
+.BR >&2 ", " 1>&2
+Send standard output to where standard error goes.
 .PP
-Redirections work on builtins as well.
+Redirections are applied from left to right, so
+.B "cmd > file 2>&1"
+sends both streams to the file and
+.B "cmd 2>&1 > file"
+only standard output.
+.PP
+Redirections work on builtins, functions, aliases and blocks as well.
+For a block they follow the closing word, as in
+.BR "while read l do echo $l end < file" .
 Other file descriptor numbers, here-documents and here-strings are not
 supported.
 The target word is expanded like any other, but is not globbed.

@@ -370,10 +370,10 @@ pub fn assess_command(cmd_line: &str) -> RiskAssessment {
             _ => {}
         }
 
-        // Check redirections
-        if (segment.contains(" > ")
-            || segment.contains(">") && !segment.contains(">>") && !segment.contains("2>&1"))
-            && !segment.contains("/dev/null")
+        // Check redirections (`2>&1` and `>&2` write to no file)
+        let files = segment.replace("2>&1", "").replace(">&2", "");
+        if (files.contains(" > ") || files.contains('>') && !files.contains(">>"))
+            && !files.contains("/dev/null")
         {
             bump(
                 &mut level,
