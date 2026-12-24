@@ -199,6 +199,7 @@ fn column(table: &Table, name: &str) -> Result<usize, String> {
 
 fn pick_rows(table: &Table, order: &[usize]) -> Table {
     let mut out = Table::new(table.headers.clone());
+    out.max_width = table.max_width;
     for &row in order {
         out.add_row(table.rows[row].clone());
         for col in 0..table.headers.len() {

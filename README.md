@@ -239,7 +239,7 @@ user = david
 password_command = security find-generic-password -s shop-db -w
 ```
 
-Then `pgdb --conn prod status`, `sshx connect NAME` and `conn list`. Add `via = NAME` to reach a database through one of your SSH servers. Passwords are never written in the file. Details: [named connections](docs/src/connections.md).
+Then `pgdb --conn prod status`, `sshx connect NAME` and `conn list`. Add `via = NAME` to reach a database through one of your SSH servers. Run one command on a group of SSH servers with `conn run @web -- uptime | where status != 0`; it asks before anything that may change them. Passwords are never written in the file. Details: [named connections](docs/src/connections.md).
 
 ### AI provider
 

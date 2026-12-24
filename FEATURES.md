@@ -150,6 +150,9 @@ machine, then use the name: `conn add postgres.prod`, `conn list`,
 connections file; it points to a private file, an environment variable or a
 command such as a keychain lookup. With `via = web`, a database is reached
 through your SSH server `web`.
+Run one command on a whole group of servers and filter the results:
+`conn run @web -- uptime | where status != 0`. It lists the servers and asks
+before anything that may change them.
 More: [named connections](docs/src/connections.md).
 
 ## Configuration and logging

@@ -1637,6 +1637,47 @@ fn risk_and_explain_understand_blocks_and_table_filters() {
 }
 
 #[test]
+fn conn_run_is_rated_by_the_command_the_servers_get() {
+    use intentshell::risk::{assess_command, assess_remote, RiskLevel::*};
+    for (line, level) in [
+        ("uptime", Safe),
+        ("df -h / 2>/dev/null | grep -v tmpfs", Safe),
+        ("systemctl status nginx", Safe),
+        ("systemctl restart nginx", Caution),
+        ("./deploy.sh", Caution),
+        ("sort -o a b", Caution),
+        ("uptime & ./x", Caution),
+        ("echo x > /etc/motd 2>/dev/null", Caution),
+        ("echo x >/dev/null2", Caution),
+        ("rm a", Caution),
+        ("uptime\nrm -rf /srv", Dangerous),
+        ("uptime & rm -rf /srv", Dangerous),
+        ("echo $(rm -rf /srv)", Dangerous),
+        ("bash -c 'rm -rf /srv'", Dangerous),
+        ("cd /srv && sudo ls", Dangerous),
+    ] {
+        let a = assess_remote(line);
+        assert_eq!(a.level, level, "{line}: {:?}", a.reasons);
+        assert!(!a.undoable);
+    }
+    for (line, level) in [
+        ("conn run @web -- uptime", Safe),
+        ("conn run @web -- uptime | where status != 0", Safe),
+        ("conn run @web -- uptime > out.txt", Caution),
+        ("conn run @web -- 'rm -rf /srv; ls'", Dangerous),
+        ("conn run @web -- $cmd", Caution),
+        ("conn list", Safe),
+    ] {
+        assert_eq!(assess_command(line).level, level, "{line}");
+    }
+    let a = assess_command("conn run @web -- rm -rf /srv");
+    assert!(!a.undoable, "undo does not reach servers");
+    let text = intentshell::explain::explain_command("conn run @web -- 'cd /srv && rm -rf x'");
+    assert!(text.contains("on each server"), "{text}");
+    assert!(text.contains("remove (delete) files"), "{text}");
+}
+
+#[test]
 fn test_negates_a_file_test() {
     let dir = make_temp_dir("test-not");
     let file = dir.join("f");
