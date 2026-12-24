@@ -25,7 +25,8 @@ environment.
 | `$?` | exit status of the last command |
 | `$$` | process ID of the shell |
 | `$#` | number of positional parameters |
-| `$@`, `$*` | all positional parameters joined by single spaces, as one word |
+| `$@` | all positional parameters, each as its own word, quoted or not; none at all when there are none |
+| `$*` | all positional parameters joined by single spaces, as one word |
 | `$0` | the script name, or the name given to `ish -c` (otherwise `intentshell`) |
 | `$1`, `$2`, ... | positional parameters of the script, or of the running function |
 | `$PWD` | the current directory |
@@ -51,8 +52,15 @@ count=$(ls | wc -l)
 echo "inner: $(echo $(echo deep))"
 ```
 
-Output is captured through a pipe, so builtins and functions work inside
-`$(...)` too.
+Builtins and functions work inside `$(...)` too. `exit` in it ends only the
+substitution.
+
+A line that only assigns variables has the status of its last substitution, or 0
+if there is none:
+
+```ish
+page=$(curl -fsS $url) || echo "download failed"
+```
 
 ## Arithmetic
 

@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use crate::ai::{self, Message, Resolved};
 use crate::ansi::{paint, BOLD, BRIGHT_CYAN, BRIGHT_MAGENTA, DIM, GREEN};
-use crate::ioctx::{self, Source};
+use crate::ioctx;
 use crate::shell::Shell;
 
 /// Most piped input sent with a prompt.
@@ -45,10 +45,11 @@ fn provider(shell: &Shell) -> Result<Resolved, String> {
 /// Text piped or redirected into the builtin. The process's own stdin is read
 /// only when asked for with `-`, so a script never hangs waiting on it.
 fn piped_input(explicit: bool) -> Result<Option<String>, String> {
-    let reader: Box<dyn Read> = match ioctx::take_stdin() {
-        Source::Reader(r) => r,
-        Source::Real if explicit => Box::new(io::stdin()),
-        Source::Real => return Ok(None),
+    let input = ioctx::stdin_file().map_err(|e| format!("reading input: {e}"))?;
+    let reader: Box<dyn Read> = match input {
+        Some(f) => Box::new(f),
+        None if explicit => Box::new(io::stdin()),
+        None => return Ok(None),
     };
     let mut bytes = Vec::new();
     reader

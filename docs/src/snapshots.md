@@ -38,7 +38,7 @@ under `project`.
 
 - commands that change files by other means: `tee`, `ln`, `sed -i`, `tar`,
   `rsync`, `git`, package managers, editors, your own scripts
-- commands in a multi-stage pipeline (`a | b`), and background commands (`a &`)
+- background commands (`a &`)
 - standard-error redirections (`2>`, `2>>`) on their own
 - ownership, extended attributes and hard links. Contents, permission bits and
   symbolic link targets are saved.

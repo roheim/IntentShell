@@ -67,6 +67,11 @@ pub fn stdout_stdio() -> io::Result<Stdio> {
     Ok(Stdio::from(io::stdout().as_handle().try_clone_to_owned()?))
 }
 
+/// The process's stderr as a `Stdio` for a child's stdout.
+pub fn stderr_stdio() -> io::Result<Stdio> {
+    Ok(Stdio::from(io::stderr().as_handle().try_clone_to_owned()?))
+}
+
 // ---- terminal ---------------------------------------------------------------
 
 fn get_mode(h: Handle) -> Option<Dword> {

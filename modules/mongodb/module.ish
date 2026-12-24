@@ -12,12 +12,13 @@
 # it runs inside mongosh and is steered by environment variables, so passwords
 # never appear in a process list) and dump.sh (mongodump/mongorestore, same rule).
 #
-# Language notes for editors of this file: there is no word splitting, a
-# function's variable changes are discarded when it returns, functions cannot
-# be piped or redirected (capture them with $(...)), and `$@` is a single word.
-# So subcommands receive their arguments as $1..$9 (missing ones are empty and
-# skipped), helpers print results, and anything that must run elevated or needs
-# quoting goes through `sh -c` with validated values only.
+# Language notes for editors of this file: there is no word splitting, and a
+# function's variable changes are discarded when it returns. In ish 0.7.0 and
+# earlier, functions cannot be piped or redirected (capture them with $(...))
+# and `$@` is a single word. So subcommands receive their arguments as $1..$9
+# (missing ones are empty and skipped), helpers print results, and anything that
+# must run elevated or needs quoting goes through `sh -c` with validated values
+# only.
 
 # ---------------------------------------------------------------- settings --
 # Every MDB_* variable can be set in the environment before the module loads.

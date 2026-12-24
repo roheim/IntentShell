@@ -11,7 +11,8 @@ tell a deliberate design choice from a gap. Everything here is true of version
 |---|---|---|
 | Block endings | `fi`, `done`, `esac`, `}` | `end` for `if`, `for`, `while` and `fn` (`fi` and `done` are also accepted) |
 | Functions | `name() { ... }` | `fn name(a, b) ... end`, with named parameters |
-| Word splitting | unquoted `$var` splits on whitespace | never; a variable is always one word |
+| Word splitting | unquoted `$var` splits on whitespace | never; a variable is always one word (`$@` is one per argument, quoted or not) |
+| Pipelines | each stage in a subshell | builtins, functions and blocks run in the shell itself, so the last stage can set variables |
 | Function variables | global unless declared `local` | every change inside a function is discarded on return |
 | `then` / `do` | required | optional |
 | `test` | `-a`, `-o`, `-r`, `-w`, ... | the options listed in [Builtin commands](builtins.md#tests-and-io) |
@@ -29,7 +30,7 @@ text:
 - parameter expansion other than `${NAME}` and `${NAME:-default}`: no `${#NAME}`,
   `${NAME:=x}`, `${NAME#pat}`, `${NAME%pat}`, `${NAME/a/b}`, arrays
 - arithmetic assignment (`+=`, `++`), exponentiation, octal numbers
-- redirection of other file descriptors (`3>`, `>&2`)
+- redirection of file descriptors other than 0, 1 and 2 (`3>`)
 - builtins `eval`, `exec`, `local`, `wait`, `trap`, `getopts`, `ulimit`,
   `umask`, `command`, `builtin` and `readonly`; `set -e`, `-u` and `-x` are
   accepted but do nothing
@@ -40,9 +41,6 @@ text:
 
 ## Behavior that surprises people
 
-- **`2>&1` follows the shell, not the command.** `cmd > file 2>&1` leaves
-  errors on the terminal; use `cmd &> file`. See
-  [Pipelines, lists and redirection](language/pipelines.md#redirection).
 - **A glob that matches nothing stays as typed**, so `rm *.nothing` tries to
   delete a file literally called `*.nothing`.
 - **`env` is a builtin table**, not the `env` program.

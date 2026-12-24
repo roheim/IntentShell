@@ -285,6 +285,27 @@ eq "$?" 0
 check "pipeline status ignores earlier stages"
 echo piped | cat > /dev/null
 check "builtin piped into external"
+fn pair()
+  echo one
+  echo two
+end
+eq "$(pair | tail -1)" two
+check "function piped into external"
+n=0
+printf 'a\nb\n' | while read l do
+  n=$((n + 1))
+end
+eq "$n" 2
+check "while read from a pipe"
+x=$(false)
+eq "$?" 1
+check "assignment keeps the status of \$(...)"
+fn guard()
+  false || return 4
+  echo unreachable
+end
+eq "$(guard; echo $?)" 4
+check "return after ||"
 
 # ------------------------------------------------------------ redirections --
 section "redirections"
@@ -324,6 +345,14 @@ check "&>> appends both"
 sh -c 'echo to-out; echo to-err 1>&2' > mix 2>&1
 eq "$(grep -c . < mix)" 2
 check "2>&1 merges stderr into the redirected stdout"
+pair > $W/pair
+eq "$(tail -1 $W/pair)" two
+check "function output redirected"
+while read l do last=$l end < $W/pair
+eq "$last" two
+check "file redirected into a loop"
+eq "$(echo oops >&2)" ""
+check ">&2 leaves stdout empty"
 echo hidden > /dev/null
 check "redirect to /dev/null"
 ls $W/no/such/path 2> /dev/null
@@ -430,6 +459,13 @@ eq "$(argc a b c)" 3
 check "\$# counts arguments"
 eq "$(all_args a b c)" "a b c"
 check "\$@ lists arguments"
+fn count_args()
+  c=0
+  for a in "$@" do c=$((c + 1)) end
+  echo $c
+end
+eq "$(count_args a 'b c' d)" 3
+check "\$@ keeps arguments separate"
 eq "$(first_arg x y)" x
 check "\$1 positional"
 eq "$(shifted x y z)" y

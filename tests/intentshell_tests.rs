@@ -97,6 +97,8 @@ fn risk_classifier_scores_accurately() {
         assess_command("chmod 777 secret").level,
         RiskLevel::Dangerous
     );
+    assert_eq!(assess_command("echo oops >&2").level, RiskLevel::Safe);
+    assert!(assess_command("make >build.log 2>&1").undoable);
 }
 
 #[test]
@@ -107,6 +109,7 @@ fn explain_describes_pipelines_and_flags() {
     assert!(out.contains("gzip"));
     assert!(out.contains("DANGEROUS"));
     assert!(out.contains("undoable"));
+    assert!(explain_command("echo oops >&2").contains("send stdout to stderr"));
 }
 
 #[test]
@@ -1166,4 +1169,170 @@ fn info_performance_providers_are_listed_and_consistent() {
         0
     );
     std::env::remove_var("INTENTSHELL_INFO_SAMPLE_MS");
+}
+
+// ---- pipes, redirects and statuses of functions and blocks ------------------
+
+/// Run a script in a fresh directory; stdout only, trailing newlines trimmed.
+fn run_in_temp(script: &str) -> String {
+    let home = make_temp_dir("lang-home");
+    let work = make_temp_dir("lang-work");
+    let out = ish_c(&home, &work, script);
+    let _ = fs::remove_dir_all(&home);
+    let _ = fs::remove_dir_all(&work);
+    out
+}
+
+#[test]
+#[cfg_attr(windows, ignore = "needs Unix tools such as sh, cat, grep")]
+fn functions_and_blocks_work_in_pipes_and_redirects() {
+    assert_eq!(
+        run_in_temp("fn f() echo in; sh -c 'echo ext' end\nf | tr a-z A-Z"),
+        "IN\nEXT"
+    );
+    assert_eq!(
+        run_in_temp("fn f() echo one end\nf > o; f >> o; cat o"),
+        "one\none"
+    );
+    assert_eq!(
+        run_in_temp("for x in b a do echo $x end | sort > o; cat o"),
+        "a\nb"
+    );
+    // Variables set by the last stage are kept.
+    assert_eq!(
+        run_in_temp("n=0; printf 'a\\nb\\n' | while read l do n=$((n+1)); echo $l end; echo $n"),
+        "a\nb\n2"
+    );
+    // A function in the middle reads the pipe and writes to the next stage.
+    assert_eq!(
+        run_in_temp("fn up() tr a-z A-Z end\necho hi | up | cat"),
+        "HI"
+    );
+    // Aliases are expanded in pipelines and keep their redirections.
+    assert_eq!(
+        run_in_temp("alias hi='echo hello'\nhi | tr a-z A-Z; hi > o; cat o"),
+        "HELLO\nhello"
+    );
+}
+
+#[test]
+#[cfg_attr(windows, ignore = "needs Unix tools such as sh, cat, grep")]
+fn commands_in_a_while_read_loop_leave_the_remaining_lines() {
+    let body = "do sh -c true; echo \"<$l>\" end";
+    assert_eq!(
+        run_in_temp(&format!("printf '1\\n2\\n3\\n' | while read l {body}")),
+        "<1>\n<2>\n<3>"
+    );
+    assert_eq!(
+        run_in_temp(&format!(
+            "printf '1\\n2\\n3\\n' > in; while read l {body} < in"
+        )),
+        "<1>\n<2>\n<3>"
+    );
+}
+
+#[test]
+#[cfg_attr(windows, ignore = "needs Unix tools such as sh, cat, grep")]
+fn pipelines_with_blocks_neither_hang_nor_run_on() {
+    // The writer stops when its reader is gone.
+    assert_eq!(run_in_temp("while true do echo y end | head -1"), "y");
+    assert_eq!(
+        run_in_temp("while true do sh -c 'echo z' end | head -1"),
+        "z"
+    );
+    assert_eq!(run_in_temp("yes | while read l do echo $l; break end"), "y");
+    // More than a pipe holds, through a program between two loops.
+    assert_eq!(
+        run_in_temp(
+            "for i in 1 2 3 do seq 1 50000 end | cat | while read l do last=$l end; echo $last"
+        ),
+        "50000"
+    );
+}
+
+#[test]
+#[cfg_attr(windows, ignore = "needs Unix tools such as sh, cat, grep")]
+fn functions_and_pipelines_can_be_undone() {
+    for change in [
+        "fn f() echo new end\nf > o",
+        "for x in new do echo $x end > o",
+        "echo new | sort > o",
+        "echo new | nosuch 2> /dev/null > o",
+        "rm o | cat",
+    ] {
+        let script = format!("echo old > o\n{change}\nundo > /dev/null; cat o");
+        assert_eq!(run_in_temp(&script), "old", "{change}");
+    }
+}
+
+#[test]
+fn assignment_takes_the_status_of_its_substitution() {
+    assert_eq!(run_in_temp("x=$(false); echo $?"), "1");
+    assert_eq!(
+        run_in_temp("x=$(true); echo $?; false; y=1; echo $?"),
+        "0\n0"
+    );
+    // `exit` leaves only the substitution.
+    assert_eq!(run_in_temp("x=$(exit 4) || echo \"failed $?\""), "failed 4");
+    assert_eq!(
+        run_in_temp("fn f() echo out; return 3 end\nx=$(f); echo \"$x $?\""),
+        "out 3"
+    );
+}
+
+#[test]
+fn control_words_work_after_and_or() {
+    assert_eq!(
+        run_in_temp("fn f() false || return 3; echo no end\nf; echo $?"),
+        "3"
+    );
+    assert_eq!(
+        run_in_temp("for i in 1 2 3 do test $i = 2 && continue; echo $i end"),
+        "1\n3"
+    );
+    assert_eq!(
+        run_in_temp("for i in 1 2 3 do test $i = 2 && break; echo $i end"),
+        "1"
+    );
+    // `end` closes the block instead of being the value.
+    assert_eq!(run_in_temp("fn f() false; return end\nf; echo $?"), "1");
+    assert!(needs_continuation("cat f | while read l do"));
+}
+
+#[test]
+#[cfg_attr(windows, ignore = "needs Unix tools such as sh, cat, grep")]
+fn stderr_redirects_follow_posix_order() {
+    let (out, err, _) = run_ish("echo a >&2; echo b 1>&2; echo c");
+    assert_eq!((out.as_str(), err.as_str()), ("c\n", "a\nb\n"));
+    let e = "fn e() echo E >&2; echo O end\n";
+    assert_eq!(run_in_temp(&format!("{e}e 2> /dev/null")), "O");
+    assert_eq!(
+        run_in_temp(&format!("{e}x=$(e 2>&1 > /dev/null); echo \"[$x]\"")),
+        "[E]"
+    );
+    assert_eq!(run_in_temp(&format!("{e}e > o 2>&1; cat o")), "E\nO");
+    assert_eq!(run_in_temp(&format!("{e}e 2>&1 | sort | tr EO eo")), "e\no");
+}
+
+#[test]
+fn all_arguments_stay_separate_words() {
+    let show = "fn show() for a in \"$@\" do echo \"[$a]\" end end\n";
+    assert_eq!(
+        run_in_temp(&format!("{show}show a 'b c' ''")),
+        "[a]\n[b c]\n[]"
+    );
+    // Passed on unchanged, and nothing at all when there are none.
+    assert_eq!(
+        run_in_temp(&format!("{show}fn pass() show $@ end\npass a 'b c'; pass")),
+        "[a]\n[b c]"
+    );
+    assert_eq!(
+        run_in_temp("fn f() for a in \"$*\" do echo \"[$a]\" end end\nf a 'b c'"),
+        "[a b c]"
+    );
+    assert_eq!(run_in_temp("fn f() x=$@; echo \"$x\" end\nf a b"), "a b");
+    assert_eq!(
+        run_in_temp(&format!("{show}fn f() show \"<$@>\" end\nf a b")),
+        "[<a]\n[b>]"
+    );
 }

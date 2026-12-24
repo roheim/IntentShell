@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::ansi::{paint, BOLD, BRIGHT_CYAN, CYAN, DIM, GRAY, GREEN, RED, YELLOW};
-use crate::ast::{RedirectKind, StmtKind};
+use crate::ast::{Command, RedirectKind, StmtKind};
 use crate::expand::{expand_word_single, expand_words};
 use crate::parser::parse_script;
 use crate::risk::assess_command;
@@ -78,9 +78,17 @@ fn preview_pipeline(shell: &mut Shell, pipe: &crate::ast::Pipeline, out: &mut St
         if idx > 0 {
             out.push_str(&format!("  {}\n", paint("↓ piped into", YELLOW)));
         }
-        let args = expand_words(shell, &cmd.words);
-        let redirs: Vec<(RedirectKind, String)> = cmd
-            .redirects
+        let (args, redirects) = match cmd {
+            Command::Simple(c) => (expand_words(shell, &c.words), &c.redirects),
+            Command::Block { redirects, .. } => {
+                out.push_str(&paint(
+                    "  Compound statement would execute its body.\n",
+                    DIM,
+                ));
+                (Vec::new(), redirects)
+            }
+        };
+        let redirs: Vec<(RedirectKind, String)> = redirects
             .iter()
             .map(|r| (r.kind, expand_word_single(shell, &r.target)))
             .collect();
@@ -144,6 +152,12 @@ fn preview_pipeline(shell: &mut Shell, pipe: &crate::ast::Pipeline, out: &mut St
                         "  {} Would read stdin from {} ({status})\n",
                         paint("<", CYAN),
                         target
+                    ));
+                }
+                RedirectKind::StdoutToErr => {
+                    out.push_str(&format!(
+                        "  {} Would send stdout to stderr\n",
+                        paint("→", CYAN)
                     ));
                 }
                 RedirectKind::StderrToOut => {

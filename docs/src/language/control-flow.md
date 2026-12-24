@@ -42,9 +42,14 @@ end
 The words after `in` are expanded, including globs and command substitutions,
 and the body runs once for each result with the variable set to it. The
 variable keeps its last value after the loop. `done` is accepted in place of
-`end`. A `for` without `in` is a parse error. Because there is no word
-splitting, `for w in $text` iterates once; to loop over lines or words, list
-them out or use globs.
+`end`. `for a in "$@"` visits each argument. A `for` without `in` is a parse
+error. Because there is no word splitting, `for w in $text` iterates once; to
+loop over lines or words, list them out, use globs, or read them with `while
+read`:
+
+```ish
+git branch | while read b do echo "branch: $b" end
+```
 
 ## while
 
@@ -61,7 +66,7 @@ A loop that would run more than a million times is stopped with an error.
 ## break and continue
 
 `break` leaves the innermost `for` or `while`; `continue` skips to its next
-iteration. Outside a loop they do nothing.
+iteration. Both can follow `&&` or `||`. Outside a loop they do nothing.
 
 ```ish
 for n in 1 2 3 4 do
@@ -89,7 +94,7 @@ works too: `fn add(a, b) echo $((a + b)) end`.
 On a call:
 
 - Named parameters are set to the first arguments. Missing ones are empty.
-- `$1`, `$2`, `$#` and `$@` are set to all of the arguments, and `shift` changes
+- `$1`, `$2`, `$#`, `$@` and `$*` are set to all of the arguments, and `shift` changes
   only the function's copy.
 - Assignments in front of the call (`LEVEL=3 build`) are visible inside the
   function.
@@ -118,7 +123,8 @@ echo "5! = $(fact 5)"
 ```
 
 `return [n]` leaves the function with status `n`; without a number it uses the
-status of the previous command. A function with no `return` returns the status
+status of the previous command. It can follow `&&` or `||`, as in
+`test -f $1 || return 1`. A function with no `return` returns the status
 of its last command. Functions can call themselves.
 
 Functions are defined when the `fn` statement runs, so define a function before

@@ -149,6 +149,7 @@ fn main() {
                 let cwd_str = shell.cwd().to_string_lossy().to_string();
                 intentshell::hooks::run(&mut shell, "preexec", &[trimmed.to_string()]);
                 let code = eval_script(&mut shell, trimmed);
+                shell.return_signal = None;
                 intentshell::hooks::run(
                     &mut shell,
                     "postexec",

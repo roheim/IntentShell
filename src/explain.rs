@@ -147,11 +147,13 @@ fn explain_stage(stage: &str, out: &mut String) {
             i += 2;
             continue;
         }
-        if a == "2>&1" {
-            out.push_str(&format!(
-                "      {} → merge stderr into stdout\n",
-                paint(a, YELLOW)
-            ));
+        let merged = match a.as_str() {
+            "2>&1" => Some("merge stderr into stdout"),
+            ">&2" | "1>&2" => Some("send stdout to stderr"),
+            _ => None,
+        };
+        if let Some(desc) = merged {
+            out.push_str(&format!("      {} → {desc}\n", paint(a, YELLOW)));
             i += 1;
             continue;
         }
@@ -177,6 +179,9 @@ fn explain_stage(stage: &str, out: &mut String) {
 
 fn describe_binary(bin: &str, args: &[String]) -> &'static str {
     match bin {
+        "if" => "run commands if a condition succeeds",
+        "for" => "repeat commands for each item",
+        "while" => "repeat commands as long as a condition succeeds",
         "ls" => "list directory contents",
         "files" | "ll" => "IntentShell structured directory listing with sizes & metadata",
         "procs" => "IntentShell structured process table",

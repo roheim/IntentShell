@@ -42,7 +42,8 @@ echo "say \"hi\""          # say "hi"
 ```
 
 **There is no word splitting.** A variable or command substitution always
-yields exactly one word, however many spaces it holds:
+yields exactly one word, however many spaces it holds (`$@` gives one word per
+argument):
 
 ```ish
 files="a b c"

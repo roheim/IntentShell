@@ -13,75 +13,122 @@ pub fn expand_words(shell: &mut Shell, words: &[Word]) -> Vec<String> {
     out
 }
 
+/// Expand to exactly one string; several arguments are joined by spaces.
 pub fn expand_word_single(shell: &mut Shell, word: &Word) -> String {
-    let (s, _quoted) = expand_word_parts(shell, &word.parts, true);
-    s
+    let fields = expand_fields(shell, &word.parts);
+    let texts: Vec<String> = fields.into_iter().map(|f| f.text).collect();
+    texts.join(" ")
 }
 
 pub fn expand_word_with_glob(shell: &mut Shell, word: &Word) -> Vec<String> {
-    let (s, has_unquoted_glob) = expand_word_parts(shell, &word.parts, true);
-    if !has_unquoted_glob {
-        return vec![s];
+    let mut out = Vec::new();
+    for f in expand_fields(shell, &word.parts) {
+        let matches = if f.glob {
+            expand_glob(&f.text)
+        } else {
+            Vec::new()
+        };
+        if matches.is_empty() {
+            out.push(f.text);
+        } else {
+            out.extend(matches);
+        }
     }
-    let matches = expand_glob(&s);
-    if matches.is_empty() {
-        vec![s]
-    } else {
-        matches
+    out
+}
+
+/// One of the words that a source word expands to.
+#[derive(Default)]
+struct Field {
+    text: String,
+    /// Contains an unquoted pattern character.
+    glob: bool,
+}
+
+/// Collects fields. Only `$@` ever starts a new one.
+#[derive(Default)]
+struct Fields {
+    done: Vec<Field>,
+    cur: Option<Field>,
+}
+
+impl Fields {
+    fn cur(&mut self) -> &mut Field {
+        self.cur.get_or_insert_with(Field::default)
+    }
+
+    fn push(&mut self, s: &str) {
+        self.cur().text.push_str(s);
+    }
+
+    /// The first argument joins the text before `$@`, the last the text after.
+    fn push_args(&mut self, args: &[String]) {
+        for (i, arg) in args.iter().enumerate() {
+            if i > 0 {
+                self.done.extend(self.cur.take());
+            }
+            self.push(arg);
+        }
     }
 }
 
-fn expand_word_parts(shell: &mut Shell, parts: &[WordPart], allow_tilde: bool) -> (String, bool) {
-    let mut out = String::new();
-    let mut has_unquoted_glob = false;
-
+fn expand_fields(shell: &mut Shell, parts: &[WordPart]) -> Vec<Field> {
+    let mut f = Fields::default();
     for (idx, part) in parts.iter().enumerate() {
         match part {
             WordPart::Literal(s) => {
-                let text = if allow_tilde && idx == 0 {
-                    expand_tilde(s)
-                } else {
-                    s.clone()
-                };
+                let text = if idx == 0 { expand_tilde(s) } else { s.clone() };
                 if text.contains('*')
                     || text.contains('?')
                     || (text.contains('[') && text.contains(']'))
                 {
-                    has_unquoted_glob = true;
+                    f.cur().glob = true;
                 }
-                out.push_str(&text);
-            }
-            WordPart::SingleQuoted(s) => {
-                out.push_str(s);
+                f.push(&text);
             }
             WordPart::DoubleQuoted(inner) => {
-                let (s, _) = expand_word_parts(shell, inner, false);
-                out.push_str(&s);
-            }
-            WordPart::Var(name) => {
-                if let Some(val) = shell.get_var(name) {
-                    out.push_str(&val);
+                if inner.is_empty() {
+                    f.push("");
+                }
+                for p in inner {
+                    expand_part(shell, p, &mut f);
                 }
             }
-            WordPart::VarDefault(name, default_val) => match shell.get_var(name) {
-                Some(val) if !val.is_empty() => out.push_str(&val),
-                _ => out.push_str(default_val),
-            },
-            WordPart::Arith(expr) => match crate::arith::eval(shell, expr) {
-                Ok(n) => out.push_str(&n.to_string()),
-                Err(e) => {
-                    errln!("intentshell: arithmetic: {e}");
-                    out.push('0');
-                }
-            },
-            WordPart::CmdSubst(cmd) => {
-                let captured = crate::exec::capture_command_output(shell, cmd);
-                out.push_str(captured.trim_end_matches(&['\n', '\r'][..]));
-            }
+            _ => expand_part(shell, part, &mut f),
         }
     }
+    f.done.extend(f.cur.take());
+    f.done
+}
 
-    (out, has_unquoted_glob)
+/// Expand anything but unquoted literals and double-quoted text.
+fn expand_part(shell: &mut Shell, part: &WordPart, f: &mut Fields) {
+    match part {
+        WordPart::Literal(s) | WordPart::SingleQuoted(s) => f.push(s),
+        WordPart::DoubleQuoted(inner) => {
+            for p in inner {
+                expand_part(shell, p, f);
+            }
+        }
+        WordPart::Var(name) if name == "@" => f.push_args(&shell.positional_args),
+        WordPart::Var(name) => f.push(&shell.get_var(name).unwrap_or_default()),
+        WordPart::VarDefault(name, default_val) => match shell.get_var(name) {
+            Some(val) if !val.is_empty() => f.push(&val),
+            _ => f.push(default_val),
+        },
+        WordPart::Arith(expr) => match crate::arith::eval(shell, expr) {
+            Ok(n) => f.push(&n.to_string()),
+            Err(e) => {
+                errln!("intentshell: arithmetic: {e}");
+                f.push("0");
+            }
+        },
+        WordPart::CmdSubst(cmd) => {
+            let (text, status) = crate::exec::capture_command(shell, cmd);
+            shell.subst_status = Some(status);
+            f.push(text.trim_end_matches(&['\n', '\r'][..]));
+        }
+    }
 }
 
 pub fn expand_tilde(s: &str) -> String {
