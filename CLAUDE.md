@@ -15,6 +15,7 @@ cargo build --release          # binary at target/release/ish
 cargo run -- -c "files --json" # run a command string
 cargo run -- script.ish        # run a script
 ./start-linux.sh               # build if stale, then start (also start-macos.sh, start-windows.sh)
+./clean.sh --dry-run           # list build output; without the flag, delete it per category after asking
 docs/check-docs.sh             # docs vs code consistency
 INTENTSHELL_HOME=$(mktemp -d) target/release/ish tests/features.ish   # end-to-end script
 cargo run -- --explain "rm -rf dist"

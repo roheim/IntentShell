@@ -68,7 +68,7 @@ history, the snapshot store, hooks and info providers.
 | `tests/*_module_tests.rs`, `tests/apache_module.rs` | per-module tests against stubs and fakes (`tests/fixtures/`); `tests/mongodb-container.sh` runs mongodb against a real server |
 | `docs/`, `man/` | this book and the man pages |
 | `packaging/` | rpm, deb, arch, aur and per-module packages |
-| `build.sh`, `build-macos.sh`, `build-linux.sh`, `build-windows.ps1`, `start-*.sh`, `push.sh` | build, launch and publish scripts |
+| `build.sh`, `build-macos.sh`, `build-linux.sh`, `build-windows.ps1`, `start-*.sh`, `clean.sh`, `push.sh` | build, launch, clean and publish scripts |
 | `.github/` | workflows, issue and pull request templates, `CODEOWNERS`, Dependabot |
 
 ## Conventions

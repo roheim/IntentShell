@@ -81,6 +81,25 @@ Targets that cannot run on the current machine are skipped when you ask for
 "all", and fail when you name them. RPM, DEB and Arch builds package `git archive
 HEAD`, so **commit first**; uncommitted changes are not included.
 
+## Cleaning up: clean.sh
+
+```console
+$ ./clean.sh --dry-run             # list what each category would delete, with sizes
+$ ./clean.sh                       # the same list, asking before each category
+```
+
+| Category | Deletes |
+|---|---|
+| `build` | `target/` and `modules/*/target/` |
+| `modules` | `modules/*/module.bin` (`.exe` on Windows) |
+| `packages` | `dist/`, including packages of older versions |
+| `junk` | `.DS_Store`, `*.rs.bk`, `*.pdb`, `rustc-ice-*.txt`, `mutants.out*/` |
+
+Categories with nothing to delete are skipped. Enter means no, and `q` stops.
+Files tracked by git are never deleted, and nothing outside the checkout is
+touched. Documentation is kept, including the built book in `docs/book/`. On
+Windows, run it from Git Bash or MSYS2.
+
 ## RPM packages
 
 ```console
