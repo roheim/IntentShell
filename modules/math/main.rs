@@ -3121,6 +3121,10 @@ fn run(c: &mut Ctx, args: &[String]) -> R<()> {
         return Ok(());
     }
     if cmd == "calc" || cmd == "eval" {
+        if matches!(&args[1..], [a] if matches!(a.as_str(), "help" | "--help" | "-h")) {
+            help();
+            return Ok(());
+        }
         return do_calc(c, &args[1..]);
     }
     let a = parse_args(&args[1..])?;
