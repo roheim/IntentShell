@@ -31,8 +31,8 @@ holds `ish.exe`, the licence and the README (the CI workflow publishes the same
 zip as a build artifact). Unzip it somewhere and add that folder to `PATH`.
 
 ```powershell
-Expand-Archive ish-0.6.0-windows-x86_64.zip -DestinationPath $env:LOCALAPPDATA\ish
-[Environment]::SetEnvironmentVariable("Path", "$env:Path;$env:LOCALAPPDATA\ish\ish-0.6.0-windows-x86_64", "User")
+Expand-Archive ish-0.7.0-windows-x86_64.zip -DestinationPath $env:LOCALAPPDATA\ish
+[Environment]::SetEnvironmentVariable("Path", "$env:Path;$env:LOCALAPPDATA\ish\ish-0.7.0-windows-x86_64", "User")
 ```
 
 Differences from Linux and macOS: Unix tools such as `ls` and `grep` are not
@@ -60,7 +60,7 @@ The tarball holds the `ish` binary, the licence, the README and the man pages,
 for a manual install:
 
 ```console
-$ tar -xzf ish-0.6.0-macos-arm64.tar.gz
+$ tar -xzf ish-0.7.0-macos-arm64.tar.gz
 $ sudo install -m 0755 ish /usr/local/bin/ish
 $ sudo install -d /usr/local/share/man/man1 /usr/local/share/man/man5 /usr/local/share/man/man7
 $ sudo install -m 0644 man/man1/*.1 /usr/local/share/man/man1/
@@ -170,7 +170,7 @@ safer start: most terminal emulators let you set the command to run.
 
 ```console
 $ ish --version
-intentshell 0.6.0
+intentshell 0.7.0
 $ ish -c 'echo hello from $0'
 hello from intentshell
 $ man ish
