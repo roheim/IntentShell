@@ -14,6 +14,6 @@ pkgbase = intentshell
 	optdepends = curl: live LLM providers for the intent planner
 	options = !debug
 	source = intentshell-0.8.0.tar.gz::https://github.com/roheim/IntentShell/archive/refs/tags/v0.8.0.tar.gz
-	sha256sums = 1b98f6eed3816dfbac5a06e9dd59207ac2967b4cda1e9e9e6ca39a4ac15997c2
+	sha256sums = 26978a2b85a501bd5491d98ce1bcfe0800032dbfd8f1cfd3ce14cd6020cadb54
 
 pkgname = intentshell
