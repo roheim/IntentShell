@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/ish-wordmark-dark.svg">
+    <img src="assets/logo/ish-wordmark-light.svg" alt="ish" height="120">
+  </picture>
+</p>
+
 # IntentShell ✦
 
 [![CI](https://github.com/roheim/IntentShell/actions/workflows/ci.yml/badge.svg)](https://github.com/roheim/IntentShell/actions/workflows/ci.yml) [![License: GPL-2.0](https://img.shields.io/badge/license-GPL--2.0-blue.svg)](LICENSE)
