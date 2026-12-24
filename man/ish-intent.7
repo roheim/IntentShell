@@ -170,8 +170,8 @@ shell, C, C++, Swift, SQL, CSV) and sizes with the unit attached to the number
 \(lqunder\(rq.
 .SH LANGUAGE-MODEL PROVIDERS
 When a provider is available the planner asks it first and uses its answer; if
-the call fails or returns something unusable, the offline planner is used
-instead.
+the call fails or returns something unusable, a message says why and the
+offline planner is used instead.
 The provider is asked for one safe command as JSON with
 .BR command ,
 .B explanation
@@ -181,53 +181,46 @@ fields.
 Whatever it returns is subject to the same risk assessment as any command and
 is never run without confirmation.
 .PP
-The request sent to the provider consists of the goal you typed, the name of the
-operating system (macOS or Linux) and your current directory (with the home
-directory abbreviated to
+The planner sends the goal you typed, the name of the operating system and your
+current directory (with the home directory abbreviated to
 .BR ~ ).
-File contents, command output, and environment variables are not sent.
-.PP
+.B "ai chat"
+sends the prompt and any piped input in place of the goal.
+Nothing else is sent.
 Requests are made with
 .BR curl (1),
-which must be installed, with a 12 second timeout.
+which must be installed.
 .PP
 The provider is chosen by the
-.B INTENTSHELL_LLM_PROVIDER
-variable or the
 .B "ai provider"
-builtin:
+builtin, else the
+.B INTENTSHELL_LLM_PROVIDER
+variable, else
+.IR ai.conf :
 .TP
 .B auto
 (default) The first of these that is configured:
-a custom endpoint
-.RB ( INTENTSHELL_LLM_URL ),
-OpenAI
-.RB ( OPENAI_API_KEY ),
-Anthropic
-.RB ( ANTHROPIC_API_KEY ),
-Ollama
-.RB ( OLLAMA_HOST ).
+a custom OpenAI-compatible endpoint, an OpenAI key, an Anthropic key, Ollama.
 Otherwise the offline planner.
 .TP
 .B openai
 OpenAI chat completions, or an OpenAI-compatible server at
-.BR INTENTSHELL_LLM_URL .
+.B INTENTSHELL_LLM_URL
+or
+.BR url .
 Default model
-.BR gpt\-4o\-mini .
-Needs
-.B OPENAI_API_KEY
-(or a custom URL).
+.BR gpt\-6\-luna .
 .TP
 .B anthropic
 The Anthropic Messages API.
-Needs
-.BR ANTHROPIC_API_KEY .
 Default model
-.BR claude\-3\-5\-haiku\-latest .
+.BR claude\-haiku\-5\-5 .
 .TP
 .B ollama
-A local Ollama server at
+An Ollama server at
 .B OLLAMA_HOST
+or
+.B url
 (default
 .BR http://127.0.0.1:11434 ).
 Default model
@@ -236,18 +229,67 @@ Default model
 .B offline
 Never use the network.
 .PP
-If the chosen provider has no key,
-.B "ai status"
-reports that the offline planner is being used.
-Set another model with
+Providers retire models; set another with
+.BR "ai model NAME" ,
 .B INTENTSHELL_LLM_MODEL
 or
-.BR "ai model NAME" ;
-the defaults above are those built into this release and may be out of date
-for the provider.
-.PP
+.BR model .
+.SS Setting up
+.B "ai setup PROVIDER"
+writes a commented
+.IR $INTENTSHELL_HOME/ai.conf ,
 .B "ai status"
-shows the active provider and whether automatic detection is on.
+shows what is in use, and
+.B "ai test"
+sends one tiny request.
+.I /etc/ish/ai.conf
+is read first, for all users; your own file wins.
+A file that anyone can write to is refused.
+.PP
+.RS
+.nf
+provider = anthropic
+timeout = 30
+
+[anthropic]
+model = claude\-haiku\-5\-5
+key_command = security find\-generic\-password \-s ish\-anthropic \-w
+.fi
+.RE
+.PP
+The sections are
+.BR [openai] ,
+.B [anthropic]
+and
+.BR [ollama] ,
+each with
+.BR model ,
+.B url
+and at most one of
+.B key_file
+(a file only you can read),
+.B key_command
+(a command that prints the key) and
+.B key_env
+(the name of a variable).
+A key is never written in the file itself.
+Without a key setting,
+.B OPENAI_API_KEY
+or
+.B ANTHROPIC_API_KEY
+is used.
+.SS Asking questions
+.BR "ai chat" " [" \- "] [\fIprompt\fR ...]"
+prints the model's answer, and never runs anything.
+Text piped or redirected in is sent along, up to 100 KB.
+.B \-
+reads the standard input of
+.B ish
+itself.
+With no prompt and no input it starts a conversation, which
+.B exit
+or Ctrl+D ends.
+The status is 1 if there was no answer.
 .SH AUTOMATIC DETECTION
 A line that is not a command is planned automatically when all of these hold:
 .IP \(bu 3
@@ -304,8 +346,9 @@ is printed and the status is 127.
 ? extract backup.tar.gz
 ? search for TODO
 dryrun ? show largest folders
-ai provider ollama
-ai model llama3.1
+ai setup ollama
+ai test
+cargo build 2>&1 | ai chat "why does this fail?"
 .fi
 .RE
 .SH SEE ALSO

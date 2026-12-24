@@ -969,6 +969,9 @@ check "ai auto off"
 ai auto on > /dev/null
 eq "$(ai auto)" on
 check "ai auto on"
+ai chat hello 2> /dev/null
+eq $? 1
+check "ai chat fails without a provider"
 out=$(ai ask show last 5 git commits)
 has "$out" "git log"
 check "ai ask plans a git log"

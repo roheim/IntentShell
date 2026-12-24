@@ -21,7 +21,11 @@ IntentShell combines seamless POSIX/Unix command passthrough with a built-in saf
   - Run normal commands directly (`ls -la`, `git status`, `cat app.log | grep ERR | wc -l`).
   - Prefix with `?` (or type plain English whose first word is not an existing command, e.g. `show disk usage`) to plan a command, see its risk level and explanation, dry-run it, edit it, or execute it.
   - Works **100% offline** out of the box with a deterministic cross-platform planner for file search, disk usage, ports, git, archives, processes, line counts, and more.
-  - Optional live LLM support via `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_HOST`, or custom OpenAI-compatible `INTENTSHELL_LLM_URL`.
+  - Optional planning by a language model; see AI below.
+
+- **AI (`ai chat`, optional)**
+  - Ask a question, or ask about piped text: `cargo build 2>&1 | ai chat "why does this fail?"`. `ai chat` alone starts a conversation; replies are only text and never run.
+  - OpenAI, Anthropic, local Ollama, or any OpenAI-compatible server. Set `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`, or run `ai setup` and keep the key in a keychain or private file; then `ai test`. Setup and usage: [docs/src/ai.md](docs/src/ai.md).
 
 - **Built-in Explain Engine (`explain <cmd>` / `Ctrl+X` / `Alt+E`)**
   - Breaks pipelines, redirections, flags, and commands into plain-English stages with risk badges (`SAFE`, `CAUTION`, `DANGEROUS`).
@@ -221,6 +225,10 @@ password_command = security find-generic-password -s shop-db -w
 ```
 
 Then `pgdb --conn prod status`, `sshx connect NAME` and `conn list`. Passwords are never written in the file. Details: [named connections](docs/src/connections.md).
+
+### AI provider
+
+`~/.intentshell/ai.conf` (written by `ai setup PROVIDER`) sets the provider, models, endpoint, timeout and where to find the key. `ai status` shows what is in use. Details: [using AI](docs/src/ai.md).
 
 ### Environment Variables
 

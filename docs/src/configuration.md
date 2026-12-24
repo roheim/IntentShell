@@ -115,13 +115,15 @@ on Windows), `XDG_CONFIG_HOME` (for `ish/ishrc`) and `PATH` are read as usual.
 | Command | Effect | Environment equivalent |
 |---|---|---|
 | `snap on` / `snap off` | Automatic snapshots on or off | `INTENTSHELL_AUTO_SNAP` |
-| `ai provider NAME` | Intent provider (any name is accepted; unknown names behave like `auto`) | `INTENTSHELL_LLM_PROVIDER` |
+| `ai provider NAME` | Intent provider (`auto`, `openai`, `anthropic`, `ollama` or `offline`) | `INTENTSHELL_LLM_PROVIDER` |
 | `ai model NAME` | Model name | `INTENTSHELL_LLM_MODEL` |
 | `ai auto on` / `ai auto off` | Automatic detection of natural language | `INTENTSHELL_AUTO_INTENT` |
 | `theme NAME` | Color theme | `INTENTSHELL_THEME` |
 | `alias`, `unalias`, `export`, `set` | Aliases and variables | |
 
-There is no builtin for the snapshot size limit or the custom endpoint URL.
+There is no builtin for the snapshot size limit or the custom endpoint URL. The
+endpoint, models, timeout and API key sources can be set in
+[`ai.conf`](ai.md#the-settings-file).
 
 ## Color themes
 
@@ -155,6 +157,11 @@ output still turn colors off entirely.
 SSH hosts and database connections are data in `connections.conf`, not in the
 startup files. See [Named connections](connections.md).
 
+## AI providers
+
+The provider, models and where to find API keys are data in `ai.conf`. See
+[Using AI](ai.md#the-settings-file).
+
 ## The state directory
 
 Everything `ish` keeps lives in `$INTENTSHELL_HOME`:
@@ -163,6 +170,7 @@ Everything `ish` keeps lives in `$INTENTSHELL_HOME`:
 ~/.intentshell/
 ├── config.intentshell        startup script
 ├── connections.conf          named connections
+├── ai.conf                   AI provider settings
 ├── history                   one JSON object per line
 └── store/
     ├── blobs/ab/abcdef…      saved file contents, named by SHA-256

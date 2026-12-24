@@ -1,8 +1,9 @@
-use std::env;
 use std::io::{self, BufRead};
 
 use serde::Deserialize;
 
+use crate::ai::{self, Message};
+pub use crate::ai::{provider_status, ProviderStatus};
 use crate::ansi::{paint, BOLD, BRIGHT_CYAN, BRIGHT_MAGENTA, CYAN, DIM, GRAY, GREEN, RED, YELLOW};
 use crate::dryrun::dryrun_command;
 use crate::explain::explain_command;
@@ -15,125 +16,6 @@ pub struct IntentPlan {
     pub explanation: String,
     pub source: String, // "offline", "openai", "anthropic", "ollama", etc.
     pub alternatives: Vec<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct ProviderStatus {
-    pub active: String,
-    pub details: String,
-}
-
-pub fn provider_status(shell: &Shell) -> ProviderStatus {
-    let pref = shell.config.llm_provider.to_lowercase();
-    let has_openai = env::var_os("OPENAI_API_KEY").is_some();
-    let has_anthropic = env::var_os("ANTHROPIC_API_KEY").is_some();
-    let has_custom = shell.config.llm_url.is_some();
-    let has_ollama = env::var_os("OLLAMA_HOST").is_some();
-
-    match pref.as_str() {
-        "offline" => ProviderStatus {
-            active: "offline".to_string(),
-            details: "Deterministic local intent planner (no network calls)".to_string(),
-        },
-        "openai" => ProviderStatus {
-            active: if has_openai || has_custom {
-                "openai"
-            } else {
-                "offline"
-            }
-            .to_string(),
-            details: if has_openai {
-                format!(
-                    "OpenAI API (model: {})",
-                    shell.config.llm_model.as_deref().unwrap_or("gpt-4o-mini")
-                )
-            } else {
-                "OPENAI_API_KEY not set — falling back to offline planner".to_string()
-            },
-        },
-        "anthropic" => ProviderStatus {
-            active: if has_anthropic {
-                "anthropic"
-            } else {
-                "offline"
-            }
-            .to_string(),
-            details: if has_anthropic {
-                format!(
-                    "Anthropic API (model: {})",
-                    shell
-                        .config
-                        .llm_model
-                        .as_deref()
-                        .unwrap_or("claude-3-5-haiku-latest")
-                )
-            } else {
-                "ANTHROPIC_API_KEY not set — falling back to offline planner".to_string()
-            },
-        },
-        "ollama" => ProviderStatus {
-            active: "ollama".to_string(),
-            details: format!(
-                "Ollama local ({}, model: {})",
-                env::var("OLLAMA_HOST").unwrap_or_else(|_| "http://127.0.0.1:11434".to_string()),
-                shell
-                    .config
-                    .llm_model
-                    .as_deref()
-                    .unwrap_or("qwen2.5-coder:7b")
-            ),
-        },
-        _ => {
-            if has_custom {
-                ProviderStatus {
-                    active: "custom".to_string(),
-                    details: format!(
-                        "Custom LLM URL: {}",
-                        shell.config.llm_url.as_deref().unwrap_or("")
-                    ),
-                }
-            } else if has_openai {
-                ProviderStatus {
-                    active: "openai".to_string(),
-                    details: format!(
-                        "OpenAI API (model: {})",
-                        shell.config.llm_model.as_deref().unwrap_or("gpt-4o-mini")
-                    ),
-                }
-            } else if has_anthropic {
-                ProviderStatus {
-                    active: "anthropic".to_string(),
-                    details: format!(
-                        "Anthropic API (model: {})",
-                        shell
-                            .config
-                            .llm_model
-                            .as_deref()
-                            .unwrap_or("claude-3-5-haiku-latest")
-                    ),
-                }
-            } else if has_ollama {
-                ProviderStatus {
-                    active: "ollama".to_string(),
-                    details: format!(
-                        "Ollama ({}, model: {})",
-                        env::var("OLLAMA_HOST")
-                            .unwrap_or_else(|_| "http://127.0.0.1:11434".to_string()),
-                        shell
-                            .config
-                            .llm_model
-                            .as_deref()
-                            .unwrap_or("qwen2.5-coder:7b")
-                    ),
-                }
-            } else {
-                ProviderStatus {
-                    active: "offline".to_string(),
-                    details: "Offline planner active (set OPENAI_API_KEY, ANTHROPIC_API_KEY, or OLLAMA_HOST for LLM)".to_string(),
-                }
-            }
-        }
-    }
 }
 
 /// Heuristic: returns true when input looks like a natural-language request rather than a command.
@@ -232,11 +114,13 @@ pub fn plan_intent(shell: &Shell, query: &str) -> Result<IntentPlan, String> {
         return Err("Empty intent query. Try: ? find rust files larger than 10kb".to_string());
     }
 
-    let status = provider_status(shell);
-    if status.active != "offline" {
-        if let Ok(plan) = plan_via_llm(shell, &status.active, q) {
-            return Ok(plan);
-        }
+    match ai::resolve(shell) {
+        Ok(to) if to.name != "offline" => match plan_via_llm(shell, &to, q) {
+            Ok(plan) => return Ok(plan),
+            Err(e) => warn_fallback(&e),
+        },
+        Ok(_) => {}
+        Err(e) => warn_fallback(&e),
     }
 
     plan_offline(q)
@@ -861,7 +745,7 @@ pub fn plan_offline(query: &str) -> Result<IntentPlan, String> {
     }
 
     Err(format!(
-        "Couldn't map \"{query}\" with the offline planner. Set OPENAI_API_KEY, ANTHROPIC_API_KEY, or OLLAMA_HOST for full AI planning (see `ai status`)."
+        "Couldn't map \"{query}\" with the offline planner. Set up an AI provider for full planning (`ai setup`, then `ai status`)."
     ))
 }
 
@@ -984,118 +868,56 @@ struct LlmCommandJson {
     alternatives: Vec<String>,
 }
 
-fn plan_via_llm(shell: &Shell, provider: &str, query: &str) -> Result<IntentPlan, String> {
-    let os = if cfg!(target_os = "macos") {
-        "macOS"
-    } else {
-        "Linux"
-    };
-    let cwd = shell.cwd_display();
-    let system_prompt = format!(
-        "You are IntentShell, an AI shell assistant on {os}. Current directory: {cwd}. \
-         Translate the user's request into a single safe, idiomatic shell command. \
-         Respond ONLY with compact JSON: {{\"command\":\"...\",\"explanation\":\"...\",\"alternatives\":[]}}"
+fn warn_fallback(error: &str) {
+    errln!(
+        "{} AI request failed ({error}); using the offline planner",
+        paint("✦", YELLOW)
     );
+}
 
-    let (url, auth_header, body) = match provider {
-        "anthropic" => {
-            let key = env::var("ANTHROPIC_API_KEY").map_err(|_| "ANTHROPIC_API_KEY not set")?;
-            let model = shell
-                .config
-                .llm_model
-                .clone()
-                .unwrap_or_else(|| "claude-3-5-haiku-latest".to_string());
-            let body = serde_json::json!({
-                "model": model,
-                "max_tokens": 300,
-                "system": system_prompt,
-                "messages": [{"role": "user", "content": query}]
-            });
-            (
-                "https://api.anthropic.com/v1/messages".to_string(),
-                vec![
-                    format!("x-api-key: {key}"),
-                    "anthropic-version: 2023-06-01".to_string(),
-                ],
-                body,
-            )
-        }
-        "ollama" => {
-            let host =
-                env::var("OLLAMA_HOST").unwrap_or_else(|_| "http://127.0.0.1:11434".to_string());
-            let model = shell
-                .config
-                .llm_model
-                .clone()
-                .unwrap_or_else(|| "qwen2.5-coder:7b".to_string());
-            let body = serde_json::json!({
-                "model": model,
-                "stream": false,
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": query}
-                ]
-            });
-            (
-                format!("{}/api/chat", host.trim_end_matches('/')),
-                vec![],
-                body,
-            )
-        }
-        _ => {
-            let url = shell
-                .config
-                .llm_url
-                .clone()
-                .unwrap_or_else(|| "https://api.openai.com/v1/chat/completions".to_string());
-            let key = env::var("OPENAI_API_KEY").unwrap_or_default();
-            let model = shell
-                .config
-                .llm_model
-                .clone()
-                .unwrap_or_else(|| "gpt-4o-mini".to_string());
-            let body = serde_json::json!({
-                "model": model,
-                "temperature": 0.1,
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": query}
-                ]
-            });
-            let headers = if key.is_empty() {
-                vec![]
-            } else {
-                vec![format!("Authorization: Bearer {key}")]
-            };
-            (url, headers, body)
-        }
-    };
-
-    let payload = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
-    let stdout = crate::http::post_json(&url, &auth_header, &payload, 12)?;
-
-    let resp: serde_json::Value = serde_json::from_slice(&stdout).map_err(|e| e.to_string())?;
-    let text = resp
-        .pointer("/choices/0/message/content")
-        .or_else(|| resp.pointer("/content/0/text"))
-        .or_else(|| resp.pointer("/message/content"))
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| "unexpected LLM response format".to_string())?;
-
-    let json_slice = extract_json_object(text).unwrap_or(text);
+fn plan_via_llm(shell: &Shell, to: &ai::Resolved, query: &str) -> Result<IntentPlan, String> {
+    let system_prompt = format!(
+        "You are IntentShell, an AI shell assistant on {}. Current directory: {}. \
+         Translate the user's request into a single safe, idiomatic shell command. \
+         Respond ONLY with compact JSON: {{\"command\":\"...\",\"explanation\":\"...\",\"alternatives\":[]}}",
+        os_name(),
+        shell.cwd_display()
+    );
+    let text = ai::complete(to, &system_prompt, &[Message::user(query)])?;
+    let json_slice = extract_json_object(&text).unwrap_or(&text);
     let parsed: LlmCommandJson =
         serde_json::from_str(json_slice).map_err(|e| format!("LLM JSON parse error: {e}"))?;
 
+    // A command with control characters could show one thing and run another.
+    let command = parsed.command.trim().to_string();
+    if command.is_empty() || command != ai::sanitize(&command) {
+        return Err("the reply has no usable command".to_string());
+    }
+
     Ok(IntentPlan {
-        command: parsed.command.trim().to_string(),
+        command,
         explanation: if parsed.explanation.is_empty() {
             "Planned by configured LLM provider.".to_string()
         } else {
-            parsed.explanation
+            ai::sanitize(&parsed.explanation)
         },
-        source: provider.to_string(),
-        alternatives: parsed.alternatives,
+        source: to.name.clone(),
+        alternatives: parsed
+            .alternatives
+            .iter()
+            .map(|a| ai::sanitize(a))
+            .collect(),
     })
+}
+
+pub(crate) fn os_name() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macOS"
+    } else if cfg!(windows) {
+        "Windows"
+    } else {
+        "Linux"
+    }
 }
 
 fn extract_json_object(text: &str) -> Option<&str> {

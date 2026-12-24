@@ -78,48 +78,25 @@ with a space is not recognized.
 When nothing matches, you get:
 
 ```text
-✦ Couldn't map "tell me a joke" with the offline planner. Set OPENAI_API_KEY,
-ANTHROPIC_API_KEY, or OLLAMA_HOST for full AI planning (see `ai status`).
+✦ Couldn't map "tell me a joke" with the offline planner. Set up an AI provider
+for full planning (`ai setup`, then `ai status`).
 ```
 
-## Language-model providers
+## Planning with AI
 
-With a provider configured, the planner asks it first and uses its answer. If
-the call fails or the reply cannot be used, the offline planner takes over.
-The provider is asked for one safe command as JSON (`command`, `explanation`,
-`alternatives`). Whatever it returns gets the same risk assessment as any other
-command and is never run without your confirmation.
+With an [AI provider set up](ai.md#setting-up), the planner asks it first and
+uses its answer. If the call fails or the reply cannot be used, a message says
+why and the offline planner takes over. The provider is asked for one safe
+command as JSON (`command`, `explanation`, `alternatives`). Whatever it returns
+gets the same risk assessment as any other command and is never run without
+your confirmation.
 
-**What is sent:** the goal you typed, the operating system name (macOS or
-Linux) and your current directory, with the home directory shortened to `~`.
-File contents, command output and environment variables are not sent. Requests
-are made with `curl`, which must be installed, with a 12-second timeout.
+**What is sent:** the goal you typed, the operating system name and your current
+directory, with the home directory shortened to `~`. File contents, command
+output and environment variables are not sent.
 
-| Provider | Needs | Default model |
-|---|---|---|
-| `openai` | `OPENAI_API_KEY`, or `INTENTSHELL_LLM_URL` for an OpenAI-compatible server | `gpt-4o-mini` |
-| `anthropic` | `ANTHROPIC_API_KEY` | `claude-3-5-haiku-latest` |
-| `ollama` | a running Ollama server at `OLLAMA_HOST` (default `http://127.0.0.1:11434`) | `qwen2.5-coder:7b` |
-| `offline` | nothing; never uses the network | n/a |
-| `auto` (default) | the first of: custom URL, OpenAI key, Anthropic key, `OLLAMA_HOST`; otherwise offline | n/a |
-
-The default model names are those compiled into this release. Providers retire
-models, so set one you know works with `INTENTSHELL_LLM_MODEL` or `ai model
-NAME`.
-
-```console
-$ ai status
-✦ active provider: offline  —  Offline planner active (set OPENAI_API_KEY, ANTHROPIC_API_KEY, or OLLAMA_HOST for LLM)
-  auto-intent: ON  (toggle with `ai auto on|off`)
-$ ai provider ollama
-✦ LLM provider set to 'ollama'
-$ ai model llama3.1
-✦ LLM model set to 'llama3.1'
-```
-
-If the chosen provider lacks its key, `ai status` says the offline planner is
-being used. To make the choice permanent, put the `ai` commands in
-[`config.intentshell`](configuration.md#startup-files).
+`ai status` shows the provider in use. Providers, models, keys and `ai chat` are
+described in [Using AI](ai.md).
 
 ## Automatic detection
 
