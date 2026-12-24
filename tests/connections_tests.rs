@@ -29,7 +29,7 @@ impl Env {
         script(
             &root.join("psql"),
             &format!(
-                "#!/bin/sh\necho \"psql host=$PGHOST user=$PGUSER db=$PGDATABASE pw=$PGPASSWORD service=$PGSERVICE\" >> {log}\nexit 2\n"
+                "#!/bin/sh\necho \"psql hostaddr=$PGHOSTADDR port=$PGPORT host=$PGHOST user=$PGUSER db=$PGDATABASE pw=$PGPASSWORD service=$PGSERVICE\" >> {log}\nexit 2\n"
             ),
         );
         script(
@@ -39,6 +39,16 @@ impl Env {
         script(
             &root.join("fakessh"),
             &format!("#!/bin/sh\necho \"ssh $*\" >> {log}\n"),
+        );
+        // For tunnels: runs LocalCommand like ssh does once it is connected,
+        // then stays until it is stopped.
+        script(
+            &root.join("tunnelssh"),
+            &format!(
+                "#!/bin/sh\necho \"ssh pid=$$ $*\" >> {log}\n\
+                 for a in \"$@\"; do case $a in LocalCommand=*) sh -c \"${{a#LocalCommand=}}\";; esac; done\n\
+                 exec sleep 60\n"
+            ),
         );
         std::fs::write(root.join("home/connections.conf"), connections).unwrap();
         Env { root }
@@ -255,4 +265,145 @@ fn ssh_names_and_their_precedence() {
     assert!(e.log().trim_end().ends_with("other"));
     e.ish("sshx tunnel add t -L 1:localhost:2 web; sshx tunnel up t");
     assert!(e.log().contains("1:localhost:2 web1.example"));
+}
+
+const VIA: &str = "[ssh.web]\nhost = web1.example\nuser = deploy\nport = 2200\n\
+[postgres.prod]\nhost = db.example\nuser = david\nvia = web\n\
+[postgres.near]\nvia = web\ndefault = yes\n\
+[mysql.shop]\nvia = web\nport = 3307\n\
+[mysql.sock]\nvia = web\nsocket = /run/x.sock\n\
+[mongodb.docs]\nhost = db.example\nvia = web\n";
+
+/// The text between `from` and the next space.
+fn field<'a>(text: &'a str, from: &str) -> &'a str {
+    let start = text
+        .find(from)
+        .unwrap_or_else(|| panic!("no {from} in {text}"))
+        + from.len();
+    text[start..].split_whitespace().next().unwrap_or("")
+}
+
+fn via_env(tag: &str) -> (Env, String) {
+    let e = Env::new(tag, VIA);
+    let ssh = format!("export SSHX_SSH={}; ", e.root.join("tunnelssh").display());
+    (e, ssh)
+}
+
+#[test]
+fn via_reaches_the_database_through_ssh() {
+    let (e, ssh) = via_env("via");
+    e.ish(&format!("{ssh} pgdb --conn prod status"));
+    let log = e.log();
+    let forward = field(&log, "-L ");
+    let port = forward
+        .strip_prefix("127.0.0.1:")
+        .and_then(|f| f.strip_suffix(":db.example:5432"))
+        .unwrap_or_else(|| panic!("{log}"));
+    assert!(log.contains("-l deploy -p 2200"), "{log}");
+    assert!(log.contains(" web1.example\n"), "{log}");
+    // libpq keeps the real name, for certificates and ~/.pgpass.
+    assert!(
+        log.contains(&format!(
+            "psql hostaddr=127.0.0.1 port={port} host=db.example"
+        )),
+        "{log}"
+    );
+    let alive = Command::new("kill")
+        .args(["-0", field(&log, "pid=")])
+        .output()
+        .unwrap();
+    assert!(!alive.status.success(), "the tunnel is still open");
+
+    // The default connection, in a pipeline, without a host.
+    e.ish(&format!("{ssh} pgdb status | cat"));
+    let log = e.log();
+    assert!(log.contains(":localhost:5432 "), "{log}");
+    assert!(log.contains("psql hostaddr=127.0.0.1"), "{log}");
+}
+
+#[test]
+fn via_without_a_separate_address_uses_the_local_end() {
+    let (e, ssh) = via_env("viamy");
+    e.ish(&format!("{ssh} mydb --conn shop status"));
+    let log = e.log();
+    let forward = field(&log, "-L ");
+    assert!(forward.ends_with(":localhost:3307"), "{log}");
+    let port = forward.split(':').nth(1).unwrap();
+    assert!(
+        log.contains(&format!("--host=127.0.0.1 --port={port}")),
+        "{log}"
+    );
+    let out = e.ish(&format!("{ssh} mydb --conn sock status"));
+    assert!(out.contains("'via' cannot be used with 'socket'"), "{out}");
+    assert_eq!(e.log(), "");
+}
+
+#[test]
+fn via_failure_stops_the_command() {
+    let e = Env::new("viafail", VIA);
+    let bad = e.root.join("badssh");
+    script(
+        &bad,
+        "#!/bin/sh\necho 'Permission denied (publickey).' >&2\nexit 255\n",
+    );
+    let out = e.ish(&format!(
+        "export SSHX_SSH={}; pgdb --conn prod status",
+        bad.display()
+    ));
+    assert!(out.contains("Permission denied (publickey)."), "{out}");
+    assert!(out.contains("sshx connect web"), "{out}");
+    assert_eq!(e.log(), "");
+}
+
+#[test]
+fn via_never_controls_the_local_service() {
+    let (e, ssh) = via_env("viasvc");
+    for cmd in [
+        "pgdb --conn near restart --yes",
+        "mydb --conn shop restart --yes",
+        "mdb --conn docs stop --yes",
+    ] {
+        let out = e.ish(&format!(
+            "export MDB_BIN={}; {ssh} {cmd}",
+            e.root.join("fakessh").display()
+        ));
+        assert!(
+            out.contains(
+                "only acts on the server of this machine, not the one reached through web"
+            ),
+            "{cmd}: {out}"
+        );
+    }
+}
+
+#[test]
+fn via_follows_the_order_of_ssh_names() {
+    let (e, ssh) = via_env("viaorder");
+    std::fs::write(
+        e.root.join("home/connections.conf"),
+        "[postgres.a]\nhost = db\nvia = alias\n",
+    )
+    .unwrap();
+    std::fs::write(e.root.join("ssh/config"), "Host alias\n  HostName x\n").unwrap();
+    e.ish(&format!("{ssh} pgdb --conn a status"));
+    let log = e.log();
+    assert!(
+        log.contains("/ssh/config") && log.contains(" alias\n"),
+        "{log}"
+    );
+}
+
+#[test]
+fn conn_shows_and_adds_via() {
+    let e = Env::new("viaconn", VIA);
+    let list = e.ish("conn list postgres --json");
+    assert!(list.contains("\"via\": \"web\""), "{list}");
+    // The server's file describes this machine, not the far end.
+    let conf = e.root.join("postgresql.conf");
+    std::fs::write(&conf, "port = 6543\n").unwrap();
+    let out = e.ish(&format!(
+        "export PGDB_CONF={}; conn add postgres.new via=web",
+        conf.display()
+    ));
+    assert!(out.contains("via = web") && !out.contains("6543"), "{out}");
 }
