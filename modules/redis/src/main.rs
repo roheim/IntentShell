@@ -859,7 +859,7 @@ Service control: REDIS_SERVICE_CMD='cmd words' runs `cmd words ACTION`;
 REDIS_CONFIG names the config file for a direct start.
 ";
 
-const MANIFEST: &str = "description: Redis management: service control, memory, clients and slow queries\nversion: 0.5.0\ncommand: redis\n\
+const MANIFEST: &str = "description: Redis management: service control, memory, clients and slow queries\nversion: 0.6.0\ncommand: redis\n\
 connection: redis host=REDIS_HOST port=REDIS_PORT user=REDIS_USER database=REDIS_DB password=REDIS_PASSWORD\n\
 connection-unset: REDIS_URL REDISCLI_AUTH\n\
 connection-override: -h --host -p --port --url\n";

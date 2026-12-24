@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const SEP: char = '\u{1f}';
-const VERSION: &str = "0.5.0";
+const VERSION: &str = "0.6.0";
 const DESCRIPTION: &str = "Docker and Podman: containers, images, logs and safe cleanup";
 
 fn main() {

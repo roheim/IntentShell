@@ -1,7 +1,7 @@
 # Maintainer: roheim <297956+roheim@users.noreply.github.com>
 
 pkgname=intentshell
-pkgver=0.5.0
+pkgver=0.6.0
 pkgrel=1
 pkgdesc='Intent-aware, snapshot-safe, AI-native shell (ish)'
 arch=('x86_64' 'aarch64')

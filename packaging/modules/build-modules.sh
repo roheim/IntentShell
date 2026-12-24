@@ -44,7 +44,7 @@
 #   OUT             output directory (default <repo>/dist/modules/<format>)
 #   ISH_MODULE_IMAGE_DEB / _RPM / _ARCH   container images
 #   ISH_MODULE_DOCKER_ARGS                extra flags for `docker run` (proxy, CA bundle)
-#   ISH_MODULE_CORE_MIN   minimum core version to require, e.g. 0.5.0 (default: any)
+#   ISH_MODULE_CORE_MIN   minimum core version to require, e.g. 0.6.0 (default: any)
 #   ISH_MODULE_TAG        git tag the AUR package downloads (default v<Cargo.toml version>)
 #
 # Container formats need Docker and work from macOS or Linux. The sources are

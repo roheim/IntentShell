@@ -259,7 +259,7 @@ fn binary_cli_smoke_tests() {
 
     let ver = Command::new(bin).arg("--version").output().unwrap();
     assert!(ver.status.success());
-    assert!(String::from_utf8_lossy(&ver.stdout).contains("intentshell 0.5.0"));
+    assert!(String::from_utf8_lossy(&ver.stdout).contains("intentshell 0.6.0"));
 
     let pipe_out = Command::new(bin)
         .args(["-c", "echo 'alpha\nbeta\ngamma' | grep beta"])

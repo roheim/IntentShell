@@ -10,7 +10,7 @@
 # and set a real checksum with `updpkgsums`.
 
 pkgname=intentshell
-pkgver=0.5.0
+pkgver=0.6.0
 pkgrel=1
 pkgdesc='Intent-aware, snapshot-safe, AI-native shell (ish)'
 arch=('x86_64' 'aarch64')

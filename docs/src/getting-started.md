@@ -6,7 +6,7 @@ directory. Start the shell with `ish`:
 ```console
 $ mkdir -p /tmp/ish-demo && cd /tmp/ish-demo
 $ ish
-✦ IntentShell 0.5.0  intent: offline  auto-snap: ON  type `help` or `? <goal>`
+✦ IntentShell 0.6.0  intent: offline  auto-snap: ON  type `help` or `? <goal>`
 /tmp/ish-demo ↺ ❯
 ```
 

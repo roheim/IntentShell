@@ -1,5 +1,5 @@
 # description: Manage Apache HTTPD 2.4: service, virtual hosts, TLS certificates, logs, health
-# version: 0.5.0
+# version: 0.6.0
 #
 # Usage: apache help
 #
