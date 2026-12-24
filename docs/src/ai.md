@@ -200,6 +200,67 @@ standard input: `cat log | ish -c 'ai chat - "what went wrong?"'`.
 `ai chat` with nothing else starts a conversation in the interactive shell. The
 model remembers the last few exchanges until you leave with `exit` or `Ctrl+D`.
 
+### Questions about your own setup
+
+In the interactive shell, `ai chat` can look at your logs, services and
+connections, but only when you say yes. Ask a question that depends on them,
+and the model can ask to see what it needs:
+
+```console
+~ ↺ ❯ ai chat "why did my last command fail?"
+✦ This would be sent to anthropic at https://api.anthropic.com:
+  │ <setup topic="logs">
+  │ 2026-12-24T08:39:12Z info ish[30842] user=alice: command status=1 cwd="/w" cmd="mysql -p*** app"
+  │ </setup>
+  Recognized passwords and keys are replaced by ***. Check for others.
+  Send it? [y/N] ›
+```
+
+You see the exact text and where it would go. Only `y` or `yes` sends it.
+After any other answer the model is told that you declined, and it answers
+without the data. It may come back with a request for other data, which you are
+asked about again, at most three times per question.
+
+To offer something yourself, name it with `--with`; you are still shown it and
+asked:
+
+```console
+$ ai chat --with services "is anything broken?"
+$ ai chat --with logs,connections "which database did I use last?"
+$ ai chat --with log:nginx "why does it not start?"
+```
+
+| Topic | What it holds |
+|---|---|
+| `logs` | the last 60 lines of your [activity log](logging.md): commands, directories, exit statuses |
+| `services` | failed and running services from the [services module](services.md) if it is loaded, else the failed services that `info services` lists |
+| `connections` | type, name, host, port, user, database, jump host and TLS mode of your [connections](connections.md) |
+| `log:NAME` | the last 50 log lines of service `NAME`; needs the services module |
+
+Each topic is cut to 12 KB and long lines are shortened.
+
+**Passwords and keys** are taken out before you are shown the text:
+
+- where a connection's password or key file is stored is never included;
+- the values of variables with names like `PASSWORD`, `TOKEN` or `..._KEY`, of
+  `password_env` and `password_file`, and of the AI key are removed wherever
+  they appear. A `password_command` or `key_command` is not run for this, so
+  those values are not known;
+- so is anything that looks like a secret: `password=...`, `mysql -p...`,
+  passwords in URLs, `Authorization` headers, private keys, the usual API key
+  formats and long random strings.
+
+This hides too much rather than too little, but no filter recognizes every
+secret. Read the text before you say yes.
+
+**In a script nothing extra is sent**, because nobody can agree to it. The same
+goes for `ish -c`, `$(...)`, background jobs and when error output is
+redirected. The model is not offered anything there, and `--with` prints a
+message and sends only your question.
+
+In a conversation, data you agreed to stays part of it and is sent again with
+each of the next few questions, like everything else in the conversation.
+
 ### Replies are only text
 
 `ai chat` never runs anything. To get a command you can run, use
@@ -213,7 +274,7 @@ your answer. Models make mistakes, so read a command before you accept it.
 | `ai`, `ai status` | the provider, model, endpoint and where the key comes from (never the key), and which settings files were read |
 | `ai setup [PROVIDER]` | write a starter `ai.conf` |
 | `ai test` | send a tiny request and report the result |
-| `ai chat [-] [PROMPT...]` | ask a question, with any piped input; with neither, start a conversation |
+| `ai chat [-] [--with TOPICS] [PROMPT...]` | ask a question, with any piped input; with neither, start a conversation. `--with` offers [data about your setup](#questions-about-your-own-setup) |
 | `ai ask GOAL...` | plan a command, same as `? GOAL` |
 | `ai provider [NAME]` | show or set the provider for this session |
 | `ai model [NAME]` | show or set the model for this session |
@@ -256,9 +317,12 @@ a current one.
 
 - **`ai chat` sends** your prompt, any text you pipe in, the operating system
   name and the current directory (home shortened to `~`). Check what you pipe:
-  logs and configuration files often contain secrets.
+  logs and configuration files often contain secrets, and piped text is sent
+  as it is.
 - **`? GOAL` sends** the goal, the operating system name and the current
   directory.
+- **After you say yes**, `ai chat` also sends the [logs, services or
+  connections](#questions-about-your-own-setup) it has just shown you.
 - Nothing else is sent: no history, environment variables or files you did not
   pipe in.
 - With a provider set, lines that are [detected as plain

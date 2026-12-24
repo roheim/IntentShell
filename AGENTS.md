@@ -50,6 +50,7 @@ to a temp dir.
 `main.rs` CLI/REPL, `exec.rs` evaluator, `builtins.rs`, `shell.rs` state,
 `risk.rs`/`explain.rs`/`dryrun.rs`/`snapshot.rs` safety layer, `intent.rs`
 planner, `ai.rs`/`aichat.rs` AI providers and `ai chat`,
+`aicontext.rs`/`scrub.rs` what it may see of the machine and secret removal,
 `check.rs` script checker (`ish check`), `modules.rs`/`native.rs`/`hooks.rs`/`info.rs`/`sysinfo.rs` extensions,
 `connections.rs` named connections, `logging.rs` activity log, `rc.rs`
 startup files. The table is in `docs/src/development.md`.

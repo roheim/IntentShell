@@ -5,6 +5,7 @@ use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::time::Instant;
 
 use crate::ai::{self, Message, Resolved};
+use crate::aicontext::{self, Offer, Topic};
 use crate::ansi::{paint, BOLD, BRIGHT_CYAN, BRIGHT_MAGENTA, DIM, GREEN};
 use crate::ioctx;
 use crate::shell::Shell;
@@ -13,6 +14,11 @@ use crate::shell::Shell;
 pub const MAX_INPUT_BYTES: usize = 100 * 1024;
 /// Earlier messages kept in an interactive conversation.
 const MAX_HISTORY: usize = 20;
+/// How often the model may ask for data before it has to answer.
+const MAX_REQUESTS: usize = 3;
+
+/// Shows an offer and returns the user's answer.
+pub type Ask<'a> = &'a mut dyn FnMut(&Offer) -> bool;
 
 fn system_prompt(shell: &Shell) -> String {
     format!(
@@ -66,11 +72,120 @@ fn piped_input(explicit: bool) -> Result<Option<String>, String> {
     Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
-/// `ai chat [-] [PROMPT...]`: one answer for a prompt (with any piped input),
-/// or a conversation when there is neither.
+/// One question: the messages so far, and what to do when the model wants to
+/// know more. Without `ask` there is nobody to agree, so nothing is offered.
+struct Session<'a> {
+    to: Resolved,
+    system: String,
+    ask: Option<Ask<'a>>,
+    /// Topics the user has decided on for the current question.
+    settled: Vec<Topic>,
+}
+
+impl Session<'_> {
+    /// Collect `topics` and show them. Returns what to send: the data after a
+    /// yes, else a note that it is not available.
+    fn collect(&mut self, shell: &Shell, topics: &[Topic]) -> String {
+        let Some(ask) = &mut self.ask else {
+            return String::new();
+        };
+        self.settled.extend_from_slice(topics);
+        let mut data = Vec::new();
+        let mut notes = Vec::new();
+        for topic in topics {
+            let name = topic.name();
+            match aicontext::gather(shell, topic) {
+                Ok(text) => data.push(format!("<setup topic=\"{name}\">\n{text}\n</setup>")),
+                Err(e) => {
+                    errln!("intentshell: ai: {name}: {e}");
+                    // The reason can hold a path, so it stays here.
+                    notes.push(format!("({name}: not available)"));
+                }
+            }
+        }
+        if !data.is_empty() {
+            let offer = Offer {
+                to: &self.to,
+                text: data.join("\n"),
+            };
+            if ask(&offer) {
+                notes.insert(0, offer.text);
+            } else {
+                errln!("{}", paint("  Not sent.", DIM));
+                notes.insert(0, "(The user declined to share that data.)".into());
+            }
+        }
+        notes.join("\n")
+    }
+
+    /// Get an answer to the last message in `history`, which grows by it and
+    /// by everything exchanged on the way. After an error it is as before.
+    fn answer(&mut self, shell: &Shell, history: &mut Vec<Message>) -> Result<String, String> {
+        let start = history.len();
+        let result = self.exchange(shell, history);
+        self.settled.clear();
+        match &result {
+            Ok(reply) => history.push(Message::assistant(reply.clone())),
+            Err(_) => history.truncate(start),
+        }
+        result
+    }
+
+    fn exchange(&mut self, shell: &Shell, history: &mut Vec<Message>) -> Result<String, String> {
+        for _ in 0..=MAX_REQUESTS {
+            let reply = ai::sanitize(&ai::complete(&self.to, &self.system, history)?);
+            let topics = match self.ask {
+                Some(_) => aicontext::requested(&reply),
+                None => None,
+            };
+            let Some(mut topics) = topics else {
+                return Ok(reply);
+            };
+            topics.retain(|t| !self.settled.contains(t));
+            let found = self.collect(shell, &topics);
+            history.push(Message::assistant(reply));
+            history.push(Message::user(format!(
+                "{found}\nThere is nothing more on those topics. Answer the question now, \
+                 or say what is missing."
+            )));
+        }
+        Err("the model kept asking for data instead of answering".to_string())
+    }
+}
+
+/// `ai chat [-] [--with TOPICS] [PROMPT...]`: one answer for a prompt (with
+/// any piped input), or a conversation when there is neither.
 pub fn chat(shell: &mut Shell, args: &[String]) -> i32 {
-    let explicit = args.first().is_some_and(|a| a == "-");
-    let prompt = args[usize::from(explicit)..].join(" ");
+    let mut ask = |offer: &Offer| aicontext::confirm(offer);
+    let can_ask = aicontext::can_ask(shell);
+    chat_with(shell, args, if can_ask { Some(&mut ask) } else { None })
+}
+
+/// [`chat`] with another way to ask the user, or `None` when nobody can answer.
+pub fn chat_with(shell: &mut Shell, args: &[String], ask: Option<Ask>) -> i32 {
+    let mut explicit = false;
+    let mut topics = Vec::new();
+    let mut rest = args;
+    while let Some((first, more)) = rest.split_first() {
+        let list = if first == "-" && !explicit {
+            explicit = true;
+            rest = more;
+            continue;
+        } else if first == "--with" {
+            rest = more.get(1..).unwrap_or_default();
+            more.first().map(String::as_str).unwrap_or_default()
+        } else if let Some(list) = first.strip_prefix("--with=") {
+            rest = more;
+            list
+        } else {
+            break;
+        };
+        match aicontext::parse_list(list) {
+            Ok(t) => topics.extend(t),
+            Err(e) => return error(&e),
+        }
+    }
+    let prompt = rest.join(" ");
     // Check the provider first, so nothing is read for a request that can't go.
     let to = match provider(shell) {
         Ok(to) => to,
@@ -81,31 +196,66 @@ pub fn chat(shell: &mut Shell, args: &[String]) -> i32 {
         Err(e) => return error(&e),
     };
     let message = match (prompt.trim(), input) {
-        ("", None) => return converse(shell, &to),
+        ("", None) => String::new(),
         ("", Some(input)) => input,
         (p, None) => p.to_string(),
         (p, Some(input)) => format!("{p}\n\n<input>\n{input}\n</input>"),
     };
-    match ai::complete(&to, &system_prompt(shell), &[Message::user(message)]) {
+    let mut system = system_prompt(shell);
+    if ask.is_some() {
+        system.push_str(&aicontext::instructions(shell));
+    }
+    let mut session = Session {
+        to,
+        system,
+        ask,
+        settled: Vec::new(),
+    };
+    if message.is_empty() && (!shell.config.interactive || !io::stdin().is_terminal()) {
+        return error("give a prompt: ai chat PROMPT (or pipe text in)");
+    }
+    let mut extra = String::new();
+    if !topics.is_empty() {
+        if session.ask.is_none() {
+            let names: Vec<String> = topics.iter().map(Topic::name).collect();
+            errln!(
+                "intentshell: ai: not sending {}: nobody can agree to it here",
+                names.join(", ")
+            );
+        } else {
+            extra = session.collect(shell, &topics);
+        }
+    }
+    if message.is_empty() {
+        return converse(shell, session, extra);
+    }
+    let mut history = vec![Message::user(join(&message, &extra))];
+    match session.answer(shell, &mut history) {
         Ok(reply) => {
-            outln!("{}", ai::sanitize(&reply).trim_end());
+            outln!("{}", reply.trim_end());
             0
         }
         Err(e) => error(&e),
     }
 }
 
-fn converse(shell: &mut Shell, to: &Resolved) -> i32 {
-    if !shell.config.interactive || !io::stdin().is_terminal() {
-        return error("give a prompt: ai chat PROMPT (or pipe text in)");
+/// A question and the data that goes with it.
+fn join(message: &str, extra: &str) -> String {
+    if extra.is_empty() {
+        message.to_string()
+    } else {
+        format!("{message}\n\n{extra}")
     }
+}
+
+/// A conversation; `extra` goes along with the first question.
+fn converse(shell: &mut Shell, mut session: Session, mut extra: String) -> i32 {
     outln!(
         "{} chatting with {} ({}). Type `exit` or press Ctrl+D to leave.",
         paint("✦", BRIGHT_MAGENTA),
-        to.model,
-        to.name
+        session.to.model,
+        session.to.name
     );
-    let system = system_prompt(shell);
     let mut history: Vec<Message> = Vec::new();
     loop {
         out!("{} ", paint("you ›", &format!("{BOLD}{BRIGHT_CYAN}")));
@@ -124,12 +274,11 @@ fn converse(shell: &mut Shell, to: &Resolved) -> i32 {
             "exit" | "quit" => return 0,
             _ => {}
         }
-        history.push(Message::user(line));
-        match ai::complete(to, &system, &history) {
+        history.push(Message::user(join(line, &extra)));
+        match session.answer(shell, &mut history) {
             Ok(reply) => {
-                let reply = ai::sanitize(&reply);
+                extra.clear();
                 outln!("{}", reply.trim_end());
-                history.push(Message::assistant(reply));
             }
             Err(e) => {
                 errln!("intentshell: ai: {e}");

@@ -93,7 +93,7 @@ These are described in [Risk levels, explain and dry run](safety.md),
 | `snap [save [LABEL...] \| list \| restore ID \| drop ID \| on \| off \| status]` | Snapshots and the automatic-snapshot switch. `create` is a synonym of `save`, `ls` of `list`, `rm` and `delete` of `drop`. With no subcommand, `snap` lists. |
 | `undo [ID]` | Roll back the most recent automatic transaction, or the named one. Prints `Nothing to undo.` if there is none. |
 | `tx [--json]`, `tx show ID` | List the 30 newest transactions, or show one. |
-| `ai [status \| setup [PROVIDER] \| test \| chat [-] [PROMPT...] \| ask GOAL... \| provider [NAME] \| model [NAME] \| auto [on\|off]]` | [Use AI](ai.md): `chat` answers a question (with piped input), `ask` plans a command, `setup` and `test` configure a provider. `status` is the default. |
+| `ai [status \| setup [PROVIDER] \| test \| chat [-] [--with TOPICS] [PROMPT...] \| ask GOAL... \| provider [NAME] \| model [NAME] \| auto [on\|off]]` | [Use AI](ai.md): `chat` answers a question (with piped input, and with logs, services or connections after you agree), `ask` plans a command, `setup` and `test` configure a provider. `status` is the default. |
 | `history [--json] [QUERY]`, `history clear` | Show the last 40 history entries, or the 40 best fuzzy matches. |
 | `theme [list \| show \| preview NAME \| NAME] [--json]` | List the ten color themes (the active one is starred), show the current one, preview one, or switch to one. See [Color themes](configuration.md#color-themes). |
 | `help` | A command summary. |

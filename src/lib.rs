@@ -2,6 +2,7 @@
 pub mod ioctx;
 pub mod ai;
 pub mod aichat;
+pub mod aicontext;
 pub mod ansi;
 pub mod arith;
 pub mod ast;
@@ -30,6 +31,7 @@ pub mod parser;
 pub mod pattern;
 pub mod rc;
 pub mod risk;
+pub mod scrub;
 pub mod sha256;
 pub mod shell;
 pub mod snapshot;

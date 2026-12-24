@@ -186,7 +186,8 @@ current directory (with the home directory abbreviated to
 .BR ~ ).
 .B "ai chat"
 sends the prompt and any piped input in place of the goal.
-Nothing else is sent.
+Nothing else is sent, except what you agree to under
+.BR "Questions about your setup" .
 Requests are made with
 .BR curl (1),
 which must be installed.
@@ -295,7 +296,7 @@ the provider's variable, such as
 .BR OPENAI_API_KEY ,
 is used.
 .SS Asking questions
-.BR "ai chat" " [" \- "] [\fIprompt\fR ...]"
+.BR "ai chat" " [" \- "] [" \-\-with " \fItopics\fR] [\fIprompt\fR ...]"
 prints the model's answer, and never runs anything.
 Text piped or redirected in is sent along, up to 100 KB.
 .B \-
@@ -306,6 +307,44 @@ With no prompt and no input it starts a conversation, which
 .B exit
 or Ctrl+D ends.
 The status is 1 if there was no answer.
+.SS Questions about your setup
+In the interactive shell the model can ask to see facts about your machine, and
+.B \-\-with
+offers them yourself.
+Either way the exact text and the server it would go to are shown first, and
+only the answer
+.B y
+or
+.B yes
+sends it.
+.I topics
+is a list separated by commas:
+.TP
+.B logs
+the end of the activity log: recent commands and their exit status
+.TP
+.B services
+failed and running services from the services module if it is loaded, else the
+failed ones
+.TP
+.B connections
+names, hosts, ports, users and databases from
+.I connections.conf
+.TP
+.BI log: name
+the recent log of a service (needs the services module)
+.PP
+Passwords and keys that can be recognized are replaced by
+.B ***
+before the text is shown.
+No filter recognizes every secret, so read the text first.
+.PP
+In scripts, with
+.BR "ish \-c" ,
+in
+.BR $(...) ,
+in background jobs and when standard error is redirected, nobody can agree, so
+only the question is sent.
 .SH AUTOMATIC DETECTION
 A line that is not a command is planned automatically when all of these hold:
 .IP \(bu 3
@@ -365,6 +404,7 @@ dryrun ? show largest folders
 ai setup ollama
 ai test
 cargo build 2>&1 | ai chat "why does this fail?"
+ai chat \-\-with services "is anything broken?"
 .fi
 .RE
 .SH SEE ALSO

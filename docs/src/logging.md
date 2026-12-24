@@ -39,6 +39,9 @@ tokens, `Authorization:` headers and passwords in URLs. This is a best effort.
 A secret given any other way (for example `mysql -pSECRET`) is logged as typed.
 The command history is a separate file and is not redacted.
 
+The log stays on your machine. `ai chat` can use its last lines, but [only after
+showing them to you and getting a yes](ai.md#questions-about-your-own-setup).
+
 ## Rotation
 
 If `logrotate` is installed, `ish` writes `logs/logrotate.conf` and runs
