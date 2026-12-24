@@ -23,7 +23,7 @@ patch version and credited in the release notes unless you prefer otherwise.
 
 In scope: command execution or privilege problems in `ish`, bypasses of the
 risk/confirmation layer for commands it should flag, snapshot/undo data loss or
-tampering, and leaking API keys used by the `intent` providers.
+tampering, and leaking API keys used by the AI providers (`ai chat` and `?` planning).
 
 Out of scope: the shell running commands you typed (that is its job), and
 output of a live LLM provider that you chose to trust.
