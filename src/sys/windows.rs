@@ -218,6 +218,15 @@ pub fn symlink(target: &str, link: &Path) -> io::Result<()> {
 
 // ---- paths and environment --------------------------------------------------
 
+/// Profile directories are already private to their user on Windows.
+pub fn owned_by_me(_path: &Path) -> bool {
+    true
+}
+
+pub fn user_name() -> String {
+    std::env::var("USERNAME").unwrap_or_else(|_| "unknown".to_string())
+}
+
 pub fn home_dir() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))

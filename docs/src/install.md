@@ -20,6 +20,9 @@ The packages are built by the scripts in this repository (`build.sh`,
 described in [Building from source](building.md). The commands below use the
 file names those scripts produce.
 
+The Linux packages depend on `logrotate`, which rotates the
+[activity log](logging.md). On macOS the installer sets it up with Homebrew.
+
 ## Windows
 
 `powershell -ExecutionPolicy Bypass -File .\build-windows.ps1` on a machine with
@@ -47,6 +50,9 @@ and `reg delete`. You can also run the Linux package inside WSL2.
 The disk image holds `Install IntentShell.pkg`. Open the image and run the
 installer; it puts `ish` in `/usr/local/bin`, the man pages in
 `/usr/local/share/man` and the licence and README in `/usr/local/share/doc/ish`.
+If Homebrew is present it also runs `brew install logrotate` and
+`brew services start logrotate`; after a manual (tarball) install, run those two
+yourself.
 The package is unsigned, so Gatekeeper asks you to confirm it the first time
 (right-click, Open, or System Settings, Privacy & Security, Open Anyway).
 

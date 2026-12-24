@@ -301,6 +301,29 @@ which keeps the terminal's own colors.
 Can also be changed at run time with
 .BR theme .
 .TP
+.B INTENTSHELL_LOG
+.BR off ,
+.BR 0 ,
+.B false
+or
+.B no
+turns off the activity log (see
+.BR FILES ).
+.TP
+.B HOMEBREW_PREFIX
+Where Homebrew is installed, used on macOS to add the log rule to its
+.BR logrotate .
+.I /opt/homebrew
+and
+.I /usr/local
+are tried too.
+.TP
+.B SUDO_USER
+Set by
+.BR sudo (8);
+recorded in the log as
+.BR sudo_user= .
+.TP
 .B NO_COLOR
 If set to any value, output is never colored.
 Colors are also off when standard output is not a terminal.
@@ -352,6 +375,26 @@ and
 .BR exit_code .
 Lines that are not valid JSON are read as plain commands.
 .TP
+.I $INTENTSHELL_HOME/logs/ish.log
+Activity log, one line per session event or command, with the time (UTC),
+process ID and user name.
+Each user has their own, readable only by them.
+Values that look like passwords or tokens are replaced with
+.BR *** ,
+on a best-effort basis.
+Nothing is written if the state directory belongs to another user.
+.TP
+.I $INTENTSHELL_HOME/logs/logrotate.conf
+Written by
+.BR ish ,
+which runs
+.BR logrotate (8)
+with it at most once a day if that is installed: logs over 1 MB are rotated,
+five are kept, compressed.
+On macOS it is also copied to Homebrew's
+.I etc/logrotate.d
+for the user who owns that directory.
+.TP
 .I $INTENTSHELL_HOME/store/blobs/XX/DIGEST
 Saved file contents, named by SHA-256 digest and sharded by the first two
 hexadecimal digits.
@@ -365,7 +408,7 @@ flag, and a list of entries with path, kind (\fBFile\fR, \fBDir\fR,
 \fBSymlink\fR or \fBMissing\fR), mode, size, digest and link target.
 .PP
 All of these are created on demand.
-Nothing in the state directory is removed automatically.
+Apart from rotated logs, nothing in the state directory is removed automatically.
 .SH EXAMPLES
 A
 .I ~/.intentshell/config.intentshell

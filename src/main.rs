@@ -1,6 +1,7 @@
 use std::env;
 use std::fs;
 use std::io::{self, IsTerminal, Read};
+use std::path::Path;
 
 use intentshell::ansi::{init_color, paint, BOLD, BRIGHT_CYAN, BRIGHT_MAGENTA, CYAN, DIM, GREEN};
 use intentshell::dryrun::dryrun_command;
@@ -9,7 +10,8 @@ use intentshell::exec::eval_script;
 use intentshell::explain::explain_command;
 use intentshell::intent::provider_status;
 use intentshell::lexer::needs_continuation;
-use intentshell::rc::RcOptions;
+use intentshell::logging;
+use intentshell::rc::{RcOptions, RcStatus};
 use intentshell::shell::Shell;
 
 fn main() {
@@ -46,15 +48,17 @@ fn main() {
             }
             "-c" => {
                 let mut shell = Shell::new(false);
-                shell.load_rc_with(&rc_opts);
+                start_logging(&mut shell, &rc_opts);
                 if let Some(cmd) = args.get(2) {
                     if args.len() > 3 {
                         shell.script_name = args[3].clone();
                         shell.positional_args = args[4..].to_vec();
                     }
+                    let cwd = shell.cwd();
                     let code = eval_script(&mut shell, cmd);
                     {
                         let code = shell.should_exit.unwrap_or(code);
+                        log_command(&shell, "run mode=command", cmd, &cwd, code);
                         finish(&mut shell, code);
                     }
                 } else {
@@ -66,16 +70,21 @@ fn main() {
                 let mut shell = Shell::new(false);
                 shell.script_name = script_path.to_string();
                 shell.positional_args = args[2..].to_vec();
-                shell.load_rc_with(&rc_opts);
+                start_logging(&mut shell, &rc_opts);
                 match fs::read_to_string(script_path) {
                     Ok(content) => {
+                        let cwd = shell.cwd();
                         let code = eval_script(&mut shell, &content);
                         {
                             let code = shell.should_exit.unwrap_or(code);
+                            let line = args[1..].join(" ");
+                            log_command(&shell, "run mode=script", &line, &cwd, code);
                             finish(&mut shell, code);
                         }
                     }
                     Err(e) => {
+                        let msg = format!("{script_path}: {e}");
+                        logging::write(&shell.intentshell_home, "error", &msg);
                         eprintln!("intentshell: {script_path}: {e}");
                         std::process::exit(127);
                     }
@@ -87,19 +96,22 @@ fn main() {
     // Non-interactive stdin piped into intentshell
     if !io::stdin().is_terminal() {
         let mut shell = Shell::new(false);
-        shell.load_rc_with(&rc_opts);
+        start_logging(&mut shell, &rc_opts);
         let mut input = String::new();
         let _ = io::stdin().read_to_string(&mut input);
+        let cwd = shell.cwd();
         let code = eval_script(&mut shell, &input);
         {
             let code = shell.should_exit.unwrap_or(code);
+            log_command(&shell, "run mode=stdin", &input, &cwd, code);
             finish(&mut shell, code);
         }
     }
 
     // Interactive REPL
     let mut shell = Shell::new(true);
-    shell.load_rc_with(&rc_opts);
+    start_logging(&mut shell, &rc_opts);
+    logging::write(&shell.intentshell_home, "info", "session start");
     intentshell::sys::ignore_sigint_in_shell();
     print_banner(&shell);
 
@@ -144,8 +156,10 @@ fn main() {
                 );
                 shell.last_command = trimmed.to_string();
                 shell.history.push(trimmed, &cwd_str, code);
+                log_command(&shell, "command", trimmed, cwd_str.as_ref(), code);
 
                 if let Some(exit_code) = shell.should_exit {
+                    log_session_end(&shell, exit_code);
                     finish(&mut shell, exit_code);
                 }
             }
@@ -156,10 +170,33 @@ fn main() {
                 println!("{}", paint("bye ✦", DIM));
                 let status = shell.last_status.to_string();
                 intentshell::hooks::run(&mut shell, "exit", &[status]);
+                log_session_end(&shell, shell.last_status);
                 break;
             }
         }
     }
+}
+
+/// Load the startup files, then set up the log (which they may turn off).
+fn start_logging(shell: &mut Shell, opts: &RcOptions) {
+    shell.load_rc_with(opts);
+    logging::setup_rotation(&shell.intentshell_home);
+    for entry in &shell.rc_report {
+        if let RcStatus::Failed(code) = entry.status {
+            let msg = format!("startup file {} status={code}", entry.path.display());
+            logging::write(&shell.intentshell_home, "warn", &msg);
+        }
+    }
+}
+
+fn log_command(shell: &Shell, what: &str, command: &str, cwd: &Path, status: i32) {
+    let msg = logging::command_message(what, command, cwd, status);
+    logging::write(&shell.intentshell_home, "info", &msg);
+}
+
+fn log_session_end(shell: &Shell, status: i32) {
+    let msg = format!("session end status={status}");
+    logging::write(&shell.intentshell_home, "info", &msg);
 }
 
 /// Fire the `exit` hooks, then leave with `code`.
@@ -235,4 +272,9 @@ fn print_cli_help() {
     println!("  --rcfile <file>           Use <file> instead of ~/.ishrc");
     println!("  -l, --login               Also read ~/.ish_profile (interactive)");
     println!("  Inside ish, `rc` shows which files were considered and loaded.");
+    println!();
+    println!("LOG:");
+    println!(
+        "  $INTENTSHELL_HOME/logs/ish.log, rotated by logrotate (INTENTSHELL_LOG=off to disable)"
+    );
 }

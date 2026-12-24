@@ -9,7 +9,7 @@ Rules-Requires-Root: no
 
 Package: intentshell
 Architecture: any
-Depends: ${shlibs:Depends}, ${misc:Depends}, debianutils (>= 3.0)
+Depends: ${shlibs:Depends}, ${misc:Depends}, debianutils (>= 3.0), logrotate
 Description: Intent-aware, snapshot-safe, AI-native shell
  IntentShell (ish) is a shell for Linux and macOS with a built-in safety and
  intent layer: natural-language command planning (offline by default),

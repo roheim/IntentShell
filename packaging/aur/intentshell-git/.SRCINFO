@@ -11,6 +11,7 @@ pkgbase = intentshell-git
 	makedepends = git
 	depends = glibc
 	depends = gcc-libs
+	depends = logrotate
 	optdepends = curl: live LLM providers for the intent planner
 	provides = intentshell
 	conflicts = intentshell

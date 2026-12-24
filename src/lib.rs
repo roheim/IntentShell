@@ -19,6 +19,7 @@ pub mod http;
 pub mod info;
 pub mod intent;
 pub mod lexer;
+pub mod logging;
 pub mod modules;
 pub mod native;
 pub mod parser;
