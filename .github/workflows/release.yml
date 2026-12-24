@@ -12,7 +12,7 @@ permissions:
   contents: write
 
 jobs:
-  unix:
+  linux:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -20,8 +20,6 @@ jobs:
       matrix:
         include:
           - {name: linux-x86_64, os: ubuntu-latest, target: x86_64-unknown-linux-gnu}
-          - {name: macos-arm64, os: macos-latest, target: aarch64-apple-darwin}
-          - {name: macos-x86_64, os: macos-latest, target: x86_64-apple-darwin}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -62,10 +60,11 @@ jobs:
           name: deb
           path: dist/deb/compat/debs/*.deb
 
-  # ish, every module, and ish with all modules, each as a .dmg. Modules are built for
-  # the machine's own architecture, so each one needs its own runner.
-  dmg:
-    name: dmg-${{ matrix.arch }}
+  # The tarball, and ish, every module, and ish with all modules, each as a .dmg. Modules
+  # are built for the machine's own architecture, so each one needs its own runner. One
+  # job per runner: GitHub is short of macOS runners and cancels jobs that wait 15 minutes.
+  macos:
+    name: macos-${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -85,13 +84,20 @@ jobs:
           got=$(ls dmg | wc -l)
           test "$got" -eq "$want" || { echo "made $got of $want disk images"; ls dmg; exit 1; }
           for f in dmg/*.dmg; do hdiutil verify -quiet "$f"; done
+      - name: Package the tarball
+        run: |
+          v=$(awk -F'"' '/^version *=/ {print $2; exit}' Cargo.toml)
+          d="ish-$v-macos-${{ matrix.arch }}"
+          mkdir "$d"
+          cp target/release/ish LICENSE README.md "$d/"
+          tar -czf "dmg/$d.tar.gz" "$d"
       - uses: actions/upload-artifact@v7
         with:
-          name: dmg-${{ matrix.arch }}
-          path: dmg/*.dmg
+          name: macos-${{ matrix.arch }}
+          path: dmg/*
 
   publish:
-    needs: [unix, windows, deb, dmg]
+    needs: [linux, windows, deb, macos]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
