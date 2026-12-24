@@ -40,4 +40,5 @@ pub mod sysinfo;
 pub mod sysperf;
 pub mod table;
 pub mod theme;
+pub mod tunnel;
 pub mod winvocab;

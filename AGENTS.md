@@ -25,6 +25,8 @@ to a temp dir.
 - Builtins print with `outln!`/`errln!` (`src/ioctx.rs`), never `println!`.
 - New builtin: add to `BUILTINS` and `run_builtin` in `src/builtins.rs`, then
   document it in `docs/src/builtins.md` and `man/ish-builtins.7`.
+- New syntax: update the VS Code grammar in `editors/vscode/scripts/build-grammar.js`
+  and its tests. Builtins are read from `src/builtins.rs`.
 - New `INTENTSHELL_*` variable: document in `docs/src/configuration.md` and
   `man/ish-config.5`.
 - Modules are `ish` scripts or native executables (Rust preferred; C/C++/Go allowed), see `docs/src/modules.md`. Never `dlopen`.

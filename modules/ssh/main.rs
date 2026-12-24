@@ -6,6 +6,7 @@
 //! Environment: `SSHX_DIR` (default `~/.ssh`), `SSHX_SSH`, `SSHX_KEYGEN`,
 //! `SSHX_COPY_ID` (program overrides), `INTENTSHELL_HOME` (tunnel store).
 
+use intentshell::tunnel::{ssh_target, SshTarget};
 use std::env;
 use std::fs;
 use std::io::Write;
@@ -396,37 +397,11 @@ fn cmd_host(mut args: Vec<String>) -> Res<i32> {
     }
 }
 
-/// What `ssh` is given for a host name: options, then the destination.
-struct Target {
-    host: String,
-    user: Option<String>,
-    port: Option<String>,
-    key: Option<String>,
-    jump: Option<String>,
-}
-
-/// Look NAME up in the connection files. The user's own connection wins over
-/// `~/.ssh/config`, which wins over a system-wide connection.
-fn target(name: &str) -> Res<Option<Target>> {
+/// Look NAME up in the connection files (see `intentshell::tunnel::ssh_target`).
+fn target(name: &str) -> Res<Option<SshTarget>> {
     let all = intentshell::connections::load_standard(&ish_home())?;
-    let Some(c) = all.find("ssh", name) else {
-        return Ok(None);
-    };
-    if !c.user_defined && find_block(&read_config()?, name).is_some() {
-        return Ok(None);
-    }
-    let get = |k: &str| c.get(k).map(String::from);
-    Ok(Some(Target {
-        host: get("host").ok_or_else(|| format!("ssh.{name} has no host"))?,
-        user: get("user"),
-        port: get("port"),
-        key: c.get("key").map(|k| {
-            intentshell::connections::expand_home(k)
-                .display()
-                .to_string()
-        }),
-        jump: get("jump"),
-    }))
+    let config = read_config()?;
+    ssh_target(&all, name, || find_block(&config, name).is_some())
 }
 
 /// Add `-F` (if there is a config file), the target's options and the host.

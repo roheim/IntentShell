@@ -563,6 +563,10 @@ end
 # Start, stop and restart act on this machine's mongod, so refuse when the
 # connection settings point at a different server.
 fn _mdb_target_ok()
+  if test -n "$ISH_CONNECTION_VIA" then
+    _mdb_err "service control only acts on the server of this machine, not the one reached through $ISH_CONNECTION_VIA"
+    return 1
+  end
   h=$MDB_HOST
   p=$MDB_PORT
   if test -n "$MDB_URI" then

@@ -594,6 +594,11 @@ pub fn check_service_target(
     port: Option<&str>,
     managed: Option<u16>,
 ) -> Result<(), String> {
+    if let Ok(via) = std::env::var(intentshell::tunnel::VIA_VAR) {
+        return Err(format!(
+            "service control only acts on the server of this machine, not the one reached through {via}"
+        ));
+    }
     let local = host.map_or(true, |h| {
         matches!(h, "" | "localhost" | "127.0.0.1" | "::1") || h.starts_with('/')
     });

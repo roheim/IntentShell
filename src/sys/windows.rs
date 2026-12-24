@@ -174,6 +174,18 @@ pub fn ignore_sigint_in_shell() {
 /// inherited), so nothing to do.
 pub fn restore_sigint_in_child(_command: &mut Command) {}
 
+/// End a child process.
+pub fn terminate(child: &mut std::process::Child) {
+    let _ = child.kill();
+}
+
+/// Let a helper process outlive a Ctrl-C meant for the command it serves.
+pub fn keep_through_ctrl_c(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
+    command.creation_flags(CREATE_NEW_PROCESS_GROUP);
+}
+
 /// Shell-style exit code.
 pub fn exit_status_code(status: ExitStatus) -> i32 {
     status.code().unwrap_or(1)
