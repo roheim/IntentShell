@@ -235,6 +235,9 @@ build_modules() {
     ARTIFACT="$DIST/modules/${1#modules-}/"
 }
 
+# Bash reads a script as it runs. The braces make it read everything up to the final
+# exit first, so changing this file during a long build cannot derail it.
+{
 # ---- argument parsing ---------------------------------------------------------
 UNIVERSAL=0; FAIL_FAST=0; LIST=0; REQUESTED=()
 while [ $# -gt 0 ]; do
@@ -309,3 +312,4 @@ for i in "${!RESULT_NAME[@]}"; do
     printf '  %-8s %s%-7s%s %s\n' "${RESULT_NAME[$i]}" "$c" "${RESULT_STATUS[$i]}" "$N" "${RESULT_NOTE[$i]}"
 done
 exit $FAILED
+}

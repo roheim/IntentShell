@@ -625,7 +625,8 @@ fn loads_as_a_native_module_in_ish() {
     let home = e.s.path("home");
     let mdir = home.join("modules");
     std::fs::create_dir_all(&mdir).unwrap();
-    std::fs::copy(BIN, mdir.join("ish-module-mysql")).unwrap();
+    // A link, not a copy: running a just-copied binary can fail with "Text file busy".
+    std::os::unix::fs::symlink(BIN, mdir.join("ish-module-mysql")).unwrap();
     let env = [
         ("INTENTSHELL_HOME", home.display().to_string()),
         ("MYDB_MYSQL", e.s.path("mysql").display().to_string()),

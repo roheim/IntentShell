@@ -206,7 +206,8 @@ fn works_as_an_ish_module() {
     let home = std::env::temp_dir().join(format!("ish-netdiag-home-{}", std::process::id()));
     let m = home.join("modules/netdiag");
     std::fs::create_dir_all(&m).unwrap();
-    std::fs::copy(module_bin(), m.join("module.bin")).unwrap();
+    // A link, not a copy: running a just-copied binary can fail with "Text file busy".
+    std::os::unix::fs::symlink(module_bin(), m.join("module.bin")).unwrap();
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
     let out = Command::new(env!("CARGO_BIN_EXE_ish"))

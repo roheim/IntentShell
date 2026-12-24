@@ -487,14 +487,22 @@ fn shorthand_flags_show_backups_and_restore() {
 #[test]
 fn health_strict_turns_warnings_into_a_status() {
     let f = Fixture::new("strict");
-    f.run("apache start");
-    let (_, st) = f.run("apache health");
-    assert_eq!(
-        st, 0,
-        "warnings alone (nothing listens on the test ports) are not failures"
+    // An `ss` that reports no listeners: without ss or lsof (as in minimal build
+    // containers) the port check is skipped and there is nothing to warn about.
+    fs::create_dir_all(f.path("ssbin")).unwrap();
+    script(&f.path("ssbin/ss"), "exit 0");
+    let path = format!(
+        "{}:{}",
+        f.path("ssbin").display(),
+        std::env::var("PATH").unwrap_or_default()
     );
-    let (_, st) = f.run("apache health --strict");
-    assert_eq!(st, 1);
+    let env = [("PATH", path.as_str())];
+    f.run("apache start");
+    let (out, st) = f.run_with("apache health", &env);
+    assert!(out.contains("nothing listening on port 59991"), "{out}");
+    assert_eq!(st, 0, "warnings alone are not failures: {out}");
+    let (out, st) = f.run_with("apache health --strict", &env);
+    assert_eq!(st, 1, "{out}");
     f.run("apache stop");
 }
 

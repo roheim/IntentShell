@@ -597,7 +597,8 @@ fn loads_as_a_native_module_in_ish() {
     let home = e.s.path("home");
     let mdir = home.join("modules/postgres");
     std::fs::create_dir_all(&mdir).unwrap();
-    std::fs::copy(BIN, mdir.join("module.bin")).unwrap();
+    // A link, not a copy: running a just-copied binary can fail with "Text file busy".
+    std::os::unix::fs::symlink(BIN, mdir.join("module.bin")).unwrap();
     let mut env = e.env();
     env.push(("INTENTSHELL_HOME", home.display().to_string()));
     let ish = env!("CARGO_BIN_EXE_ish");
