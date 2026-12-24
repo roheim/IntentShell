@@ -12,6 +12,7 @@ cargo test                         # one test: cargo test NAME_SUBSTRING
 docs/check-docs.sh                 # docs vs code consistency
 INTENTSHELL_HOME=$(mktemp -d) target/release/ish tests/features.ish
 ./start-linux.sh                   # build if stale and start (start-macos.sh, start-windows.sh)
+./clean.sh --dry-run               # list build output; without the flag, delete it per category after asking
 ```
 
 Never run tests or experiments against `~/.intentshell`; set `INTENTSHELL_HOME`
