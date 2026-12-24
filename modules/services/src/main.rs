@@ -9,7 +9,7 @@
 
 use std::process::{Command, Stdio};
 
-const MANIFEST: &str = "description: Services: failed units, logs and restarts on systemd and launchd\nversion: 0.7.0\ncommand: svc\n";
+const MANIFEST: &str = "description: Services: failed units, logs and restarts on systemd and launchd\nversion: 0.8.0\ncommand: svc\n";
 
 const HELP: &str = "svc: manage systemd (Linux) and launchd (macOS) services
 

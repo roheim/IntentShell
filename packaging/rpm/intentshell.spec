@@ -15,7 +15,7 @@
 %bcond_without check
 
 Name:           intentshell
-Version:        0.7.0
+Version:        0.8.0
 Release:        1%{?dist}
 Summary:        Intent-aware, snapshot-safe, AI-native shell
 
@@ -112,6 +112,9 @@ fi
 %{_mandir}/man7/ish-*.7*
 
 %changelog
+* Thu Dec 24 2026 roheim <297956+roheim@users.noreply.github.com> - 0.8.0-1
+- Update to 0.8.0: language additions, application icons, disk images, package fixes
+
 * Thu Dec 24 2026 roheim <297956+roheim@users.noreply.github.com> - 0.7.0-1
 - Update to 0.7.0: AI chat, ai.conf, Gemini, Kimi and DeepSeek providers
 

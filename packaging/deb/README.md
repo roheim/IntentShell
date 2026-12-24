@@ -52,7 +52,7 @@ are offline.
   13, Ubuntu 22.04 and 24.04, and the `linuxmintd/mint21-amd64` image.
 - No dbgsym package is produced (`dh_strip --no-automatic-dbgsym`).
 - Bumping the version: add a new entry at the top of `debian/changelog`
-  (`0.7.0-1`) matching `Cargo.toml`. `build-deb.sh` takes the version from it.
+  (`0.8.0-1`) matching `Cargo.toml`. `build-deb.sh` takes the version from it.
 - The source format is `3.0 (quilt)` but only binary packages are built here.
   To publish to a PPA or Debian archive you would also need a source upload
   (`dpkg-buildpackage -S`) and an `.orig.tar.gz`.

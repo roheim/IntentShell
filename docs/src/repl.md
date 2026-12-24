@@ -17,9 +17,9 @@ one is found in this or a parent directory, a `↺` badge while automatic
 snapshots are on, and a chevron. After a command that failed, the chevron is
 preceded by its exit status, in red (`1 ❯`).
 
-Input that is not finished continues on a `···` line: an open quote or `$(`, a
-trailing `|`, `&&` or `||`, or an `if`, `for`, `while` or `fn` block without its
-`end`. `Ctrl+C` throws the pending lines away. `ish` ignores `SIGINT` itself, so
+Input that is not finished continues on a `···` line: an open quote, `$(`, `${`
+or list, a trailing `\`, `|`, `&&` or `||`, or an `if`, `match`, `for`, `while`,
+`try` or `fn` block without its `end`. `Ctrl+C` throws the pending lines away. `ish` ignores `SIGINT` itself, so
 `Ctrl+C` at the prompt only cancels the line, while programs you start receive
 the signal as usual.
 

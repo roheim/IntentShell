@@ -1,5 +1,5 @@
 # description: Manage MySQL and MariaDB: service control, safe config changes, health, performance, sessions, locks, replication, sizes, indexes, accounts, logs, backups
-# version: 0.7.0
+# version: 0.8.0
 #
 # Native module. The command `mydb` is implemented by the Rust binary built from
 # main.rs (cargo build --release --bin ish-module-mysql) and installed next to

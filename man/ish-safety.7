@@ -1,5 +1,5 @@
 .\" IntentShell manual page: the safety layer.
-.TH ISH-SAFETY 7 "2026-12-24" "IntentShell 0.7.0" "Miscellaneous Information Manual"
+.TH ISH-SAFETY 7 "2026-12-24" "IntentShell 0.8.0" "Miscellaneous Information Manual"
 .SH NAME
 ish-safety \- risk levels, explain, dry run, snapshots and undo in IntentShell
 .SH DESCRIPTION
@@ -225,7 +225,9 @@ and whether an input file exists.
 .PP
 Any other command is listed as \(lqWould execute\(rq with its arguments.
 Pipelines and \fB&&\fR/\fB||\fR lists are previewed stage by stage.
-Compound statements (\fBif\fR, \fBfor\fR, \fBwhile\fR, \fBfn\fR) are reported
+Compound statements
+(\fBif\fR, \fBmatch\fR, \fBfor\fR, \fBwhile\fR, \fBtry\fR, \fBfn\fR)
+are reported
 as \(lqwould execute its body\(rq and not examined.
 The risk badge and notes are included.
 .PP

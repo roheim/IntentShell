@@ -1,3 +1,10 @@
+intentshell (0.8.0-1) unstable; urgency=medium
+
+  * Update to 0.8.0: language additions, application icons, disk images,
+    package fixes.
+
+ -- roheim <297956+roheim@users.noreply.github.com>  Thu, 24 Dec 2026 14:00:00 +0000
+
 intentshell (0.7.0-1) unstable; urgency=medium
 
   * Update to 0.7.0: AI chat, ai.conf, Gemini, Kimi and DeepSeek providers.

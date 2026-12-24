@@ -12,7 +12,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-const VERSION: &str = "1.0.0";
+const VERSION: &str = "0.8.0";
 
 const HELP: &str = "sshx - manage SSH hosts, keys and tunnels
 

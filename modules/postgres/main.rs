@@ -16,7 +16,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const VERSION: &str = "0.7.0";
+const VERSION: &str = "0.8.0";
 /// Named connections (see `intentshell::connections`).
 const CONNECTION: &str = "\
 connection: postgres host=PGDB_HOST port=PGDB_PORT user=PGDB_USER database=PGDB_DB sslmode=PGDB_SSLMODE sslrootcert=PGDB_SSLROOTCERT password=PGDB_PASSWORD

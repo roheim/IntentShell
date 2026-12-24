@@ -93,7 +93,7 @@ command line would do to the file system, without doing it.
 | anything else | `Would execute: command args` |
 
 Pipelines and `&&`/`||` lists are previewed stage by stage. Compound statements
-(`if`, `for`, `while`, `fn`) are reported as "would execute its body" and not
+(`if`, `match`, `for`, `while`, `try`, `fn`) are reported as "would execute its body" and not
 examined. The risk badge and notes come with every preview.
 
 ```console
