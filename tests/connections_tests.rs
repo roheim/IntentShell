@@ -256,3 +256,119 @@ fn ssh_names_and_their_precedence() {
     e.ish("sshx tunnel add t -L 1:localhost:2 web; sshx tunnel up t");
     assert!(e.log().contains("1:localhost:2 web1.example"));
 }
+
+/// Four servers in groups, and an `ssh` that acts by host name.
+fn servers(tag: &str) -> Env {
+    let e = Env::new(
+        tag,
+        "[ssh.web1]\nhost = h1\nuser = deploy\nport = 2200\nkey = ~/k\njump = gate\ngroups = web, eu\n\
+         [ssh.web2]\nhost = h2\ngroups = web\n[ssh.down]\nhost = hdown\ngroups = eu\n\
+         [ssh.slow]\nhost = hslow\n[redis.cache]\nhost = x\n",
+    );
+    script(
+        &e.root.join("fakessh"),
+        &format!(
+            "#!/bin/sh\necho \"ssh $*\" >> {}\ncase \"$*\" in\n\
+             *hdown*) echo 'ssh: connect refused' >&2; exit 255;;\n\
+             *hslow*) exec sleep 20;;\n\
+             *h2*) echo two; exit 3;;\nesac\nprintf 'one\\n\\033[2Jmore\\n'\n",
+            e.root.join("calls.log").display()
+        ),
+    );
+    e
+}
+
+#[test]
+fn run_on_a_group() {
+    let e = servers("run");
+    let json = e.ish("conn run @web @eu web1 --json -- uptime; echo status=$?");
+    let (json, status) = json.split_once("status=").unwrap();
+    assert_eq!(status.trim(), "1");
+    let rows: serde_json::Value = serde_json::from_str(json).unwrap();
+    let got: Vec<String> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            format!(
+                "{} {} {} {}",
+                r["server"], r["result"], r["status"], r["output"]
+            )
+            .replace('"', "")
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            "web1 ok 0 one\\nmore",
+            "web2 failed 3 two",
+            "down no connection 255 ssh: connect refused",
+        ]
+    );
+    let log = e.log();
+    assert_eq!(log.lines().count(), 3, "{log}");
+    assert!(log.contains("BatchMode=yes"), "{log}");
+    assert!(
+        log.contains(&format!(
+            "-l deploy -p 2200 -i {}/k -J gate h1 uptime",
+            e.root.display()
+        )),
+        "{log}"
+    );
+
+    let table = e.ish("conn run web1 -- uptime; echo status=$?");
+    assert!(table.contains("status=0"), "{table}");
+    // The second line of output has a row to itself, in the same column.
+    let col = |s: &str| table.lines().find_map(|l| l.find(s)).unwrap();
+    assert_eq!(col("one"), col("more"), "{table}");
+
+    let out = e.ish("conn run @web -- uptime | where status != 0");
+    assert!(out.contains("web2") && !out.contains("web1"), "{out}");
+    e.log();
+    let out =
+        e.ish("hosts=[web2 web1]; conn run $hosts -- ls 'my dir' | where output contains MORE");
+    assert!(out.contains("web1") && !out.contains("web2"), "{out}");
+    assert!(e.log().contains("h2 ls 'my dir'"));
+}
+
+#[test]
+fn run_stops_waiting_after_the_timeout() {
+    let e = servers("runslow");
+    let start = std::time::Instant::now();
+    let out = e.ish("conn run slow web1 --timeout 1 -- uptime");
+    assert!(start.elapsed().as_secs() < 10);
+    assert!(out.contains("timed out") && out.contains("ok"), "{out}");
+}
+
+#[test]
+fn run_refuses_before_starting_anything() {
+    let e = servers("runbad");
+    for (line, want) in [
+        (
+            "conn run @web nosuch -- uptime",
+            "no ssh connection named 'nosuch'",
+        ),
+        (
+            "conn run cache -- uptime",
+            "no ssh connection named 'cache'",
+        ),
+        ("conn run @nosuch -- uptime", "in group 'nosuch'"),
+        ("conn run @web uptime", "usage"),
+        ("echo x | conn run @web -- cat", "passes no input"),
+        ("conn run @web -- rm -rf /srv/x", "2 servers: web1, web2"),
+        ("c='sudo reboot'; conn run @all -- $c", "4 servers"),
+    ] {
+        let out = e.ish(line);
+        assert!(out.contains(want), "{line}: {out}");
+        assert_eq!(e.log(), "", "{line}");
+    }
+    e.ish("conn run @web --yes -- rm -rf /srv/x");
+    assert_eq!(e.log().lines().count(), 2);
+    let out = e.ish("dryrun conn run @web -- rm -rf /srv/x");
+    assert!(out.contains("Would run on 2 servers: web1, web2"), "{out}");
+    assert!(
+        out.contains("DANGEROUS") && !out.contains("DELETE"),
+        "{out}"
+    );
+    assert_eq!(e.log(), "");
+}

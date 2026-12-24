@@ -9,6 +9,7 @@ use std::path::Path;
 
 use libc::c_int;
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 // ---- pipes and standard streams ---------------------------------------------
 
@@ -106,6 +107,33 @@ pub fn ignore_sigint_in_shell() {
     unsafe {
         libc::signal(libc::SIGINT, libc::SIG_IGN);
     }
+}
+
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn note_interrupt(_signal: c_int) {
+    INTERRUPTED.store(true, Ordering::Relaxed);
+}
+
+/// Note Ctrl-C from now on instead of ignoring it, for a builtin that runs
+/// several programs and has to stop starting them.
+pub fn watch_interrupt() {
+    INTERRUPTED.store(false, Ordering::Relaxed);
+    let handler: extern "C" fn(c_int) = note_interrupt;
+    unsafe {
+        libc::signal(libc::SIGINT, handler as libc::sighandler_t);
+    }
+}
+
+/// Was Ctrl-C pressed since `watch_interrupt`?
+pub fn interrupted() -> bool {
+    INTERRUPTED.load(Ordering::Relaxed)
+}
+
+/// End `watch_interrupt`.
+pub fn unwatch_interrupt() {
+    INTERRUPTED.store(false, Ordering::Relaxed);
+    ignore_sigint_in_shell();
 }
 
 /// Make a child process start with the default SIGINT disposition.

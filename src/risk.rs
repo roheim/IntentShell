@@ -45,6 +45,8 @@ pub fn assess_command(cmd_line: &str) -> RiskAssessment {
     let mut level = RiskLevel::Safe;
     let mut reasons = Vec::new();
     let mut undoable = false;
+    // Part of the line changes other machines, where no snapshot reaches.
+    let mut on_servers = false;
 
     let bump = |level: &mut RiskLevel, new: RiskLevel, reasons: &mut Vec<String>, msg: &str| {
         if new > *level {
@@ -100,6 +102,28 @@ pub fn assess_command(cmd_line: &str) -> RiskAssessment {
         }
         if idx >= tokens.len() {
             continue;
+        }
+        if tokens[idx] == "conn" {
+            let args: Vec<String> = crate::explain::split_words_simple(&segment).split_off(idx + 1);
+            if let Some((line, end)) = remote_command("conn", &args) {
+                let remote = assess_remote(&line);
+                for r in &remote.reasons {
+                    bump(&mut level, remote.level, &mut reasons, r);
+                }
+                on_servers |= remote.level > RiskLevel::Safe;
+                if args[end..]
+                    .iter()
+                    .any(|a| a.contains('>') && !a.contains(">&"))
+                {
+                    bump(
+                        &mut level,
+                        RiskLevel::Caution,
+                        &mut reasons,
+                        "Output redirection '>' overwrites target file if it exists.",
+                    );
+                }
+                continue;
+            }
         }
         if tokens[idx] == "sudo" {
             bump(
@@ -394,8 +418,163 @@ pub fn assess_command(cmd_line: &str) -> RiskAssessment {
     RiskAssessment {
         level,
         reasons,
-        undoable,
+        undoable: undoable && !on_servers,
     }
+}
+
+/// For `conn run TARGET... -- COMMAND` as typed (`args` follow `conn`): the
+/// command the servers get, and where in `args` it ends. Redirections after it
+/// are this shell's.
+pub(crate) fn remote_command(bin: &str, args: &[String]) -> Option<(String, usize)> {
+    if bin != "conn" || args.first().map(String::as_str) != Some("run") {
+        return None;
+    }
+    let start = args.iter().position(|a| a == "--")? + 1;
+    let redirects = |a: &String| {
+        a.trim_start_matches(|c: char| c.is_ascii_digit() || c == '&')
+            .starts_with(['<', '>'])
+    };
+    let end = args[start..]
+        .iter()
+        .position(redirects)
+        .map_or(args.len(), |n| start + n);
+    let words: Vec<String> = args[start..end].iter().map(|w| unquote(w)).collect();
+    Some((crate::connections_run::remote_line(&words), end))
+}
+
+/// A word as typed, without its quotes.
+fn unquote(word: &str) -> String {
+    let mut quote = None;
+    let mut out = String::new();
+    for c in word.chars() {
+        match quote {
+            Some(q) if q == c => quote = None,
+            None if c == '\'' || c == '"' => quote = Some(c),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Rate a command line for the shell of another machine. `undo` cannot reach
+/// it, so only a command known to just read is SAFE.
+pub fn assess_remote(line: &str) -> RiskAssessment {
+    let mut found = assess_command(line);
+    let mut add = |more: RiskAssessment| {
+        found.level = found.level.max(more.level);
+        for r in more.reasons {
+            if !found.reasons.contains(&r) {
+                found.reasons.push(r);
+            }
+        }
+    };
+    // `assess_command` does not split at these.
+    let plain = line.replace("2>&1", "").replace(">&2", "");
+    let separators = ['\n', '&', '(', ')', '`'];
+    if plain.contains(separators) {
+        add(assess_command(&plain.replace(separators, ";")));
+    }
+    // `sh -c 'COMMAND'`
+    let words = crate::explain::split_words_simple(line);
+    for (i, w) in words.iter().enumerate() {
+        if matches!(
+            crate::winvocab::base_name(w),
+            "sh" | "bash" | "zsh" | "dash" | "ksh" | "ash"
+        ) {
+            let flag = words[i + 1..]
+                .iter()
+                .position(|f| f.starts_with('-') && !f.starts_with("--") && f.ends_with('c'));
+            if let Some(inner) = flag.and_then(|n| words.get(i + n + 2)) {
+                add(assess_remote(&unquote(inner)));
+            }
+        }
+    }
+    for r in &mut found.reasons {
+        if let Some((text, _)) = r.split_once(" (auto-snapshotted") {
+            *r = format!("{text}.");
+        }
+    }
+    if found.level == RiskLevel::Safe && !only_reads(line) {
+        found.level = RiskLevel::Caution;
+        found
+            .reasons
+            .push("Not known to only read, so it may change the servers.".into());
+    }
+    if found.level > RiskLevel::Safe {
+        let note = "Runs on every server given; `undo` does not work there.";
+        if !found.reasons.iter().any(|r| r == note) {
+            found.reasons.push(note.into());
+        }
+    }
+    found.undoable = false;
+    found
+}
+
+/// Is every command in this line known to change nothing? When in doubt, no.
+fn only_reads(line: &str) -> bool {
+    let mut line = line.to_string();
+    for harmless in [
+        "2>/dev/null",
+        "2> /dev/null",
+        ">/dev/null",
+        "> /dev/null",
+        "2>&1",
+    ] {
+        // Only as a whole word: `>/dev/nullx` is a file.
+        for end in [" ", ";", "|"] {
+            line = line.replace(&format!("{harmless}{end}"), end);
+        }
+        line = line.strip_suffix(harmless).unwrap_or(&line).to_string();
+    }
+    if line.contains(['>', '`', '(', ')', '\n', '\\']) || line.replace("&&", "").contains('&') {
+        return false;
+    }
+    split_rough_segments(&line).into_iter().all(|segment| {
+        let words: Vec<String> = crate::explain::split_words_simple(segment)
+            .iter()
+            .map(|w| unquote(w))
+            .collect();
+        let Some((bin, args)) = words.split_first() else {
+            return true;
+        };
+        let first = args.first().map(String::as_str);
+        let no_arg = |bad: &[&str]| !args.iter().any(|a| bad.iter().any(|b| a.starts_with(b)));
+        match bin.as_str() {
+            "uptime" | "df" | "du" | "free" | "ls" | "cat" | "head" | "tail" | "grep" | "egrep"
+            | "fgrep" | "wc" | "uname" | "whoami" | "id" | "pwd" | "ps" | "echo" | "printf"
+            | "stat" | "cut" | "tr" | "nproc" | "lscpu" | "lsblk" | "vmstat" | "netstat"
+            | "test" | "[" | "true" | "false" | "which" | "groups" | "who" | "w" | "last"
+            | "lsof" | "md5sum" | "sha256sum" | "readlink" | "getent" | "cd" => true,
+            // Not with an option such as `-o FILE`, `-ro FILE` or `--output=FILE`.
+            "sort" => !args.iter().any(|a| a.starts_with('-') && a.contains('o')),
+            "hostname" => args.is_empty() || first == Some("-f"),
+            "ss" => no_arg(&["-K", "--kill"]),
+            "date" => args.iter().all(|a| a.starts_with('+') || a == "-u"),
+            "journalctl" => no_arg(&[
+                "--vacuum", "--rotate", "--flush", "--sync", "--setup", "--update",
+            ]),
+            "systemctl" => matches!(
+                first,
+                Some(
+                    "status"
+                        | "is-active"
+                        | "is-enabled"
+                        | "is-failed"
+                        | "list-units"
+                        | "list-timers"
+                        | "show"
+                        | "cat"
+                )
+            ),
+            "docker" | "podman" => {
+                matches!(
+                    first,
+                    Some("ps" | "images" | "logs" | "stats" | "version" | "info")
+                )
+            }
+            _ => false,
+        }
+    })
 }
 
 /// Splits blocks written on one line, so that the `rm` in

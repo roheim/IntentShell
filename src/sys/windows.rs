@@ -9,6 +9,7 @@ use std::io;
 use std::os::windows::io::{AsHandle, FromRawHandle, RawHandle};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 type Handle = *mut c_void;
 type Bool = i32;
@@ -149,9 +150,28 @@ impl Drop for RawModeGuard {
 
 // ---- signals and processes --------------------------------------------------
 
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
+/// Note Ctrl-C from now on, for a builtin that runs several programs and has
+/// to stop starting them.
+pub fn watch_interrupt() {
+    INTERRUPTED.store(false, Ordering::Relaxed);
+}
+
+/// Was Ctrl-C pressed since `watch_interrupt`?
+pub fn interrupted() -> bool {
+    INTERRUPTED.load(Ordering::Relaxed)
+}
+
+/// End `watch_interrupt`.
+pub fn unwatch_interrupt() {
+    INTERRUPTED.store(false, Ordering::Relaxed);
+}
+
 unsafe extern "system" fn ctrl_handler(event: Dword) -> Bool {
     // Swallow Ctrl-C / Ctrl-Break in the shell itself; the foreground child
     // sharing the console still receives the event and terminates.
+    INTERRUPTED.store(true, Ordering::Relaxed);
     (event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT) as Bool
 }
 

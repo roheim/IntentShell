@@ -1315,7 +1315,7 @@ fn cmd_help() -> i32 {
         paint("info", CYAN)
     );
     outln!(
-        "  {} <subcmd>         Named SSH/database connections: list, show, add, files",
+        "  {} <subcmd>         Named SSH/database connections: list, show, add, run, files",
         paint("conn", CYAN)
     );
     outln!(

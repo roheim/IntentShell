@@ -9,6 +9,7 @@ pub mod builtins;
 pub mod complete;
 pub mod connections;
 pub mod connections_import;
+pub mod connections_run;
 pub mod dryrun;
 pub mod editor;
 pub mod exec;

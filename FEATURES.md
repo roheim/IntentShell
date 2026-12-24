@@ -145,6 +145,9 @@ machine, then use the name: `conn add postgres.prod`, `conn list`,
 `pgdb --conn prod status`, `sshx connect web`. Passwords are never stored in the
 connections file; it points to a private file, an environment variable or a
 command such as a keychain lookup.
+Run one command on a whole group of servers and filter the results:
+`conn run @web -- uptime | where status != 0`. It lists the servers and asks
+before anything that may change them.
 More: [named connections](docs/src/connections.md).
 
 ## Configuration and logging
