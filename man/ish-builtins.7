@@ -305,12 +305,25 @@ List the 30 most recent transactions (automatic transactions and snapshots),
 or show the command, directory and entries of one.
 .TP
 .BR ai " [\fIsubcommand\fR]"
-Control the intent planner.
+Use and configure AI; see
+.BR ish\-intent (7).
 Subcommands:
 .RS
 .TP
 .B status
 Show the active provider and whether auto-intent is on (the default).
+.TP
+.BR setup " [\fIprovider\fR]"
+Write a starter
+.I ai.conf
+(never overwrites one).
+.TP
+.B test
+Send a tiny request and report the result.
+.TP
+.BR chat " [" \- "] [\fIprompt\fR ...]"
+Print the model's answer to a prompt and any piped input, or start a
+conversation.
 .TP
 .BR provider " [" auto | openai | anthropic | ollama | offline ]
 Show or set the provider for this session.

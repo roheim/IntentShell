@@ -261,7 +261,7 @@ fn describe_binary(bin: &str, args: &[String]) -> &'static str {
         "tx" => "IntentShell filesystem transaction log",
         "dryrun" | "plan" => "IntentShell pre-execution impact preview",
         "explain" => "IntentShell offline command explainer",
-        "ai" => "IntentShell AI intent engine settings and status",
+        "ai" => "IntentShell AI: chat with a model, plan commands, settings",
         _ => "run command or executable",
     }
 }

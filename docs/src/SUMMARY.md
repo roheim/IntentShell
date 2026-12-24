@@ -39,11 +39,12 @@
   - [The ssh module](ssh.md)
 - [Differences from POSIX sh](limitations.md)
 
-# Safety and intent
+# Safety, intent and AI
 
 - [Risk levels, explain and dry run](safety.md)
 - [Snapshots and undo](snapshots.md)
 - [The intent bar](intent.md)
+- [Using AI](ai.md)
 
 # Project
 

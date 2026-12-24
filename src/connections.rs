@@ -69,11 +69,11 @@ impl Connection {
     pub fn password(&self) -> Result<Option<String>, String> {
         let id = format!("{}.{}", self.kind, self.name);
         let secret = if let Some(f) = self.get("password_file") {
-            read_password_file(&expand_home(f)).map_err(|e| format!("{id}: {e}"))?
+            read_secret_file("password_file", &expand_home(f)).map_err(|e| format!("{id}: {e}"))?
         } else if let Some(var) = self.get("password_env") {
             std::env::var(var).map_err(|_| format!("{id}: password_env: {var} is not set"))?
         } else if let Some(cmd) = self.get("password_command") {
-            run_password_command(cmd).map_err(|e| format!("{id}: password_command: {e}"))?
+            run_secret_command(cmd).map_err(|e| format!("{id}: password_command: {e}"))?
         } else {
             return Ok(None);
         };
@@ -289,12 +289,14 @@ pub fn expand_home(s: &str) -> PathBuf {
     }
 }
 
-fn read_password_file(path: &Path) -> Result<String, String> {
-    let fail = |e: std::io::Error| format!("password_file {}: {e}", path.display());
+/// Read a secret from a file that only its owner can read; `key` is the
+/// setting that named it.
+pub(crate) fn read_secret_file(key: &str, path: &Path) -> Result<String, String> {
+    let fail = |e: std::io::Error| format!("{key} {}: {e}", path.display());
     let meta = std::fs::metadata(path).map_err(fail)?;
     if crate::sys::file_mode(&meta).is_some_and(|mode| mode & 0o077 != 0) {
         return Err(format!(
-            "password_file {} can be read by others (chmod 600 it)",
+            "{key} {} can be read by others (chmod 600 it)",
             path.display()
         ));
     }
@@ -325,7 +327,7 @@ fn split_words(s: &str) -> Result<Vec<String>, String> {
     Ok(words)
 }
 
-fn run_password_command(line: &str) -> Result<String, String> {
+pub(crate) fn run_secret_command(line: &str) -> Result<String, String> {
     let words = split_words(line)?;
     let (prog, args) = words.split_first().ok_or("empty command")?;
     let mut command = Command::new(prog);

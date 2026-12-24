@@ -50,7 +50,8 @@ history, the snapshot store, hooks and info providers.
 | `table.rs` | table and `--json` rendering for structured builtins |
 | `risk.rs`, `explain.rs`, `dryrun.rs` | the safety layer, each usable alone |
 | `snapshot.rs`, `sha256.rs` | snapshot store, transactions, `undo` |
-| `intent.rs`, `http.rs` | `?` planning, offline planner, LLM providers |
+| `intent.rs` | `?` planning, offline planner |
+| `ai.rs`, `aichat.rs`, `http.rs` | `ai.conf`, provider choice and requests; `ai chat`, `setup`, `test`; the `curl` call |
 | `modules.rs`, `hooks.rs`, `info.rs` | extensions: `module`, `hook`, `info` |
 | `native.rs` | native (binary) modules: manifest, events file |
 | `connections.rs`, `connections_import.rs` | named connections, the `conn` builtin, `--conn` |

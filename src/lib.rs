@@ -1,5 +1,7 @@
 #[macro_use]
 pub mod ioctx;
+pub mod ai;
+pub mod aichat;
 pub mod ansi;
 pub mod arith;
 pub mod ast;

@@ -750,6 +750,12 @@ fn cmd_ai(shell: &mut Shell, args: &[String]) -> i32 {
                 paint(&st.active, &format!("{BOLD}{BRIGHT_CYAN}")),
                 st.details
             );
+            if let Ok(to) = crate::ai::resolve(shell) {
+                for (path, read) in &to.files {
+                    let note = if *read { "read" } else { "not found" };
+                    outln!("  config: {} ({note})", path.display());
+                }
+            }
             outln!(
                 "  auto-intent: {}  (toggle with `ai auto on|off`)",
                 if shell.config.auto_intent {
@@ -762,8 +768,12 @@ fn cmd_ai(shell: &mut Shell, args: &[String]) -> i32 {
         }
         "provider" => {
             if let Some(p) = args.get(1) {
-                shell.config.llm_provider = p.clone();
+                let Some(p) = crate::ai::known_provider(p) else {
+                    errln!("intentshell: ai: unknown provider '{p}' (auto, openai, anthropic, ollama or offline)");
+                    return 1;
+                };
                 outln!("{} LLM provider set to '{p}'", paint("✦", BRIGHT_MAGENTA));
+                shell.config.llm_provider = p;
                 0
             } else {
                 outln!("{}", shell.config.llm_provider);
@@ -806,12 +816,15 @@ fn cmd_ai(shell: &mut Shell, args: &[String]) -> i32 {
                 0
             }
         },
+        "chat" => crate::aichat::chat(shell, &args[1..]),
+        "setup" => crate::aichat::setup(shell, &args[1..]),
+        "test" => crate::aichat::test(shell),
         "ask" => {
             let q = args[1..].join(" ");
             handle_intent_interactive(shell, &q)
         }
         _ => {
-            outln!("Usage: ai <status | provider <auto|openai|anthropic|ollama|offline> | model <name> | auto <on|off> | ask <query>>");
+            outln!("Usage: ai <status | setup [provider] | test | chat [-] [prompt] | ask <goal> | provider <auto|openai|anthropic|ollama|offline> | model <name> | auto <on|off>>");
             1
         }
     }
@@ -1315,7 +1328,7 @@ fn cmd_help() -> i32 {
         paint("conn", CYAN)
     );
     outln!(
-        "  {} <subcmd>         AI planner: status, provider, model, auto, ask",
+        "  {} <subcmd>         AI: setup, test, chat, ask, status, provider, model, auto",
         paint("ai", BRIGHT_MAGENTA)
     );
     outln!(

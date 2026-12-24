@@ -160,6 +160,14 @@ host, else the system connection.
 Passwords are never written in these files.
 Use
 .BR password_file " (mode 0600), " password_env " or " password_command .
+.SH AI PROVIDER
+.I /etc/ish/ai.conf
+and
+.I $INTENTSHELL_HOME/ai.conf
+set the language-model provider, models, endpoints, timeout and where to find
+API keys.
+See
+.BR ish\-intent (7).
 .SH ENVIRONMENT
 .TP
 .B INTENTSHELL_HOME
