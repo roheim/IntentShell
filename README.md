@@ -71,6 +71,7 @@ For a shorter overview with links to every guide, see [FEATURES.md](FEATURES.md)
   - `modules/ssh/` is a native (Rust) module (command `sshx`) for SSH hosts, keys and saved tunnels. See [docs/src/ssh.md](docs/src/ssh.md).
   - `modules/postgres/` (command `pgdb`) and `modules/mysql/` (command `mydb`, MySQL and MariaDB) are native Rust modules, each its own package: service control, `health`, `perf`, `queries`/`locks`/`kill`, `replication`, `sizes`, `indexes`, `users`, `config set` (checked and rolled back), `logs`, `backup`/`restore`. Reads run read-only, passwords never reach a command line, `--json` and `--dry-run` work throughout. See [docs/src/postgres.md](docs/src/postgres.md) and [docs/src/mysql.md](docs/src/mysql.md).
   - `modules/docker/` is a native (Rust) module for Docker and Podman (command `dk`): `dk ps|images|stats`, `dk logs` with `--grep`/`--errors`, `dk sh`, lifecycle, and `dk clean` (a dry run until `--yes`). See [docs/src/docker.md](docs/src/docker.md).
+  - `modules/kubernetes/` is a native (Rust) module for Kubernetes on top of `kubectl` (command `kube`): `kube pods [--bad]`, `kube restarts` (which containers restarted and why), `kube logs` by partial pod name or `deploy/NAME` with `--grep`/`--errors`, and `kube restart NAME` (rolling restart; `--dry-run`, `--wait`). See [docs/src/kubernetes.md](docs/src/kubernetes.md).
   - Hooks let modules react to the core: `hook add chdir my_fn` (events: `startup`, `prompt`, `preexec`, `postexec`, `chdir`, `exit`).
   - `info` reads system facts (`os`, `cpu`, `memory`, `load`, `uptime`, `procs`, `disk`, and `disks` for every mount, `cpuperf` for per-core and total CPU use, `diskio` for throughput, IOPS and latency, `network`, `thermal`, `battery`, `services`, `updates`, `logins`, `containers`, `gpu`) as a table, `--json`, or one bare value (`info memory.used_pct`); modules add providers with `info register`.
 
@@ -193,7 +194,7 @@ Built in an `archlinux` container with `makepkg`; installs the man pages and reg
 
 ### Install a module package
 
-Each of the thirteen modules (`apache`, `backup`, `docker`, `git`, `math`, `mongodb`, `mysql`, `netdiag`, `nginx`, `postgres`, `redis`, `services`, `ssh`) is packaged separately as `ish-module-<name>`, so you only install the ones you want:
+Each of the fourteen modules (`apache`, `backup`, `docker`, `git`, `kubernetes`, `math`, `mongodb`, `mysql`, `netdiag`, `nginx`, `postgres`, `redis`, `services`, `ssh`) is packaged separately as `ish-module-<name>`, so you only install the ones you want:
 
 ```bash
 ./build.sh modules                    # deb, rpm, arch and macOS packages for every module -> dist/modules/

@@ -53,3 +53,7 @@ path = "modules/docker/main.rs"
 [[bin]]
 name = "ish-module-ssh"
 path = "modules/ssh/main.rs"
+
+[[bin]]
+name = "ish-module-kubernetes"
+path = "modules/kubernetes/main.rs"

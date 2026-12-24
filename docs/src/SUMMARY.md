@@ -37,6 +37,7 @@
   - [The postgres module](postgres.md)
   - [The mysql module](mysql.md)
   - [The Docker and Podman module](docker.md)
+  - [The Kubernetes module](kubernetes.md)
   - [The ssh module](ssh.md)
 - [Differences from POSIX sh](limitations.md)
 
