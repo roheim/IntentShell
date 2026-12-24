@@ -6,7 +6,7 @@
   Requires Rust (https://rustup.rs) with the MSVC toolchain (Visual Studio
   Build Tools) or the GNU toolchain. Writes
   dist\windows\ish-<version>-windows-<arch>.zip containing ish.exe, the
-  licence and the README.
+  installer (install.cmd, install.ps1), the licence and the README.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\build-windows.ps1
@@ -31,7 +31,7 @@ $stage = Join-Path "dist\windows" $name
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 Copy-Item "$exeDir\ish.exe" $stage
-Copy-Item LICENSE, README.md $stage
+Copy-Item LICENSE, README.md, packaging\windows\install.cmd, packaging\windows\install.ps1 $stage
 
 $zip = "dist\windows\$name.zip"
 if (Test-Path $zip) { Remove-Item -Force $zip }

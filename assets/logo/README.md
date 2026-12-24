@@ -8,6 +8,7 @@ It is built on "ish" (the shell's command name) and drawn by hand as SVG, so it 
 | `ish-wordmark-light.svg` | on light backgrounds |
 | `ish-wordmark-dark.svg` | on dark backgrounds |
 | `ish-icon.svg` | app icon and favicon (also copied to `docs/theme/`) |
+| `ish.icns`, `ish.ico` | the icon for `ish.app` and `ish.exe`, made from `ish-icon.svg` by `make-icons.sh` |
 
 Colours: blue `#1D5FE0` on light and `#4C9BFF` on dark; ink `#0E1116`; paper `#F6F5F1`.
 

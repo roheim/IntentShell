@@ -123,7 +123,7 @@ ish --version                 # Show version
 ./clean.sh                    # delete build output, asking per category; ./clean.sh --dry-run only lists it
 ```
 
-Artifacts go to `dist/`. The macOS `.dmg` holds an installer package (`ish` in `/usr/local/bin`, man pages, docs). The macOS tarball contains `ish`, the license, the README and `man/man{1,5,7}/`; copy the pages into a directory on your `MANPATH` (for example `/usr/local/share/man`) to use `man ish`. macOS builds natively and needs Rust; the RPM, deb and Arch targets need Docker and a committed tree.
+Artifacts go to `dist/`. The macOS `.dmg` holds an installer package (`ish` in `/usr/local/bin`, the **ish** app in Applications that opens it in a terminal window, man pages, docs). The macOS tarball contains `ish`, `ish.app`, the license, the README and `man/man{1,5,7}/`; copy the pages into a directory on your `MANPATH` (for example `/usr/local/share/man`) to use `man ish`. macOS builds natively and needs Rust; the RPM, deb and Arch targets need Docker and a committed tree.
 
 ### Publishing releases (`push.sh`)
 
@@ -142,7 +142,7 @@ It fetches, lists pending `claude/*` branches, fast-forwards or merge-commits th
 
 IntentShell runs natively on Windows 10 and 11 (Windows Terminal recommended) and unchanged inside WSL2.
 
-**Native:** download the `ish-<version>-windows-x86_64.zip` build (or build it yourself, see below), unzip it, and put the folder on your `PATH`.
+**Native:** download the `ish-<version>-windows-x86_64.zip` build (or build it yourself, see below), unzip it, and double-click `install.cmd`. It needs no administrator rights: it installs `ish` for you alone, adds an **ish** shortcut to the Start menu and puts `ish` on your `PATH`.
 
 ```powershell
 .\build-windows.ps1            # needs Rust; writes dist\windows\ish-<version>-windows-<arch>.zip

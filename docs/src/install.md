@@ -10,7 +10,7 @@ All packages install the man pages too (see [Man pages](man-pages.md)).
 | SLES, openSUSE Leap, Tumbleweed | [RPM](#fedora-rhel-and-suse-rpm) |
 | Debian, Ubuntu, Linux Mint, LMDE | [DEB](#debian-ubuntu-and-linux-mint-deb) |
 | Arch Linux, Manjaro, EndeavourOS | [pacman package](#arch-linux-pacman) |
-| Windows 10/11 | [Zip](#windows) (native) or WSL2 with a Linux package |
+| Windows 10/11 | [Zip with installer](#windows) (native) or WSL2 with a Linux package |
 | Anything else with Rust | [From source](building.md), or the `start-*.sh` launchers |
 | Bundled modules (nginx, git, the databases, Docker, SSH, ...) | [Module packages](#module-packages) |
 
@@ -27,13 +27,26 @@ The Linux packages depend on `logrotate`, which rotates the
 
 `powershell -ExecutionPolicy Bypass -File .\build-windows.ps1` on a machine with
 Rust installed writes `dist\windows\ish-<version>-windows-<arch>.zip`, which
-holds `ish.exe`, the licence and the README (the CI workflow publishes the same
-zip as a build artifact). Unzip it somewhere and add that folder to `PATH`.
+holds `ish.exe`, an installer, the licence and the README (the CI workflow
+publishes the same zip as a build artifact). Unzip it and double-click
+`install.cmd`, or run the installer from PowerShell:
 
 ```powershell
-Expand-Archive ish-0.7.0-windows-x86_64.zip -DestinationPath $env:LOCALAPPDATA\ish
-[Environment]::SetEnvironmentVariable("Path", "$env:Path;$env:LOCALAPPDATA\ish\ish-0.7.0-windows-x86_64", "User")
+Expand-Archive ish-0.7.0-windows-x86_64.zip -DestinationPath .
+powershell -ExecutionPolicy Bypass -File .\ish-0.7.0-windows-x86_64\install.ps1
 ```
+
+It installs for your account only and needs no administrator rights:
+
+- `ish.exe` goes to `%LOCALAPPDATA%\Programs\ish`, and that folder is added to
+  your `PATH` (`-NoPath` leaves `PATH` alone, `-InstallDir` picks another folder).
+- An **ish** shortcut goes in the Start menu. Like the ones for Command Prompt
+  and PowerShell, it opens a terminal window in your home folder, in Windows
+  Terminal if that is your default terminal. Right-click it to pin it to Start or
+  the taskbar.
+
+`ish.exe` is not signed, so Windows may ask you to confirm it the first time.
+To upgrade, close `ish` and run the newer version's installer.
 
 Differences from Linux and macOS: Unix tools such as `ls` and `grep` are not
 installed by default, Unix permission bits are not saved by snapshots (only the
@@ -49,19 +62,28 @@ and `reg delete`. You can also run the Linux package inside WSL2.
 
 The disk image holds `Install IntentShell.pkg`. Open the image and run the
 installer; it puts `ish` in `/usr/local/bin`, the man pages in
-`/usr/local/share/man` and the licence and README in `/usr/local/share/doc/ish`.
+`/usr/local/share/man`, the licence and README in `/usr/local/share/doc/ish`, and
+the **ish** app in Applications.
+
+Open **ish** from Applications, Spotlight or Launchpad to get a terminal window
+running `ish`; drag it to the Dock to keep it there. It uses Terminal, or the
+terminal app you made the default for `.command` files (iTerm2 has a menu item for
+that). The app only starts the installed `ish`, so it needs `ish` in
+`/usr/local/bin`, on your `PATH`, in `/opt/homebrew/bin` or in `~/.cargo/bin`.
+
 If Homebrew is present it also runs `brew install logrotate` and
 `brew services start logrotate`; after a manual (tarball) install, run those two
 yourself.
 The package is unsigned, so Gatekeeper asks you to confirm it the first time
 (right-click, Open, or System Settings, Privacy & Security, Open Anyway).
 
-The tarball holds the `ish` binary, the licence, the README and the man pages,
+The tarball holds the `ish` binary, `ish.app`, the licence, the README and the man pages,
 for a manual install:
 
 ```console
 $ tar -xzf ish-0.7.0-macos-arm64.tar.gz
 $ sudo install -m 0755 ish /usr/local/bin/ish
+$ cp -R ish.app /Applications/
 $ sudo install -d /usr/local/share/man/man1 /usr/local/share/man/man5 /usr/local/share/man/man7
 $ sudo install -m 0644 man/man1/*.1 /usr/local/share/man/man1/
 $ sudo install -m 0644 man/man5/*.5 /usr/local/share/man/man5/
@@ -193,6 +215,12 @@ $ INTENTSHELL_HOME=$(mktemp -d) ish tests/features.ish
 ## Uninstalling
 
 Remove the package (`dnf remove intentshell`, `zypper remove intentshell`,
-`apt remove intentshell`), or delete the files you installed by hand. Your
-state directory, `~/.intentshell`, is never removed. It contains your history
+`apt remove intentshell`), or delete the files you installed by hand (on macOS
+also `/Applications/ish.app`). On Windows, run the installed copy of the installer:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\ish\install.ps1" -Uninstall
+```
+
+Your state directory, `~/.intentshell`, is never removed. It contains your history
 and the snapshot store; delete it yourself if you no longer want it.

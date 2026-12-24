@@ -45,6 +45,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - shell: pwsh
         run: ./build-windows.ps1
+      - name: Test the installer
+        shell: powershell
+        run: ./packaging/windows/test-install.ps1 (Get-Item dist/windows/*.zip).FullName
       - uses: actions/upload-artifact@v7
         with:
           name: windows
@@ -84,12 +87,15 @@ jobs:
           got=$(ls dmg | wc -l)
           test "$got" -eq "$want" || { echo "made $got of $want disk images"; ls dmg; exit 1; }
           for f in dmg/*.dmg; do hdiutil verify -quiet "$f"; done
+      - name: Test the installer
+        run: packaging/macos/test-install.sh dist/macos/ish-[0-9]*.dmg
       - name: Package the tarball
         run: |
           v=$(awk -F'"' '/^version *=/ {print $2; exit}' Cargo.toml)
           d="ish-$v-macos-${{ matrix.arch }}"
           mkdir "$d"
           cp target/release/ish LICENSE README.md "$d/"
+          packaging/macos/make-app.sh "$v" "$d"
           tar -czf "dmg/$d.tar.gz" "$d"
       - uses: actions/upload-artifact@v7
         with:

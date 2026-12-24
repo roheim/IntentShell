@@ -32,6 +32,11 @@ jobs:
           want=$(ls -d modules/*/main.rs modules/*/src/main.rs | wc -l)
           got=$(ls dist/ci-modules/*.tar.gz | wc -l)
           test "$got" -eq "$want" || { echo "packaged $got of $want modules"; exit 1; }
+      - name: Test the macOS installer
+        if: runner.os == 'macOS'
+        run: |
+          ./build.sh macos
+          packaging/macos/test-install.sh dist/macos/ish-*.dmg
       - name: Smoke test the Windows binary
         if: runner.os == 'Windows'
         shell: pwsh
@@ -68,6 +73,9 @@ jobs:
       - name: Build zip
         shell: pwsh
         run: ./build-windows.ps1
+      - name: Test the installer
+        shell: powershell
+        run: ./packaging/windows/test-install.ps1 (Get-Item dist/windows/*.zip).FullName
       - uses: actions/upload-artifact@v7
         with:
           name: ish-windows
