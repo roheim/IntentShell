@@ -50,6 +50,39 @@ password_command = security find-generic-password -s shop-db -w
 The database types also take `default = yes` and one password key (below). An
 unknown key is an error.
 
+## Adding a connection
+
+```console
+$ conn add ssh.web
+$ conn add postgres.shop --from .env
+$ conn add redis.cache host=10.0.0.5 port=6380
+```
+
+`conn add TYPE.NAME` appends a section to your file and prints it, with the file
+each value came from. `KEY=VALUE` arguments win over what is found. `--dry-run`
+writes nothing, and `--system` writes the system-wide file (usually needs root).
+An existing connection is never changed.
+
+Without `--from`, it looks here:
+
+| Type | Client files | Server file (only for a local connection) |
+|---|---|---|
+| `ssh` | the `Host NAME` block of `~/.ssh/config` | |
+| `postgres` | section `[NAME]` of `~/.pg_service.conf`; `~/.pgpass` if it has one entry | `postgresql.conf` |
+| `mysql` | `[client]` of `~/.my.cnf` | `my.cnf` |
+| `redis` | | `redis.conf` |
+| `mongodb` | | `mongod.conf` |
+
+A server's file describes the server on this machine. If you meant another one,
+give `host=`, and the server file is not read.
+
+`--from FILE` reads only that file. It can be an application's `.env` or config
+with a connection URL (`postgres://`, `mysql://`, `mongodb://`, `redis://`), or
+a file in one of the formats above. Included files are not followed.
+
+Passwords are never copied. `conn add` says where it saw one, so you can add a
+`password_file`, `password_env` or `password_command` line.
+
 ## Using a connection
 
 ```console

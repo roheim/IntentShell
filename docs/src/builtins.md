@@ -18,6 +18,7 @@ syntax highlighting colors as a builtin.
 | Command | What it does |
 |---|---|
 | `cd [dir]` | Change directory. No argument goes to `$HOME`. `cd -` returns to the previous directory and prints it. `~` is expanded. Status 1 on failure. |
+| `conn add TYPE.NAME [KEY=VALUE...] [--from FILE] [--system] [--dry-run]` | Add a connection, filled in from the service's config files. See [Adding a connection](connections.md#adding-a-connection). |
 | `conn [list [TYPE] \| show [TYPE.]NAME \| files] [--json]` | Show the [named connections](connections.md) for SSH and databases. Passwords are never shown. |
 | `pwd` | Print the working directory. |
 | `export [NAME[=value] ...]` | Export variables to child processes, optionally assigning. With no arguments, print the environment as `NAME=value` lines. |

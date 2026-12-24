@@ -29,7 +29,7 @@ const PASSWORD_KEYS: [&str; 3] = ["password_file", "password_env", "password_com
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Keys of the built-in types. Other types (third-party modules) take any key.
-fn known_keys(kind: &str) -> Option<&'static [&'static str]> {
+pub(crate) fn known_keys(kind: &str) -> Option<&'static [&'static str]> {
     Some(match kind {
         "ssh" => &["host", "user", "port", "key", "jump"],
         "postgres" => &["host", "port", "user", "database", "sslmode", "sslrootcert"],
@@ -469,10 +469,28 @@ pub fn take_conn_option(args: &mut Vec<String>) -> Result<Option<String>, String
 
 // ------------------------------------------------------------- builtin ----
 
-const USAGE: &str = "usage: conn list [TYPE] [--json] | conn show [TYPE.]NAME | conn files";
+const USAGE: &str =
+    "usage: conn list [TYPE] [--json] | conn show [TYPE.]NAME | conn files | conn add TYPE.NAME";
 
 /// The `conn` builtin.
 pub fn cmd(shell: &mut crate::shell::Shell, args: &[String]) -> i32 {
+    if args.first().map(String::as_str) == Some("add") {
+        let rest: Vec<&str> = args[1..].iter().map(String::as_str).collect();
+        return match crate::connections_import::add(
+            shell.system_dir.as_deref(),
+            &shell.intentshell_home,
+            &rest,
+        ) {
+            Ok(text) => {
+                out!("{text}");
+                0
+            }
+            Err(e) => {
+                errln!("conn: {e}");
+                1
+            }
+        };
+    }
     let json = args.iter().any(|a| a == "--json");
     let rest: Vec<&str> = args
         .iter()

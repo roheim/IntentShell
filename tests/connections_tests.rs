@@ -192,6 +192,46 @@ fn conn_builtin_never_shows_a_password() {
 }
 
 #[test]
+fn conn_add_fills_in_from_config_files() {
+    let e = Env::new("add", "# mine\n[redis.a]\nhost = x\n");
+    std::fs::write(
+        e.root.join("ssh/config"),
+        "Host web\n  HostName web1.example\n  User deploy\n",
+    )
+    .unwrap();
+    let out = e.ish("conn add ssh.web port=2200");
+    assert!(out.contains("host = web1.example"), "{out}");
+    e.ish("sshx connect web");
+    assert!(e.log().contains("-l deploy -p 2200 web1.example"));
+
+    // An application's .env: everything but the password.
+    let env = e.root.join(".env");
+    std::fs::write(&env, "DATABASE_URL=postgres://app:s3cret@db.example/shop\n").unwrap();
+    let out = e.ish(&format!("conn add postgres.shop --from {}", env.display()));
+    assert!(out.contains("was not copied"), "{out}");
+    let file = std::fs::read_to_string(e.root.join("home/connections.conf")).unwrap();
+    assert!(file.starts_with("# mine\n[redis.a]\n"), "{file}");
+    assert!(
+        file.contains("[postgres.shop]\nhost = db.example\nuser = app\ndatabase = shop\n"),
+        "{file}"
+    );
+    assert!(!file.contains("s3cret"), "{file}");
+
+    // Refused: a second one, a password, and --dry-run writes nothing.
+    assert!(e.ish("conn add ssh.web host=y").contains("already in"));
+    assert!(e
+        .ish("conn add postgres.p password=x")
+        .contains("not stored here"));
+    assert!(e
+        .ish("conn add redis.d host=z --dry-run")
+        .contains("not written"));
+    assert_eq!(
+        std::fs::read_to_string(e.root.join("home/connections.conf")).unwrap(),
+        file
+    );
+}
+
+#[test]
 fn ssh_names_and_their_precedence() {
     let e = Env::new(
         "ssh",

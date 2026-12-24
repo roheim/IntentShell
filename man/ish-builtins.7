@@ -33,6 +33,12 @@ are part of the language, not builtins; see
 .BR ish\-language (7).
 .SH SHELL AND ENVIRONMENT
 .TP
+.BR "conn add" " " \fITYPE\fR . \fINAME\fR " [" \fIKEY\fR = \fIVALUE\fR "...] [\-\-from " \fIFILE\fR "] [\-\-system] [\-\-dry\-run]"
+Add a named connection, filled in from the service's own configuration files
+or from
+.IR FILE .
+Passwords are never copied.
+.TP
 .BR conn " [list [" \fITYPE\fR "] | show [" \fITYPE\fR .] \fINAME\fR " | files] [\-\-json]"
 Show the named connections read from
 .BR connections.conf ;
