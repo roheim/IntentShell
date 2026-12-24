@@ -163,6 +163,17 @@ for
 (see
 .BR ish\-builtins (7)).
 .PP
+A database section with
+.BI "via = " name
+is reached through that SSH connection: a tunnel is open while the command runs.
+.BR host " and " port
+are then as seen from the SSH server
+.RB ( host
+defaults to that server itself).
+The SSH login cannot ask questions, so the key has to be in
+.BR ssh\-agent (1)
+or have no passphrase.
+.PP
 Passwords are never written in these files.
 Use
 .BR password_file " (mode 0600), " password_env " or " password_command .

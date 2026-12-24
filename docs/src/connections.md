@@ -47,7 +47,8 @@ password_command = security find-generic-password -s shop-db -w
 | `mongodb` | `mdb` | `host`, `port`, `user`, `authdb`, `tls`, `tls_ca` |
 | `redis` | `redis` | `host`, `port`, `user`, `database` (a number) |
 
-The database types also take `default = yes` and one password key (below). An
+The database types also take `default = yes`, `via` (see
+[Databases over SSH](#databases-over-ssh)) and one password key (below). An
 unknown key is an error.
 
 ## Adding a connection
@@ -99,10 +100,51 @@ anywhere before `--`. The module has to be [loaded](modules.md).
 | `conn list [TYPE] [--json]` | Connections, which file each comes from, and the defaults. |
 | `conn show [TYPE.]NAME [--json]` | The merged settings, including where the password comes from, never the password. |
 | `conn files [--json]` | Both paths and whether each was read. |
-
 | `conn run NAME\|@GROUP... -- COMMAND` | One command on several SSH servers. See [below](#one-command-on-many-servers). |
 
 `sshx connect`, `sshx tunnel add` and `sshx key copy` take SSH connection names.
+
+## Databases over SSH
+
+`via` names one of your SSH servers. Use it for a database that only that server
+can reach:
+
+```ini
+[ssh.web]
+host = web1.example.com
+user = deploy
+
+[postgres.shop]
+via = web
+host = db.internal
+user = david
+```
+
+```console
+$ pgdb --conn shop status
+```
+
+`ish` opens an SSH tunnel for the command and closes it when the command ends.
+It works for `postgres`, `mysql`, `mongodb` and `redis`, also for the default
+connection and in pipelines.
+
+- `host` and `port` are as seen from the SSH server. Without a `host`, the
+  database runs on the SSH server itself. Without a `port`, the type's usual
+  port is used.
+- `via` takes the names `sshx connect` takes: an SSH connection (with its `jump`,
+  if it has one), a host of `~/.ssh/config`, or a host name.
+- The login cannot ask questions. The key has to be in `ssh-agent` or have no
+  passphrase, and the server has to be in `known_hosts`. Run
+  `sshx connect NAME` once if it is new.
+- `start`, `stop` and `restart` are refused, because they act on this machine.
+- While the command runs, other users of this machine can reach the tunnel's
+  local port. The database still asks them for a password if it needs one.
+- For `postgres`, `sslmode = verify-full` checks the certificate against `host`.
+  For `mongodb` with `tls`, the certificate has to be valid for `127.0.0.1`.
+- `via` cannot be combined with `socket`, or with `redis --host`, `--port` or
+  `--url`.
+- `SSHX_SSH` names another `ssh` program and `SSHX_DIR` another `~/.ssh`, as for
+  [`sshx`](ssh.md).
 
 ## One command on many servers
 
@@ -223,3 +265,10 @@ connection-override: --host
 lists further variables that would change where the module connects.
 `connection-override:` lists options with which the default connection must not
 apply. A module takes one type. Types other than the five above accept any key.
+
+`via` works for your type too, if it has `host` and `port` variables and the
+connection gives a `port`. The module gets `127.0.0.1` and the tunnel's port. To
+keep the real host name, for example to check a certificate, add a variable for
+the address: `hostaddr=MYMOD_ADDR`. `ISH_CONNECTION_VIA` holds the SSH name, so
+the module can tell that the server is not on this machine. A module that lists
+`via` itself (`via=MYMOD_VIA`) gets the name and no tunnel.
