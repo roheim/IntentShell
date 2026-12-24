@@ -164,7 +164,7 @@ are in [Maintaining this documentation](maintaining.md).
 
 ## Packaging
 
-`./build.sh` builds release artifacts for each target (macOS `.dmg` and tarball,
+`./build.sh` builds release artifacts for each target (macOS `.dmg` and tarball, a macOS `.dmg` with the modules included,
 RPM for Fedora, RHEL and SLES, DEB, Arch, AUR, and one package per module).
 `build-macos.sh` and `build-linux.sh` are shortcuts for the macOS and Linux sets.
 A new directory under `modules/` is packaged automatically. The container-based targets package

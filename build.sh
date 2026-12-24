@@ -5,6 +5,7 @@
 #
 # Targets (default: all of them):
 #   macos    native release build on a Mac (tarball: ish, LICENSE, README, man pages, plus a .dmg holding an installer .pkg) -> dist/macos/ish-<version>-macos-<arch>.{tar.gz,dmg}
+#   macos-bundle   one .dmg whose installer holds ish and every module -> dist/macos/ish-with-modules-<version>-macos-<arch>.dmg
 #   fedora   RPMs built in a Docker Fedora 44 container -> dist/rpm/fedora-44/rpms/
 #   rhel     RPMs built in an AlmaLinux 9 container -> dist/rpm/rhel-9/rpms/
 #   sles     RPMs built in an openSUSE Leap 15.6 container -> dist/rpm/sles-15.6/rpms/
@@ -18,7 +19,7 @@
 #   modules-deb    ish-module-<name>_<ver>-1_all.deb (_<arch>.deb for native modules) per directory under modules/ -> dist/modules/deb/
 #   modules-rpm    ish-module-<name>-<ver>-1.noarch.rpm (.<arch>.rpm for native modules; Fedora, RHEL family, SUSE) -> dist/modules/rpm/
 #   modules-arch   ish-module-<name> .pkg.tar.zst -> dist/modules/arch/
-#   modules-macos  ish-module-<name>-<ver>-macos.tar.gz (+ .pkg on a Mac) -> dist/modules/macos/
+#   modules-macos  ish-module-<name>-<ver>-macos.tar.gz (+ .pkg and .dmg on a Mac) -> dist/modules/macos/
 #   modules-aur    PKGBUILD + .SRCINFO per module for the AUR (opt-in, never published) -> dist/modules/aur/
 #
 # Options:
@@ -29,9 +30,9 @@
 #   -x, --fail-fast     stop at the first failure
 #   -h, --help          show this help
 #
-# Targets that cannot run here (macos on Linux, RPM/deb targets without
+# Targets that cannot run here (macos and macos-bundle on Linux, RPM/deb targets without
 # docker) are skipped when you build "all", and fail when you name them.
-# "all" builds macos, fedora, rhel, sles, deb, arch and the four modules-* targets
+# "all" builds macos, macos-bundle, fedora, rhel, sles, deb, arch and the four modules-* targets
 # (debian, ubuntu and modules-aur are opt-in).
 # RPM, deb and arch targets package `git archive HEAD`, so commit your changes first.
 # modules-* targets package the working tree. Script modules need no Rust; native ones (a main.rs, or
@@ -43,8 +44,8 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cd "$ROOT"
 DIST=${DIST:-$ROOT/dist}
 MODULE_TARGETS=(modules-deb modules-rpm modules-arch modules-macos)
-ALL_TARGETS=(macos fedora rhel sles deb arch "${MODULE_TARGETS[@]}")
-KNOWN_TARGETS=(macos fedora rhel sles deb debian ubuntu arch "${MODULE_TARGETS[@]}" modules-aur)
+ALL_TARGETS=(macos macos-bundle fedora rhel sles deb arch "${MODULE_TARGETS[@]}")
+KNOWN_TARGETS=(macos macos-bundle fedora rhel sles deb debian ubuntu arch "${MODULE_TARGETS[@]}" modules-aur)
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
     B=$'\033[1m'; G=$'\033[32m'; R=$'\033[31m'; Y=$'\033[33m'; N=$'\033[0m'
@@ -52,7 +53,7 @@ else
     B=; G=; R=; Y=; N=
 fi
 
-usage() { sed -n '2,36p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,37p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 log()  { printf '%s==>%s %s\n' "$B" "$N" "$*"; }
 die()  { printf '%serror:%s %s\n' "$R" "$N" "$*" >&2; exit 2; }
 
@@ -60,7 +61,7 @@ version() { awk -F'"' '/^version *=/ {print $2; exit}' "$ROOT/Cargo.toml"; }
 # can_run <target>: prints a reason and returns 1 if the target is unavailable.
 can_run() {
     case $1 in
-        macos)
+        macos|macos-bundle)
             [ "$(uname -s)" = Darwin ] || { echo "needs macOS (this is $(uname -s))"; return 1; }
             command -v cargo >/dev/null 2>&1 || { echo "cargo not found (install Rust: https://rustup.rs)"; return 1; }
             if [ "$UNIVERSAL" = 1 ]; then
@@ -79,6 +80,24 @@ can_run() {
             command -v git >/dev/null 2>&1 || { echo "git not found"; return 1; }
             git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1 || { echo "not a git checkout"; return 1; } ;;
     esac
+}
+
+# core_pkg STAGE PKG: the installer package for $STAGE/ish (installs under /usr/local).
+core_pkg() {
+    local stage=$1 pkg=$2 root=$1/pkgroot section
+    install -d "$root/usr/local/bin" "$root/usr/local/share/doc/ish" "$root/usr/local/share/man"
+    install -m 0755 "$stage/ish" "$root/usr/local/bin/ish"
+    install -m 0644 LICENSE README.md "$root/usr/local/share/doc/ish/"
+    for section in 1 5 7; do
+        install -d "$root/usr/local/share/man/man$section"
+        install -m 0644 man/*."$section" "$root/usr/local/share/man/man$section/"
+    done
+    xattr -cr "$root" 2>/dev/null || true
+    mkdir -p "$(dirname "$pkg")" "$stage/scripts"
+    # postinstall: brew install logrotate && brew services start logrotate
+    install -m 0755 packaging/macos/scripts/postinstall packaging/macos/setup-logrotate.sh "$stage/scripts/"
+    COPYFILE_DISABLE=1 pkgbuild --scripts "$stage/scripts" --root "$root" --identifier org.intentshell.ish --version "$(version)" \
+        --install-location / "$pkg"
 }
 
 build_macos() {
@@ -109,25 +128,71 @@ build_macos() {
         tarball=$DIST/macos/ish-$version-macos-$arch.tar.gz
         tar -czf "$tarball" -C "$stage" ish LICENSE README.md man
         # Installer package (installs under /usr/local), shipped inside a disk image.
-        local root=$stage/pkgroot dmgdir=$stage/dmg dmg pkgname
-        pkgname="Install IntentShell.pkg"
-        install -d "$root/usr/local/bin" "$root/usr/local/share/doc/ish" "$root/usr/local/share/man"
-        install -m 0755 "$stage/ish" "$root/usr/local/bin/ish"
-        install -m 0644 LICENSE README.md "$root/usr/local/share/doc/ish/"
-        for section in 1 5 7; do
-            install -d "$root/usr/local/share/man/man$section"
-            install -m 0644 man/*."$section" "$root/usr/local/share/man/man$section/"
-        done
-        xattr -cr "$root" 2>/dev/null || true
-        mkdir -p "$dmgdir" "$stage/scripts"
-        # postinstall: brew install logrotate && brew services start logrotate
-        install -m 0755 packaging/macos/scripts/postinstall packaging/macos/setup-logrotate.sh "$stage/scripts/"
-        COPYFILE_DISABLE=1 pkgbuild --scripts "$stage/scripts" --root "$root" --identifier org.intentshell.ish --version "$version" \
-            --install-location / "$dmgdir/$pkgname"
+        local dmgdir=$stage/dmg dmg
+        core_pkg "$stage" "$dmgdir/Install IntentShell.pkg"
         cp LICENSE "$dmgdir/LICENSE"
         dmg=$DIST/macos/ish-$version-macos-$arch.dmg
-        rm -f "$dmg"
-        hdiutil create -quiet -volname "IntentShell $version" -srcfolder "$dmgdir" -format UDZO -ov "$dmg"
+        packaging/macos/make-dmg.sh "IntentShell $version" "$dmgdir" "$dmg"
+        printf '%s\n' "$dmg" >"$stage.artifact"
+    )
+    local rc=$?
+    [ $rc -eq 0 ] && ARTIFACT=$(cat "$stage.artifact")
+    rm -rf "$stage" "$stage.artifact"
+    return $rc
+}
+
+xml_escape() { sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g'; }
+
+# build_macos_bundle: one disk image whose installer holds ish and every module. The
+# modules are separate choices in the installer (Customize), all selected; ish is
+# required. The component packages are the ones the macos and modules-macos targets make.
+build_macos_bundle() {
+    local stage version arch
+    version=$(version)
+    [ -n "$version" ] || { echo "could not read version from Cargo.toml" >&2; return 1; }
+    [ "$UNIVERSAL" = 1 ] && echo "note: modules are built for this Mac's architecture only, so --universal does not apply to macos-bundle"
+    stage=$(mktemp -d)
+    (
+        set -e
+        cargo build --release --locked --bins
+        cp target/release/ish "$stage/ish"
+        arch=$(uname -m)
+        core_pkg "$stage" "$stage/pkgs/ish.pkg"
+        ISH_MODULE_DMG=0 OUT=$stage/modules packaging/modules/build-modules.sh --format macos
+        packaging/modules/build-modules.sh --list >"$stage/list"
+        local pkg mver desc file id choices= outline= refs= dmg
+        while read -r pkg mver desc; do
+            file=$(ls "$stage/modules/$pkg-$mver"*.pkg)
+            pkgutil --expand "$file" "$stage/expanded"
+            id=$(sed -n 's/.*<pkg-info.* identifier="\([^"]*\)".*/\1/p' "$stage/expanded/PackageInfo")
+            rm -rf "$stage/expanded"
+            [ -n "$id" ] || { echo "no package identifier in $file" >&2; exit 1; }
+            cp "$file" "$stage/pkgs/$pkg.pkg"
+            desc=$(printf '%s' "$desc" | xml_escape)
+            outline+="        <line choice=\"$pkg\"/>"$'\n'
+            choices+="    <choice id=\"$pkg\" title=\"${pkg#ish-module-} module\" description=\"$desc\"><pkg-ref id=\"$id\"/></choice>"$'\n'
+            refs+="    <pkg-ref id=\"$id\" version=\"$mver\">$pkg.pkg</pkg-ref>"$'\n'
+        done <"$stage/list"
+        [ -n "$refs" ] || { echo "no modules to bundle" >&2; exit 1; }
+        cat >"$stage/distribution.xml" <<EOF
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>IntentShell $version with modules</title>
+    <options customize="allow" require-scripts="false" hostArchitectures="$arch"/>
+    <domains enable_localSystem="true"/>
+    <choices-outline>
+        <line choice="ish"/>
+$outline    </choices-outline>
+    <choice id="ish" title="IntentShell (ish)" description="The ish shell, its man pages and documentation." start_selected="true" start_enabled="false"><pkg-ref id="org.intentshell.ish"/></choice>
+$choices    <pkg-ref id="org.intentshell.ish" version="$version">ish.pkg</pkg-ref>
+$refs</installer-gui-script>
+EOF
+        mkdir -p "$stage/dmg" "$DIST/macos"
+        productbuild --distribution "$stage/distribution.xml" --package-path "$stage/pkgs" \
+            "$stage/dmg/Install IntentShell with modules.pkg"
+        cp LICENSE "$stage/dmg/LICENSE"
+        dmg=$DIST/macos/ish-with-modules-$version-macos-$arch.dmg
+        packaging/macos/make-dmg.sh "IntentShell $version with modules" "$stage/dmg" "$dmg"
         printf '%s\n' "$dmg" >"$stage.artifact"
     )
     local rc=$?
@@ -182,7 +247,7 @@ while [ $# -gt 0 ]; do
         -h|--help) usage 0 ;;
         all) REQUESTED+=("${ALL_TARGETS[@]}"); shift ;;
         modules) REQUESTED+=("${MODULE_TARGETS[@]}"); shift ;;
-        macos|fedora|rhel|sles|deb|debian|ubuntu|arch|modules-deb|modules-rpm|modules-arch|modules-macos|modules-aur) REQUESTED+=("$1"); shift ;;
+        macos|macos-bundle|fedora|rhel|sles|deb|debian|ubuntu|arch|modules-deb|modules-rpm|modules-arch|modules-macos|modules-aur) REQUESTED+=("$1"); shift ;;
         *) printf 'unknown argument: %s\n\n' "$1" >&2; usage 2 ;;
     esac
 done
@@ -224,7 +289,7 @@ for t in "${TARGETS[@]}"; do
         continue
     fi
     ARTIFACT=""; start=$SECONDS
-    case $t in macos) build_macos ;; deb|debian|ubuntu) build_deb "$t" ;; arch) build_arch ;; modules-*) build_modules "$t" ;; *) build_rpm "$t" ;; esac
+    case $t in macos) build_macos ;; macos-bundle) build_macos_bundle ;; deb|debian|ubuntu) build_deb "$t" ;; arch) build_arch ;; modules-*) build_modules "$t" ;; *) build_rpm "$t" ;; esac
     rc=$?
     took=$((SECONDS - start))
     if [ $rc -eq 0 ]; then

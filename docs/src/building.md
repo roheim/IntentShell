@@ -59,6 +59,7 @@ $ ./build.sh --list                # what can run on this machine
 | Target | Output | Built where |
 |---|---|---|
 | `macos` | `dist/macos/ish-<version>-macos-<arch>.dmg` (installer `.pkg` inside) and `.tar.gz` | natively on a Mac with Rust |
+| `macos-bundle` | `dist/macos/ish-with-modules-<version>-macos-<arch>.dmg` (one installer with `ish` and every module) | natively on a Mac with Rust |
 | `fedora` | `dist/rpm/fedora-44/rpms/` | Fedora 44 container |
 | `rhel` | `dist/rpm/rhel-9/rpms/` | AlmaLinux 9 container |
 | `sles` | `dist/rpm/sles-15.6/rpms/` | openSUSE Leap 15.6 container |
@@ -70,10 +71,11 @@ $ ./build.sh --list                # what can run on this machine
 | `modules-aur` | `dist/modules/aur/` | `PKGBUILD` and `.SRCINFO` per module, opt-in, never published |
 
 Two wrappers pick sensible sets: `./build-macos.sh` builds the macOS `.dmg` and
-tarball plus the macOS module packages, and `./build-linux.sh` builds the deb,
+tarball, the macOS module packages and the combined `.dmg`, and `./build-linux.sh` builds the deb,
 the RPMs, the Arch package and the Linux module packages (it needs Docker).
 Options and target names pass through to `build.sh`, for example
-`./build-macos.sh --universal`. Windows has `build-windows.ps1`.
+`./build-macos.sh --universal` (modules, and so the combined `.dmg`, are always
+built for the Mac's own architecture). Windows has `build-windows.ps1`.
 
 Targets that cannot run on the current machine are skipped when you ask for
 "all", and fail when you name them. RPM, DEB and Arch builds package `git archive
@@ -128,7 +130,7 @@ runs as an unprivileged user in the container. Override the image with
 ## Module packages
 
 Every directory under `modules/` is packaged on its own as `ish-module-<name>`
-(deb, rpm, Arch, and a macOS tarball or `.pkg`; per CPU architecture for native
+(deb, rpm, Arch, and a macOS tarball, `.pkg` and `.dmg`; per CPU architecture for native
 modules, which all the bundled ones are). They depend on
 `intentshell`, install into the system module directory (`/usr/lib/ish/modules`
 on Linux, `/usr/local/share/ish/modules` on macOS) and do not enable the module.
