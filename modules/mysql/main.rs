@@ -17,7 +17,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const VERSION: &str = "0.6.0";
+const VERSION: &str = "0.7.0";
 /// Named connections (see `intentshell::connections`).
 const CONNECTION: &str = "\
 connection: mysql host=MYDB_HOST port=MYDB_PORT user=MYDB_USER socket=MYDB_SOCKET ssl_ca=MYDB_SSL_CA password=MYDB_PASSWORD

@@ -1,5 +1,5 @@
 # description: Manage MongoDB: service control, safe config changes, health, performance, slow operations, replication, sizes, indexes, users, backups
-# version: 0.6.0
+# version: 0.7.0
 # connection: mongodb host=MDB_HOST port=MDB_PORT user=MDB_USER authdb=MDB_AUTHDB tls=MDB_TLS tls_ca=MDB_TLS_CA password=MDB_PASSWORD
 # connection-unset: MDB_URI MDB_PASSWORD_FILE
 #

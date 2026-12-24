@@ -1,6 +1,6 @@
 pkgbase = intentshell
 	pkgdesc = Intent-aware, snapshot-safe, AI-native shell (ish)
-	pkgver = 0.6.0
+	pkgver = 0.7.0
 	pkgrel = 1
 	url = https://github.com/roheim/IntentShell
 	install = intentshell.install
@@ -13,7 +13,7 @@ pkgbase = intentshell
 	depends = logrotate
 	optdepends = curl: live LLM providers for the intent planner
 	options = !debug
-	source = intentshell-0.6.0.tar.gz::https://github.com/roheim/IntentShell/archive/refs/tags/v0.6.0.tar.gz
+	source = intentshell-0.7.0.tar.gz::https://github.com/roheim/IntentShell/archive/refs/tags/v0.7.0.tar.gz
 	sha256sums = 8ef1a34baf1ccc973d440b2932e08147293eb560cb05c43378b1d67e9d0584d6
 
 pkgname = intentshell
