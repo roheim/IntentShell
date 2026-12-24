@@ -70,7 +70,7 @@ history, the snapshot store, hooks and info providers.
 | `docs/`, `man/` | this book and the man pages |
 | `packaging/` | rpm, deb, arch, aur and per-module packages |
 | `build.rs` | builds the icon into `ish.exe`; does nothing on other systems |
-| `packaging/macos/app`, `packaging/windows` | `ish.app` and the Windows installer with its Start menu shortcut |
+| `packaging/macos/app`, `packaging/windows`, `packaging/linux` | `ish.app`, the Windows installer with its Start menu shortcut, and the Linux menu entry |
 | `build.sh`, `build-macos.sh`, `build-linux.sh`, `build-windows.ps1`, `start-*.sh`, `clean.sh`, `push.sh` | build, launch, clean and publish scripts |
 | `.github/` | workflows, issue and pull request templates, `CODEOWNERS`, Dependabot |
 

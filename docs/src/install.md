@@ -22,6 +22,9 @@ file names those scripts produce.
 
 The Linux packages depend on `logrotate`, which rotates the
 [activity log](logging.md). On macOS the installer sets it up with Homebrew.
+They also add **ish** to the desktop's application menu, under System with the
+terminals. It opens a terminal window running `ish`, in the terminal your desktop
+uses for command-line programs.
 
 ## Windows
 

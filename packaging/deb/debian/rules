@@ -17,6 +17,8 @@ endif
 
 override_dh_auto_install:
 	install -Dpm0755 target/release/ish debian/intentshell/usr/bin/ish
+	install -Dpm0644 packaging/linux/ish.desktop debian/intentshell/usr/share/applications/ish.desktop
+	install -Dpm0644 assets/logo/ish-icon.svg debian/intentshell/usr/share/icons/hicolor/scalable/apps/ish.svg
 
 override_dh_auto_clean:
 	rm -rf target .cargo-home .ish-test-home

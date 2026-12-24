@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=ish
+GenericName=Shell
+Comment=Open a terminal window running IntentShell
+Exec=ish
+TryExec=ish
+Icon=ish
+Terminal=true
+# System puts it in the same menu as the terminals. Not TerminalEmulator: desktops use that
+# category to find a terminal to run programs like this one in.
+Categories=System;ConsoleOnly;
+Keywords=shell;terminal;command;prompt;intentshell;
