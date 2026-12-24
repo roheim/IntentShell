@@ -57,9 +57,9 @@ not even a `$(...)`:
 
 ```console
 $ ish check deploy.ish
-deploy.ish:4:4: error: '!' inside a test like this one makes it always false
-    if [ ! -d $dest ] then
-    hint: put it in front: ! test -d ...
+deploy.ish:4:4: error: this is always true: it tests one word that contains '='
+    if test $dest=/ then
+    hint: put spaces around the =
 deploy.ish:9:10: warning: the loop runs once: $hosts is text, and text is not split into words
     for h in $hosts do
     hint: make it a list: hosts=[a b c], or hosts=[$(command)] for lines

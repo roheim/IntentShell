@@ -459,6 +459,8 @@ fn eval_test(args: &[String]) -> bool {
                 "-le" => parse_num(a) <= parse_num(b),
                 "-gt" => parse_num(a) > parse_num(b),
                 "-ge" => parse_num(a) >= parse_num(b),
+                // `! -f FILE`
+                _ if a == "!" => !eval_test(&args[1..]),
                 _ => false,
             }
         }

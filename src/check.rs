@@ -1144,8 +1144,14 @@ impl<'a> Walker<'a> {
                 return;
             }
         }
-        while args.len() > 3 && literal(&args[0]).as_deref() == Some("!") {
+        let mut always = "false";
+        while args.len() > 2 && literal(&args[0]).as_deref() == Some("!") {
+            let compares = literal(&args[1]).is_some_and(|op| BINARY.contains(&op.as_str()));
+            if args.len() == 3 && compares {
+                break;
+            }
             args = &args[1..];
+            always = if always == "false" { "true" } else { "false" };
         }
         let t: Vec<Option<String>> = args.iter().map(literal).collect();
         let t: Vec<Option<&str>> = t.iter().map(|t| t.as_deref()).collect();
@@ -1159,7 +1165,10 @@ impl<'a> Walker<'a> {
                 if glued {
                     self.error(
                         at,
-                        "this is always true: it tests one word that contains '='",
+                        format!(
+                            "this is always {}: it tests one word that contains '='",
+                            if always == "false" { "true" } else { "false" }
+                        ),
                         "put spaces around the =",
                     );
                 }
@@ -1169,32 +1178,29 @@ impl<'a> Walker<'a> {
                     let hint = format!("it knows {}", UNARY.join(" "));
                     self.error(
                         at,
-                        format!("'test' has no {op}, so this is always false"),
+                        format!("'test' has no {op}, so this is always {always}"),
                         &hint,
                     );
                 } else {
-                    self.error(at, "this test is incomplete, so it is always false", "");
+                    self.error(
+                        at,
+                        format!("this test is incomplete, so it is always {always}"),
+                        "",
+                    );
                 }
             }
             ([_, b], [None, Some(op)]) if plain(b) && BINARY.contains(op) => {
                 self.error(
                     at,
-                    format!("nothing follows '{op}', so this is always false"),
+                    format!("nothing follows '{op}', so this is always {always}"),
                     "",
-                );
-            }
-            ([_, o, _], [Some("!"), Some(op), _]) if plain(o) && UNARY.contains(op) => {
-                self.error(
-                    at,
-                    "'!' inside a test like this one makes it always false",
-                    &format!("put it in front: ! test {op} ..."),
                 );
             }
             ([_, o, _], [_, Some(op), _]) if plain(o) && !BINARY.contains(op) => {
                 let hint = format!("it knows {}", BINARY.join(" "));
                 self.error(
                     at,
-                    format!("'test' cannot compare with '{op}', so this is always false"),
+                    format!("'test' cannot compare with '{op}', so this is always {always}"),
                     &hint,
                 );
             }
@@ -1212,7 +1218,7 @@ impl<'a> Walker<'a> {
             _ if args.len() > 3 => {
                 self.error(
                     at,
-                    "this test has too many words, so it is always false",
+                    format!("this test has too many words, so it is always {always}"),
                     "join two tests with && or ||, and use 'then' or a line break to end a condition",
                 );
             }

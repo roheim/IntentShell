@@ -105,7 +105,7 @@ const MISTAKES: &[(&str, usize, usize, &str)] = &[
     // Tests that are always true or always false.
     ("test $HOME=a", 1, 1, "always true"),
     ("x=1; if test $x > 3 then echo a end", 1, 9, "redirection"),
-    ("[ ! -f $HOME ]", 1, 1, "always false"),
+    ("[ ! -r $HOME ]", 1, 1, "no -r, so this is always true"),
     ("test -r $HOME", 1, 1, "no -r"),
     ("test a -a b", 1, 1, "cannot compare"),
     ("test 1.5 -gt 1", 1, 1, "whole numbers"),
@@ -155,7 +155,7 @@ fn correct_scripts_pass() {
         "ls > /dev/null 2>&1",
         "echo a >&2",
         "test -f a 2> /dev/null || echo b",
-        "! test -f a && test ! a = b",
+        "! test -f a && test ! a = b && test ! -f a && [ ! -d $HOME ]",
         "if test a = b || test -n \"$1\" then echo c end",
         "while read line do echo $line end < /etc/hosts",
         "while true do break end",

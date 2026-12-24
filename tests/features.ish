@@ -648,6 +648,10 @@ test 4 -gt 3
 check "test -gt"
 test 4 -ge 4
 check "test -ge"
+test ! -f missing && [ ! -d file ]
+check "test ! -f missing"
+! test ! -f file
+check "test ! -f on a file"
 ! test 4 -lt 3
 check "test -lt false"
 [ "a" = "a" ]
