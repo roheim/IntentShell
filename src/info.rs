@@ -209,14 +209,7 @@ pub fn cmd(shell: &mut Shell, args: &[String]) -> i32 {
                     .unwrap_or_else(|| "user".to_string());
                 tbl.add_row(vec![n.clone(), src, format!("runs `{}`", p.command)]);
             }
-            if json {
-                outln!(
-                    "{}",
-                    serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default()
-                );
-            } else {
-                out!("{}", tbl.render());
-            }
+            tbl.emit(json);
             0
         }
         ["register", name, command] => match register(shell, name, command) {
@@ -259,7 +252,7 @@ pub fn cmd(shell: &mut Shell, args: &[String]) -> i32 {
                         .unwrap_or_default()
                 );
             } else {
-                out!("{}", tbl.render());
+                tbl.emit(false);
             }
             0
         }
@@ -289,7 +282,7 @@ pub fn cmd(shell: &mut Shell, args: &[String]) -> i32 {
                     for (k, v) in &facts {
                         tbl.add_row(vec![k.clone(), display_value(k, v)]);
                     }
-                    out!("{}", tbl.render());
+                    tbl.emit(false);
                 }
                 0
             }

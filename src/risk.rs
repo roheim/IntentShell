@@ -88,7 +88,7 @@ pub fn assess_command(cmd_line: &str) -> RiskAssessment {
         bump(&mut level, RiskLevel::Dangerous, &mut reasons, msg);
     }
 
-    for segment in split_rough_segments(trimmed) {
+    for segment in split_blocks(split_rough_segments(trimmed)) {
         let tokens: Vec<&str> = segment.split_whitespace().collect();
         if tokens.is_empty() {
             continue;
@@ -370,11 +370,17 @@ pub fn assess_command(cmd_line: &str) -> RiskAssessment {
             _ => {}
         }
 
-        // Check redirections (`2>&1` and `>&2` write to no file)
+        // Check redirections (`2>&1` and `>&2` write to no file, `where size >
+        // 1mb` compares)
         let files = segment.replace("2>&1", "").replace(">&2", "");
-        if (files.contains(" > ") || files.contains('>') && !files.contains(">>"))
-            && !files.contains("/dev/null")
-        {
+        let overwrites = if bin == "where" {
+            args.iter()
+                .enumerate()
+                .any(|(i, a)| i % 4 != 1 && a.starts_with('>') && !a.starts_with(">>"))
+        } else {
+            files.contains(" > ") || files.contains('>') && !files.contains(">>")
+        };
+        if overwrites && !files.contains("/dev/null") {
             bump(
                 &mut level,
                 RiskLevel::Caution,
@@ -390,6 +396,33 @@ pub fn assess_command(cmd_line: &str) -> RiskAssessment {
         reasons,
         undoable,
     }
+}
+
+/// Splits blocks written on one line, so that the `rm` in
+/// `for f in * do rm -rf $f end` is a segment of its own.
+fn split_blocks(segments: Vec<&str>) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut in_block = false;
+    for segment in segments {
+        let mut command: Vec<String> = Vec::new();
+        for word in crate::explain::split_words_simple(segment) {
+            in_block |= command.is_empty()
+                && matches!(
+                    word.as_str(),
+                    "if" | "for" | "while" | "match" | "try" | "!"
+                );
+            if in_block
+                && (crate::lexer::opens_body(&word)
+                    || matches!(word.as_str(), "end" | "fi" | "done"))
+            {
+                out.push(std::mem::take(&mut command).join(" "));
+            } else {
+                command.push(word);
+            }
+        }
+        out.push(command.join(" "));
+    }
+    out
 }
 
 fn split_rough_segments(cmd: &str) -> Vec<&str> {

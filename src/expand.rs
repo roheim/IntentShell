@@ -1,7 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::ast::{Word, WordPart};
+use crate::ast::{ParamOp, Word, WordPart};
+use crate::pattern::{escape, Pattern};
 use crate::shell::Shell;
 
 pub fn expand_words(shell: &mut Shell, words: &[Word]) -> Vec<String> {
@@ -13,7 +14,7 @@ pub fn expand_words(shell: &mut Shell, words: &[Word]) -> Vec<String> {
     out
 }
 
-/// Expand to exactly one string; several arguments are joined by spaces.
+/// Expand to exactly one string; several items are joined by spaces.
 pub fn expand_word_single(shell: &mut Shell, word: &Word) -> String {
     let fields = expand_fields(shell, &word.parts);
     let texts: Vec<String> = fields.into_iter().map(|f| f.text).collect();
@@ -24,7 +25,7 @@ pub fn expand_word_with_glob(shell: &mut Shell, word: &Word) -> Vec<String> {
     let mut out = Vec::new();
     for f in expand_fields(shell, &word.parts) {
         let matches = if f.glob {
-            expand_glob(&f.text)
+            expand_glob(&f.pattern)
         } else {
             Vec::new()
         };
@@ -37,15 +38,59 @@ pub fn expand_word_with_glob(shell: &mut Shell, word: &Word) -> Vec<String> {
     out
 }
 
+/// The value of a variable or of an assignment.
+pub enum Value {
+    Text(String),
+    List(Vec<String>),
+}
+
+impl Value {
+    pub fn into_text(self) -> String {
+        match self {
+            Value::Text(s) => s,
+            Value::List(items) => items.join(" "),
+        }
+    }
+}
+
+/// Expand the right-hand side of an assignment. `[a b]` and an unquoted list
+/// variable on its own give a list, everything else text.
+pub fn expand_value(shell: &mut Shell, word: &Word) -> Value {
+    match word.parts.as_slice() {
+        [WordPart::List(items)] => {
+            let mut out = Vec::new();
+            for item in items {
+                match item.parts.as_slice() {
+                    // One item per line of output.
+                    [WordPart::CmdSubst(cmd)] => {
+                        out.extend(command_output(shell, cmd).lines().map(str::to_string));
+                    }
+                    _ => out.extend(expand_word_with_glob(shell, item)),
+                }
+            }
+            Value::List(out)
+        }
+        [WordPart::Var(name)] if name != "@" => match shell.get_list(name) {
+            Some(items) => Value::List(items.to_vec()),
+            None => Value::Text(expand_word_single(shell, word)),
+        },
+        [WordPart::Param { name, op, .. }] if name != "@" => expand_param(shell, name, op),
+        _ => Value::Text(expand_word_single(shell, word)),
+    }
+}
+
 /// One of the words that a source word expands to.
 #[derive(Default)]
 struct Field {
     text: String,
+    /// `text` as a pattern, in which only characters written unquoted are
+    /// special.
+    pattern: String,
     /// Contains an unquoted pattern character.
     glob: bool,
 }
 
-/// Collects fields. Only `$@` ever starts a new one.
+/// Collects fields. Only lists and `$@` ever start a new one.
 #[derive(Default)]
 struct Fields {
     done: Vec<Field>,
@@ -57,17 +102,27 @@ impl Fields {
         self.cur.get_or_insert_with(Field::default)
     }
 
+    /// Add text in which no character is special.
     fn push(&mut self, s: &str) {
-        self.cur().text.push_str(s);
+        let f = self.cur();
+        f.text.push_str(s);
+        f.pattern.push_str(&escape(s));
     }
 
-    /// The first argument joins the text before `$@`, the last the text after.
-    fn push_args(&mut self, args: &[String]) {
-        for (i, arg) in args.iter().enumerate() {
+    /// The first item joins the text before it, the last the text after it.
+    fn push_items(&mut self, items: &[String]) {
+        for (i, item) in items.iter().enumerate() {
             if i > 0 {
                 self.done.extend(self.cur.take());
             }
-            self.push(arg);
+            self.push(item);
+        }
+    }
+
+    fn push_value(&mut self, v: Value) {
+        match v {
+            Value::Text(s) => self.push(&s),
+            Value::List(items) => self.push_items(&items),
         }
     }
 }
@@ -78,23 +133,32 @@ fn expand_fields(shell: &mut Shell, parts: &[WordPart]) -> Vec<Field> {
         match part {
             WordPart::Literal(s) => {
                 let text = if idx == 0 { expand_tilde(s) } else { s.clone() };
-                if text.contains('*')
+                let cur = f.cur();
+                cur.glob |= text.contains('*')
                     || text.contains('?')
-                    || (text.contains('[') && text.contains(']'))
-                {
-                    f.cur().glob = true;
-                }
-                f.push(&text);
+                    || (text.contains('[') && text.contains(']'));
+                cur.text.push_str(&text);
+                cur.pattern.push_str(&text.replace('\\', "\\\\"));
             }
             WordPart::DoubleQuoted(inner) => {
+                let is_args = |p: &WordPart| matches!(p, WordPart::Var(n) if n == "@");
                 if inner.is_empty() {
                     f.push("");
                 }
                 for p in inner {
-                    expand_part(shell, p, &mut f);
+                    if is_args(p) {
+                        let items = shell.positional_args.clone();
+                        f.push_items(&items);
+                    } else {
+                        let s = expand_part(shell, p).into_text();
+                        f.push(&s);
+                    }
                 }
             }
-            _ => expand_part(shell, part, &mut f),
+            _ => {
+                let v = expand_part(shell, part);
+                f.push_value(v);
+            }
         }
     }
     f.done.extend(f.cur.take());
@@ -102,33 +166,136 @@ fn expand_fields(shell: &mut Shell, parts: &[WordPart]) -> Vec<Field> {
 }
 
 /// Expand anything but unquoted literals and double-quoted text.
-fn expand_part(shell: &mut Shell, part: &WordPart, f: &mut Fields) {
+fn expand_part(shell: &mut Shell, part: &WordPart) -> Value {
     match part {
-        WordPart::Literal(s) | WordPart::SingleQuoted(s) => f.push(s),
-        WordPart::DoubleQuoted(inner) => {
-            for p in inner {
-                expand_part(shell, p, f);
-            }
-        }
-        WordPart::Var(name) if name == "@" => f.push_args(&shell.positional_args),
-        WordPart::Var(name) => f.push(&shell.get_var(name).unwrap_or_default()),
-        WordPart::VarDefault(name, default_val) => match shell.get_var(name) {
-            Some(val) if !val.is_empty() => f.push(&val),
-            _ => f.push(default_val),
+        WordPart::Literal(s) | WordPart::SingleQuoted(s) => Value::Text(s.clone()),
+        WordPart::DoubleQuoted(_) => Value::Text(
+            expand_fields(shell, std::slice::from_ref(part))
+                .into_iter()
+                .map(|f| f.text)
+                .collect::<Vec<_>>()
+                .join(" "),
+        ),
+        WordPart::Var(name) => match shell.get_list(name) {
+            Some(items) => Value::List(items.to_vec()),
+            None => Value::Text(shell.get_var(name).unwrap_or_default()),
         },
-        WordPart::Arith(expr) => match crate::arith::eval(shell, expr) {
-            Ok(n) => f.push(&n.to_string()),
-            Err(e) => {
-                errln!("intentshell: arithmetic: {e}");
-                f.push("0");
-            }
-        },
+        WordPart::Param { name, op, .. } => expand_param(shell, name, op),
+        WordPart::List(_) => expand_value(
+            shell,
+            &Word {
+                parts: vec![part.clone()],
+            },
+        ),
+        WordPart::Arith(expr) => Value::Text(expand_arith(shell, expr).to_string()),
         WordPart::CmdSubst(cmd) => {
-            let (text, status) = crate::exec::capture_command(shell, cmd);
-            shell.subst_status = Some(status);
-            f.push(text.trim_end_matches(&['\n', '\r'][..]));
+            let captured = command_output(shell, cmd);
+            Value::Text(captured.trim_end_matches(&['\n', '\r'][..]).to_string())
         }
     }
+}
+
+fn command_output(shell: &mut Shell, cmd: &str) -> String {
+    let (text, status) = crate::exec::capture_command(shell, cmd);
+    shell.subst_status = Some(status);
+    text
+}
+
+/// Evaluate an arithmetic expression; errors are printed and count as 0.
+/// Plain names are looked up by the evaluator; `${...}` with an operator and
+/// `$(...)` are expanded first.
+fn expand_arith(shell: &mut Shell, expr: &str) -> i64 {
+    let mut text = expr.to_string();
+    if expr.contains("${") || expr.contains("$(") {
+        let chars: Vec<char> = expr.chars().collect();
+        if let Ok(parts) = crate::lexer::lex_quoted_text(&chars, &mut 0) {
+            text.clear();
+            for p in &parts {
+                match p {
+                    WordPart::Literal(s) => text.push_str(s),
+                    WordPart::Var(n) => text.push_str(&format!("${n}")),
+                    _ => {
+                        let v = expand_part(shell, p).into_text();
+                        let v = v.trim();
+                        text.push_str(&format!("({})", if v.is_empty() { "0" } else { v }));
+                    }
+                }
+            }
+        }
+    }
+    crate::arith::eval(shell, &text).unwrap_or_else(|e| {
+        errln!("intentshell: arithmetic: {e}");
+        0
+    })
+}
+
+fn expand_param(shell: &mut Shell, name: &str, op: &ParamOp) -> Value {
+    let base = match shell.get_list(name) {
+        Some(items) => Value::List(items.to_vec()),
+        None => Value::Text(shell.get_var(name).unwrap_or_default()),
+    };
+    let empty = match &base {
+        Value::Text(s) => s.is_empty(),
+        Value::List(items) => items.is_empty(),
+    };
+    let map = |f: &dyn Fn(&str) -> String| match &base {
+        Value::Text(s) => Value::Text(f(s)),
+        Value::List(items) => Value::List(items.iter().map(|s| f(s)).collect()),
+    };
+    match op {
+        ParamOp::Default(w) if empty => Value::Text(expand_word_single(shell, w)),
+        ParamOp::Assign(w) if empty => {
+            let v = expand_word_single(shell, w);
+            if crate::parser::is_valid_ident(name) {
+                shell.set_var(name, &v);
+            }
+            Value::Text(v)
+        }
+        ParamOp::Alternative(_) if empty => Value::Text(String::new()),
+        ParamOp::Alternative(w) => Value::Text(expand_word_single(shell, w)),
+        ParamOp::Default(_) | ParamOp::Assign(_) => base,
+        ParamOp::Length => Value::Text(
+            match &base {
+                Value::Text(s) => s.chars().count(),
+                Value::List(items) => items.len(),
+            }
+            .to_string(),
+        ),
+        ParamOp::Index(expr) => {
+            let items = match base {
+                Value::Text(s) if s.is_empty() => Vec::new(),
+                Value::Text(s) => vec![s],
+                Value::List(items) => items,
+            };
+            let mut i = expand_arith(shell, expr);
+            if i < 0 {
+                i += items.len() as i64;
+            }
+            let item = usize::try_from(i).ok().and_then(|i| items.get(i));
+            Value::Text(item.cloned().unwrap_or_default())
+        }
+        ParamOp::TrimStart { pattern, longest } => {
+            let pat = Pattern::new(&expand_pattern(shell, pattern));
+            map(&|s| pat.trim_start(s, *longest))
+        }
+        ParamOp::TrimEnd { pattern, longest } => {
+            let pat = Pattern::new(&expand_pattern(shell, pattern));
+            map(&|s| pat.trim_end(s, *longest))
+        }
+        ParamOp::Replace { pattern, with, all } => {
+            let pat = Pattern::new(&expand_pattern(shell, pattern));
+            let with = expand_word_single(shell, with);
+            map(&|s| pat.replace(s, &with, *all))
+        }
+    }
+}
+
+/// Expand a word used as a pattern (`match`, `${x%pat}`). As with file
+/// globs, only characters written unquoted are special.
+pub fn expand_pattern(shell: &mut Shell, word: &Word) -> String {
+    let fields = expand_fields(shell, &word.parts);
+    let patterns: Vec<String> = fields.into_iter().map(|f| f.pattern).collect();
+    patterns.join(" ")
 }
 
 pub fn expand_tilde(s: &str) -> String {
@@ -175,10 +342,11 @@ pub fn expand_glob(pattern: &str) -> Vec<String> {
             continue;
         }
 
-        let seg_is_glob = seg.contains('*') || seg.contains('?') || seg.contains('[');
+        let pat = Pattern::new(seg);
+        let plain = pat.literal();
         for base in &current {
-            if !seg_is_glob {
-                let cand = base.join(seg);
+            if let Some(name) = &plain {
+                let cand = base.join(name);
                 if cand.exists() || cand.symlink_metadata().is_ok() {
                     next.push(cand);
                 }
@@ -189,7 +357,7 @@ pub fn expand_glob(pattern: &str) -> Vec<String> {
                     if fname.starts_with('.') && !show_hidden {
                         continue;
                     }
-                    if glob_match(seg, &fname) {
+                    if pat.matches(&fname) {
                         let p = entry.path();
                         if is_last || p.is_dir() {
                             next.push(p);
@@ -204,9 +372,12 @@ pub fn expand_glob(pattern: &str) -> Vec<String> {
         }
     }
 
+    // `*/` stands for directories only.
+    let slash = if pattern.ends_with('/') { "/" } else { "" };
     let mut results: Vec<String> = current
         .into_iter()
-        .map(|p| format_glob_path(&p, is_abs))
+        .filter(|p| slash.is_empty() || p.is_dir())
+        .map(|p| format_glob_path(&p, is_abs) + slash)
         .collect();
     results.sort();
     results
@@ -241,84 +412,5 @@ fn format_glob_path(p: &Path, is_abs: bool) -> String {
 }
 
 pub fn glob_match(pattern: &str, text: &str) -> bool {
-    let p: Vec<char> = pattern.chars().collect();
-    let t: Vec<char> = text.chars().collect();
-    glob_match_chars(&p, &t)
-}
-
-fn glob_match_chars(p: &[char], t: &[char]) -> bool {
-    let (mut pi, mut ti) = (0usize, 0usize);
-    let mut star_pi: Option<usize> = None;
-    let mut star_ti: usize = 0;
-
-    while ti < t.len() {
-        if pi < p.len() && p[pi] == '?' {
-            pi += 1;
-            ti += 1;
-        } else if pi < p.len() && p[pi] == '*' {
-            star_pi = Some(pi);
-            star_ti = ti;
-            pi += 1;
-        } else if pi < p.len() && p[pi] == '[' {
-            if let Some((matched, next_pi)) = match_char_class(&p[pi..], t[ti]) {
-                if matched {
-                    pi += next_pi;
-                    ti += 1;
-                    continue;
-                }
-            }
-            if let Some(sp) = star_pi {
-                pi = sp + 1;
-                star_ti += 1;
-                ti = star_ti;
-            } else {
-                return false;
-            }
-        } else if pi < p.len() && p[pi] == t[ti] {
-            pi += 1;
-            ti += 1;
-        } else if let Some(sp) = star_pi {
-            pi = sp + 1;
-            star_ti += 1;
-            ti = star_ti;
-        } else {
-            return false;
-        }
-    }
-
-    while pi < p.len() && p[pi] == '*' {
-        pi += 1;
-    }
-    pi == p.len()
-}
-
-fn match_char_class(p: &[char], ch: char) -> Option<(bool, usize)> {
-    // p[0] == '['
-    let mut i = 1;
-    let negate = if i < p.len() && (p[i] == '!' || p[i] == '^') {
-        i += 1;
-        true
-    } else {
-        false
-    };
-    let mut matched = false;
-    let mut first = true;
-    while i < p.len() {
-        if p[i] == ']' && !first {
-            return Some((if negate { !matched } else { matched }, i + 1));
-        }
-        first = false;
-        if i + 2 < p.len() && p[i + 1] == '-' && p[i + 2] != ']' {
-            if ch >= p[i] && ch <= p[i + 2] {
-                matched = true;
-            }
-            i += 3;
-        } else {
-            if ch == p[i] {
-                matched = true;
-            }
-            i += 1;
-        }
-    }
-    None
+    Pattern::new(pattern).matches(text)
 }

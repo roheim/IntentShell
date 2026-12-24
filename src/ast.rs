@@ -32,10 +32,27 @@ pub enum StmtKind {
         params: Vec<String>,
         body: Vec<Statement>,
     },
+    /// `match WORD` with arms of comma-separated patterns.
+    Match {
+        subject: Word,
+        arms: Vec<MatchArm>,
+        else_body: Option<Vec<Statement>>,
+    },
+    /// `try ... catch ... end`: the body stops at its first failing command.
+    Try {
+        body: Vec<Statement>,
+        catch_body: Option<Vec<Statement>>,
+    },
     Return(Option<Word>),
     Break,
     Continue,
     Intent(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MatchArm {
+    pub patterns: Vec<Word>,
+    pub body: Vec<Statement>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -60,8 +77,8 @@ pub struct Pipeline {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     Simple(SimpleCommand),
-    /// `if`, `for`, `while`, `return`, `break` or `continue` used as a
-    /// command, with the redirections written after it.
+    /// `if`, `for`, `while`, `match`, `try`, `return`, `break` or `continue`
+    /// used as a command, with the redirections written after it.
     Block {
         kind: Box<StmtKind>,
         redirects: Vec<Redirect>,
@@ -144,13 +161,7 @@ impl Word {
                     out.push('$');
                     out.push_str(name);
                 }
-                WordPart::VarDefault(name, def) => {
-                    out.push_str("${");
-                    out.push_str(name);
-                    out.push_str(":-");
-                    out.push_str(def);
-                    out.push('}');
-                }
+                WordPart::Param { .. } | WordPart::List(_) => out.push_str(&p.raw_approx()),
                 WordPart::CmdSubst(cmd) => {
                     out.push_str("$(");
                     out.push_str(cmd);
@@ -173,10 +184,42 @@ pub enum WordPart {
     SingleQuoted(String),
     DoubleQuoted(Vec<WordPart>),
     Var(String),
-    VarDefault(String, String),
+    /// `${name...}` with an operator; `raw` is the source text.
+    Param {
+        name: String,
+        op: ParamOp,
+        raw: String,
+    },
     CmdSubst(String),
     /// `$((expr))` integer arithmetic expansion.
     Arith(String),
+    /// `[a b c]` as the value of an assignment.
+    List(Vec<Word>),
+}
+
+/// What `${name...}` does with the variable.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ParamOp {
+    /// `${name:-word}`
+    Default(Word),
+    /// `${name:=word}`
+    Assign(Word),
+    /// `${name:+word}`
+    Alternative(Word),
+    /// `${#name}`
+    Length,
+    /// `${name[expr]}`
+    Index(String),
+    /// `${name#pat}`, `${name##pat}`
+    TrimStart { pattern: Word, longest: bool },
+    /// `${name%pat}`, `${name%%pat}`
+    TrimEnd { pattern: Word, longest: bool },
+    /// `${name/pat/with}`, `${name//pat/with}`
+    Replace {
+        pattern: Word,
+        with: Word,
+        all: bool,
+    },
 }
 
 impl WordPart {
@@ -193,7 +236,15 @@ impl WordPart {
                 s
             }
             WordPart::Var(name) => format!("${name}"),
-            WordPart::VarDefault(name, def) => format!("${{{name}:-{def}}}"),
+            WordPart::Param { raw, .. } => raw.clone(),
+            WordPart::List(items) => format!(
+                "[{}]",
+                items
+                    .iter()
+                    .map(Word::raw_approx)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ),
             WordPart::CmdSubst(cmd) => format!("$({cmd})"),
             WordPart::Arith(expr) => format!("$(({expr}))"),
         }

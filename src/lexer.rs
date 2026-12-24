@@ -1,4 +1,4 @@
-use crate::ast::{Word, WordPart};
+use crate::ast::{ParamOp, Word, WordPart};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Token {
@@ -36,6 +36,9 @@ pub enum LexError {
     UnclosedBrace,
     UnclosedCmdSubst,
     TrailingBackslash,
+    UnclosedList,
+    BadList(char),
+    BadExpansion(String),
 }
 
 impl std::fmt::Display for LexError {
@@ -46,6 +49,9 @@ impl std::fmt::Display for LexError {
             LexError::UnclosedBrace => write!(f, "unclosed '${{' expansion"),
             LexError::UnclosedCmdSubst => write!(f, "unclosed '$(' command substitution"),
             LexError::TrailingBackslash => write!(f, "trailing backslash"),
+            LexError::UnclosedList => write!(f, "unclosed '[' in list"),
+            LexError::BadList(c) => write!(f, "unexpected '{c}' in list (quote it)"),
+            LexError::BadExpansion(raw) => write!(f, "unsupported expansion '{raw}'"),
         }
     }
 }
@@ -58,7 +64,7 @@ pub fn tokenize(input: &str) -> Result<Vec<SpannedToken>, LexError> {
         .chain(std::iter::once(input.len()))
         .collect();
     let mut i = 0;
-    let mut tokens = Vec::new();
+    let mut tokens: Vec<SpannedToken> = Vec::new();
 
     while i < chars.len() {
         let c = chars[i];
@@ -240,8 +246,16 @@ pub fn tokenize(input: &str) -> Result<Vec<SpannedToken>, LexError> {
             }
         }
 
-        // Word
-        let word = lex_word(&chars, &mut i)?;
+        // Word, or a list assignment NAME=[...]
+        let list = if starts_command(&tokens) {
+            lex_list_assignment(&chars, &mut i)?
+        } else {
+            None
+        };
+        let word = match list {
+            Some(w) => w,
+            None => lex_word(&chars, &mut i, WordMode::Normal)?,
+        };
         tokens.push(SpannedToken {
             token: Token::Word(word),
             start,
@@ -263,9 +277,94 @@ fn is_delimiter(c: char) -> bool {
     )
 }
 
-fn lex_word(chars: &[char], i: &mut usize) -> Result<Word, LexError> {
+/// Can the next word be the first word of a command (or an assignment)?
+fn starts_command(tokens: &[SpannedToken]) -> bool {
+    for t in tokens.iter().rev() {
+        return match &t.token {
+            Token::Newline
+            | Token::Semi
+            | Token::Pipe
+            | Token::AndAnd
+            | Token::OrOr
+            | Token::Amp
+            | Token::LParen
+            | Token::RParen => true,
+            Token::Word(w)
+                if w.is_plain_literal() && w.as_literal().is_some_and(|s| opens_body(&s)) =>
+            {
+                true
+            }
+            // Look past earlier assignments: a=1 b=[x y]
+            Token::Word(w) if crate::parser::try_split_assignment(w).is_some() => continue,
+            _ => false,
+        };
+    }
+    true
+}
+
+/// Reserved words that are followed by a command.
+pub(crate) fn opens_body(word: &str) -> bool {
+    matches!(
+        word,
+        "if" | "then" | "elif" | "else" | "while" | "do" | "try" | "catch" | "!"
+    )
+}
+
+/// Lex `NAME=[a b c]`. Returns `None`, leaving `i` alone, for anything else,
+/// including a value that goes on after the bracket such as `x=[ab]*`.
+fn lex_list_assignment(chars: &[char], i: &mut usize) -> Result<Option<Word>, LexError> {
+    let mut j = *i;
+    while peek(chars, j).is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+        j += 1;
+    }
+    let name: String = chars[*i..j].iter().collect();
+    if !crate::parser::is_valid_ident(&name)
+        || peek(chars, j) != Some('=')
+        || peek(chars, j + 1) != Some('[')
+    {
+        return Ok(None);
+    }
+    j += 2;
+    let mut items = Vec::new();
+    loop {
+        match peek(chars, j) {
+            None => return Err(LexError::UnclosedList),
+            Some(' ' | '\t' | '\r' | '\n') => j += 1,
+            Some('\\') if peek(chars, j + 1) == Some('\n') => j += 2,
+            Some('#') => {
+                while peek(chars, j).is_some_and(|c| c != '\n') {
+                    j += 1;
+                }
+            }
+            Some(']') => break,
+            Some(c) if is_delimiter(c) => return Err(LexError::BadList(c)),
+            Some(_) => items.push(lex_word(chars, &mut j, WordMode::ListItem)?),
+        }
+    }
+    j += 1;
+    if peek(chars, j).is_some_and(|c| !is_delimiter(c)) {
+        return Ok(None);
+    }
+    *i = j;
+    Ok(Some(Word {
+        parts: vec![WordPart::Literal(format!("{name}=")), WordPart::List(items)],
+    }))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum WordMode {
+    /// Ends at whitespace or an operator.
+    Normal,
+    /// Like `Normal`, but also ends at the `]` that closes the list.
+    ListItem,
+    /// The whole input is one word (the operand of `${name%operand}`).
+    Operand,
+}
+
+fn lex_word(chars: &[char], i: &mut usize, mode: WordMode) -> Result<Word, LexError> {
     let mut parts: Vec<WordPart> = Vec::new();
     let mut lit = String::new();
+    let mut brackets = 0usize;
 
     let flush = |lit: &mut String, parts: &mut Vec<WordPart>| {
         if !lit.is_empty() {
@@ -275,8 +374,16 @@ fn lex_word(chars: &[char], i: &mut usize) -> Result<Word, LexError> {
 
     while *i < chars.len() {
         let c = chars[*i];
-        if is_delimiter(c) {
+        if mode != WordMode::Operand && is_delimiter(c) {
             break;
+        }
+        if mode == WordMode::ListItem {
+            match c {
+                '[' => brackets += 1,
+                ']' if brackets == 0 => break,
+                ']' => brackets -= 1,
+                _ => {}
+            }
         }
         match c {
             '\\' => {
@@ -294,8 +401,18 @@ fn lex_word(chars: &[char], i: &mut usize) -> Result<Word, LexError> {
                     *i += 1;
                     continue;
                 }
-                lit.push(next);
                 *i += 2;
+                if mode == WordMode::Operand || matches!(next, '*' | '?' | '[' | ']') {
+                    // Keep the character from acting as a pattern.
+                    flush(&mut lit, &mut parts);
+                    parts.push(WordPart::SingleQuoted(next.to_string()));
+                } else {
+                    lit.push(next);
+                }
+            }
+            '\'' if mode == WordMode::Operand && !chars[*i + 1..].contains(&'\'') => {
+                lit.push(c);
+                *i += 1;
             }
             '\'' => {
                 flush(&mut lit, &mut parts);
@@ -322,7 +439,7 @@ fn lex_word(chars: &[char], i: &mut usize) -> Result<Word, LexError> {
                 parts.push(WordPart::DoubleQuoted(inner));
             }
             '$' => {
-                if let Some(var_part) = lex_dollar(chars, i)? {
+                if let Some(var_part) = lex_dollar(chars, i, false)? {
                     flush(&mut lit, &mut parts);
                     parts.push(var_part);
                 } else {
@@ -343,6 +460,16 @@ fn lex_word(chars: &[char], i: &mut usize) -> Result<Word, LexError> {
 
 fn lex_double_quoted(chars: &[char], i: &mut usize) -> Result<Vec<WordPart>, LexError> {
     *i += 1; // skip opening "
+    let parts = lex_quoted_text(chars, i)?;
+    if *i >= chars.len() {
+        return Err(LexError::UnclosedDoubleQuote);
+    }
+    *i += 1; // closing "
+    Ok(parts)
+}
+
+/// Text with double-quote rules, up to an unescaped `"` or the end of input.
+pub(crate) fn lex_quoted_text(chars: &[char], i: &mut usize) -> Result<Vec<WordPart>, LexError> {
     let mut parts = Vec::new();
     let mut lit = String::new();
 
@@ -355,9 +482,7 @@ fn lex_double_quoted(chars: &[char], i: &mut usize) -> Result<Vec<WordPart>, Lex
     while *i < chars.len() {
         let c = chars[*i];
         if c == '"' {
-            *i += 1;
-            flush(&mut lit, &mut parts);
-            return Ok(parts);
+            break;
         }
         if c == '\\' && *i + 1 < chars.len() {
             let next = chars[*i + 1];
@@ -386,7 +511,7 @@ fn lex_double_quoted(chars: &[char], i: &mut usize) -> Result<Vec<WordPart>, Lex
             }
         }
         if c == '$' {
-            if let Some(var_part) = lex_dollar(chars, i)? {
+            if let Some(var_part) = lex_dollar(chars, i, true)? {
                 flush(&mut lit, &mut parts);
                 parts.push(var_part);
                 continue;
@@ -396,10 +521,160 @@ fn lex_double_quoted(chars: &[char], i: &mut usize) -> Result<Vec<WordPart>, Lex
         *i += 1;
     }
 
-    Err(LexError::UnclosedDoubleQuote)
+    flush(&mut lit, &mut parts);
+    Ok(parts)
 }
 
-fn lex_dollar(chars: &[char], i: &mut usize) -> Result<Option<WordPart>, LexError> {
+/// Index of the `}` that closes a `${` whose contents start at `j`.
+fn find_brace_end(chars: &[char], mut j: usize, quoted: bool) -> Option<usize> {
+    while j < chars.len() {
+        match chars[j] {
+            '}' => return Some(j),
+            '\\' => j += 1,
+            '\'' if !quoted => {
+                if let Some(n) = chars[j + 1..].iter().position(|c| *c == '\'') {
+                    j += n + 1;
+                }
+            }
+            '"' => {
+                let mut k = j;
+                if lex_double_quoted(chars, &mut k).is_ok() {
+                    j = k - 1;
+                }
+            }
+            '$' => {
+                let mut k = j;
+                if matches!(lex_dollar(chars, &mut k, quoted), Ok(Some(_))) {
+                    j = k - 1;
+                }
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    None
+}
+
+/// The inside of `${...}`.
+fn parse_braced(inner: &[char], quoted: bool) -> Result<WordPart, LexError> {
+    let raw = format!("${{{}}}", inner.iter().collect::<String>());
+    let bad = || LexError::BadExpansion(raw.clone());
+    let name_len = |s: &[char]| match s.first() {
+        Some(c) if c.is_ascii_digit() => s.iter().take_while(|c| c.is_ascii_digit()).count(),
+        Some(c) if c.is_ascii_alphabetic() || *c == '_' => s
+            .iter()
+            .take_while(|c| c.is_ascii_alphanumeric() || **c == '_')
+            .count(),
+        Some('?' | '$' | '#' | '@' | '*') => 1,
+        _ => 0,
+    };
+    let param = |name: &[char], op: ParamOp| WordPart::Param {
+        name: name.iter().collect(),
+        op,
+        raw: raw.clone(),
+    };
+
+    if inner.len() > 1 && inner[0] == '#' && name_len(&inner[1..]) == inner.len() - 1 {
+        return Ok(param(&inner[1..], ParamOp::Length));
+    }
+    let n = name_len(inner);
+    if n == 0 {
+        return Err(bad());
+    }
+    let (name, rest) = inner.split_at(n);
+    if rest.is_empty() {
+        return Ok(WordPart::Var(name.iter().collect()));
+    }
+    // Patterns keep their own quoting even inside double quotes.
+    let pattern = |s: &[char]| lex_word(s, &mut 0, WordMode::Operand);
+    let text = |s: &[char]| {
+        if quoted {
+            let mut i = 0;
+            let mut parts = Vec::new();
+            while i < s.len() {
+                if s[i] == '"' {
+                    i += 1;
+                    continue;
+                }
+                parts.extend(lex_quoted_text(s, &mut i)?);
+            }
+            Ok(Word {
+                parts: vec![WordPart::DoubleQuoted(parts)],
+            })
+        } else {
+            lex_word(s, &mut 0, WordMode::Operand)
+        }
+    };
+    let op = match (rest[0], rest.get(1)) {
+        // `${x[@]}` is bash; `$x` has all items here.
+        ('[', Some('@' | '*')) => return Err(bad()),
+        ('[', _) if rest.len() > 2 && rest[rest.len() - 1] == ']' => {
+            ParamOp::Index(rest[1..rest.len() - 1].iter().collect())
+        }
+        (':', Some('-')) => ParamOp::Default(text(&rest[2..])?),
+        (':', Some('=')) => ParamOp::Assign(text(&rest[2..])?),
+        (':', Some('+')) => ParamOp::Alternative(text(&rest[2..])?),
+        ('#' | '%', next) => {
+            let longest = next == Some(&rest[0]);
+            let pattern = pattern(&rest[if longest { 2 } else { 1 }..])?;
+            if rest[0] == '#' {
+                ParamOp::TrimStart { pattern, longest }
+            } else {
+                ParamOp::TrimEnd { pattern, longest }
+            }
+        }
+        ('/', next) => {
+            let all = next == Some(&'/');
+            let body = &rest[if all { 2 } else { 1 }..];
+            let cut = find_slash(body);
+            let with = match cut {
+                Some(c) => text(&body[c + 1..])?,
+                None => Word { parts: Vec::new() },
+            };
+            ParamOp::Replace {
+                pattern: pattern(&body[..cut.unwrap_or(body.len())])?,
+                with,
+                all,
+            }
+        }
+        _ => return Err(bad()),
+    };
+    Ok(param(name, op))
+}
+
+/// The `/` between pattern and replacement: the first one that is not quoted.
+fn find_slash(s: &[char]) -> Option<usize> {
+    let mut j = 0;
+    while j < s.len() {
+        match s[j] {
+            '/' => return Some(j),
+            '\\' => j += 1,
+            '\'' => {
+                if let Some(n) = s[j + 1..].iter().position(|c| *c == '\'') {
+                    j += n + 1;
+                }
+            }
+            '"' => {
+                let mut k = j;
+                if lex_double_quoted(s, &mut k).is_ok() {
+                    j = k - 1;
+                }
+            }
+            '$' => {
+                let mut k = j;
+                if matches!(lex_dollar(s, &mut k, false), Ok(Some(_))) {
+                    j = k - 1;
+                }
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    None
+}
+
+/// `quoted` is true inside double quotes, where `'` is an ordinary character.
+fn lex_dollar(chars: &[char], i: &mut usize, quoted: bool) -> Result<Option<WordPart>, LexError> {
     let next = match peek(chars, *i + 1) {
         Some(c) => c,
         None => return Ok(None),
@@ -499,30 +774,13 @@ fn lex_dollar(chars: &[char], i: &mut usize) -> Result<Option<WordPart>, LexErro
         return Err(LexError::UnclosedCmdSubst);
     }
 
-    // Braced variable ${VAR} or ${VAR:-default}
+    // Braced variable ${VAR} or ${VAR<operator>...}
     if next == '{' {
-        *i += 2;
-        let mut inner = String::new();
-        let mut closed = false;
-        while *i < chars.len() {
-            if chars[*i] == '}' {
-                *i += 1;
-                closed = true;
-                break;
-            }
-            inner.push(chars[*i]);
-            *i += 1;
-        }
-        if !closed {
-            return Err(LexError::UnclosedBrace);
-        }
-        if let Some((name, def)) = inner.split_once(":-") {
-            return Ok(Some(WordPart::VarDefault(
-                name.to_string(),
-                def.to_string(),
-            )));
-        }
-        return Ok(Some(WordPart::Var(inner)));
+        let start = *i + 2;
+        let end = find_brace_end(chars, start, quoted).ok_or(LexError::UnclosedBrace)?;
+        let part = parse_braced(&chars[start..end], quoted)?;
+        *i = end + 1;
+        return Ok(Some(part));
     }
 
     // Special vars
@@ -553,15 +811,17 @@ pub fn needs_continuation(input: &str) -> bool {
             | LexError::UnclosedDoubleQuote
             | LexError::UnclosedBrace
             | LexError::UnclosedCmdSubst
+            | LexError::UnclosedList
             | LexError::TrailingBackslash,
         ) => true,
+        Err(_) => false,
         Ok(tokens) => {
             if let Some(last) = tokens.last() {
                 if matches!(last.token, Token::Pipe | Token::AndAnd | Token::OrOr) {
                     return true;
                 }
             }
-            // Check unbalanced control-flow blocks (if/for/while/fn vs end)
+            // Check unbalanced control-flow blocks (if/for/while/fn/match/try vs end)
             let mut depth: isize = 0;
             let mut at_stmt_start = true;
             for st in &tokens {
@@ -575,16 +835,20 @@ pub fn needs_continuation(input: &str) -> bool {
                         at_stmt_start = true;
                     }
                     Token::Word(w) => {
-                        if let Some(s) = w.as_literal() {
-                            if at_stmt_start && matches!(s.as_str(), "if" | "for" | "while" | "fn")
+                        if let Some(s) = w.as_literal().filter(|_| w.is_plain_literal()) {
+                            if at_stmt_start
+                                && matches!(
+                                    s.as_str(),
+                                    "if" | "for" | "while" | "fn" | "match" | "try"
+                                )
                             {
                                 depth += 1;
-                                at_stmt_start = false;
+                                at_stmt_start = s == "try";
                             } else if depth > 0 && matches!(s.as_str(), "end" | "fi" | "done") {
                                 depth -= 1;
                                 at_stmt_start = true;
                             } else {
-                                at_stmt_start = matches!(s.as_str(), "then" | "do" | "else");
+                                at_stmt_start = opens_body(&s);
                             }
                         } else {
                             at_stmt_start = false;

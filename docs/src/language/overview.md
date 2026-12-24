@@ -30,7 +30,7 @@ with `end`.
 
 | Form | Effect |
 |---|---|
-| `\c` | quotes the next character |
+| `\c` | quotes the next character, also in patterns: `rm \*` removes a file called `*` |
 | `'...'` | everything literal |
 | `"..."` | keeps spacing; expands `$VAR`, `${VAR}`, `$(...)` and `$((...))`. A backslash escapes only `"`, `\`, `$` and a backquote inside; before any other character it stays. |
 
@@ -42,8 +42,8 @@ echo "say \"hi\""          # say "hi"
 ```
 
 **There is no word splitting.** A variable or command substitution always
-yields exactly one word, however many spaces it holds (`$@` gives one word per
-argument):
+yields exactly one word, however many spaces it holds. Only `$@` and
+[lists](expansion.md#lists) give several: one for each argument or item.
 
 ```ish
 files="a b c"
@@ -58,13 +58,14 @@ protecting spaces.
 ```text
 if  then  elif  else  end  fi
 for  in  do  done  while
+match  try  catch
 fn  return  break  continue  !
 ```
 
 A reserved word is recognized in command position and where it closes the
 block being parsed. For that reason, do not pass a bare `end`, `else`, `elif`,
-`fi`, `do` or `done` as an *argument* inside a block; quote it (`'end'`) if you
-need the word itself.
+`fi`, `do`, `done` or `catch` as an *argument* inside a block; quote it
+(`'end'`) if you need the word itself.
 
 ## Simple commands
 
@@ -80,6 +81,7 @@ A line of only assignments sets shell variables:
 ```ish
 greeting="hello world"
 count=$((count + 1))
+hosts=[web1 web2]          # a list
 ```
 
 Assignments in front of a command go into that command's environment only:

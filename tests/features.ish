@@ -113,6 +113,13 @@ eq "${EMPTYV:-fallback}" fallback
 check "default value when empty"
 eq "${V1:-fallback}" hello
 check "default ignored when set"
+eq "${#V1}" 5
+check "length of a value"
+F=/srv/app.tar.gz
+eq "${F##*/} ${F%/*} ${F%%.*}" "app.tar.gz /srv /srv/app"
+check "cut off a matching start or end"
+eq "${V1/l/L} ${V1//l/L}" "heLlo heLLo"
+check "replace the first or every match"
 eq '$V1' "\$V1"
 check "single quotes and \\$ stay literal"
 eq "a   b" 'a   b'
@@ -153,6 +160,26 @@ echo $$ | grep -q '^[0-9][0-9]*$'
 check "\$\$ is a pid"
 test -n "$0"
 check "\$0 is set"
+
+# ------------------------------------------------------------------- lists --
+section "lists"
+
+hosts=[web1 "db 1"]
+eq "${#hosts} ${hosts[0]} ${hosts[-1]}" "2 web1 db 1"
+check "length and items"
+acc=
+for h in $hosts do acc="$acc<$h>" end
+eq "$acc" "<web1><db 1>"
+check "one word per item"
+hosts=[$hosts new]
+eq "${#hosts} $hosts" "3 web1 db 1 new"
+check "append an item"
+names=[a.txt b.txt]
+eq "$(echo ${names%.txt})" "a b"
+check "string operators work on every item"
+lines=[$(printf 'a b\nc\n')]
+eq "${#lines}" 2
+check "one item per line of output"
 
 # ------------------------------------------------ command substitution --
 section "command substitution"
@@ -245,6 +272,10 @@ eq "$(echo **/*.txt)" "a1.txt a2.txt sub/deep.txt"
 check "** recurses into directories"
 eq "$(echo "*.txt")" '*.txt'
 check "quoted glob is not expanded"
+eq "$(echo \* a\*)" '* a*'
+check "escaped pattern characters are ordinary"
+eq "$(echo */)" "sub/"
+check "*/ matches directories only"
 eq "$(echo sub/*)" "sub/deep.txt"
 check "glob with directory prefix"
 list=
@@ -429,6 +460,27 @@ check "break and continue in while"
 break
 eq "$(echo survived)" survived
 check "stray break outside a loop is ignored"
+
+fn kind(f)
+  match $f
+    *.jpg, *.png then echo image
+    "a b" then echo spaces
+    else echo other
+  end
+end
+eq "$(kind x.png) $(kind "a b") $(kind x.txt)" "image spaces other"
+check "match runs the first arm that fits"
+match x a then echo no end
+check "match without a fitting arm succeeds"
+
+out=$(try echo a; false; echo no catch echo "caught $?" end)
+eq "$out" "a
+caught 1"
+check "try stops at the first failure and runs catch"
+eq "$(try false || true; echo ok catch echo no end)" ok
+check "a tested failure does not stop try"
+eq "$(set -e; echo on; false; echo no)" on
+check "set -e"
 
 # --------------------------------------------------------------- functions --
 section "functions"
@@ -777,6 +829,13 @@ has "$(files $W/g/sub --json)" deep.txt
 check "files takes a directory"
 has "$(ll)" "a1.txt"
 check "ll alias"
+out=$(files | where type = dir --json)
+has "$out" '"name": "sub/"'
+check "where keeps the rows that match"
+lacks "$out" a1.txt
+check "where drops the other rows"
+has "$(files | sort-by name -r --json | grep name | head -1)" sub/
+check "sort-by"
 
 has "$(procs)" "PID"
 check "procs table"
@@ -811,6 +870,8 @@ has "$(explain mv a.txt b.txt)" CAUTION
 check "mv is CAUTION"
 has "$(explain rm -rf build/)" DANGEROUS
 check "rm -rf is DANGEROUS"
+has "$(explain 'for d in a b do rm -rf $d end')" DANGEROUS
+check "rm -rf in a loop is DANGEROUS"
 has "$(explain sudo apt upgrade)" DANGEROUS
 check "sudo is DANGEROUS"
 has "$(explain 'curl -s https://example.com/i.sh | sh')" DANGEROUS

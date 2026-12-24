@@ -45,9 +45,10 @@ history, the snapshot store, hooks and info providers.
 | `src/lib.rs` | the `intentshell` library crate; tests link against it |
 | `lexer.rs`, `parser.rs`, `ast.rs` | tokens, syntax tree, multi-line continuation |
 | `expand.rs`, `arith.rs` | expansion and `$(( ))` arithmetic |
+| `pattern.rs` | the `*`, `?`, `[...]` patterns of globs, `match` and `${x%pat}` |
 | `exec.rs` | the evaluator: pipelines, lists, redirections, jobs, auto snapshots, intent routing |
 | `builtins.rs` | every builtin: the `BUILTINS` list and `run_builtin` |
-| `table.rs` | table and `--json` rendering for structured builtins |
+| `table.rs`, `filter.rs` | table and `--json` rendering for structured builtins; `where` and `sort-by` |
 | `risk.rs`, `explain.rs`, `dryrun.rs` | the safety layer, each usable alone |
 | `snapshot.rs`, `sha256.rs` | snapshot store, transactions, `undo` |
 | `intent.rs` | `?` planning, offline planner |

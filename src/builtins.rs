@@ -11,7 +11,7 @@ use crate::intent::{handle_intent_interactive, provider_status};
 use crate::shell::Shell;
 use crate::snapshot::TxKind;
 use crate::sys;
-use crate::table::{format_bytes, format_relative_time, Table};
+use crate::table::{age_seconds, format_bytes, format_relative_time, Table};
 
 const BUILTINS: &[&str] = &[
     "cd",
@@ -55,6 +55,8 @@ const BUILTINS: &[&str] = &[
     "procs",
     "disk",
     "env",
+    "where",
+    "sort-by",
     // Startup files
     "rc",
     // Extensions
@@ -171,6 +173,8 @@ pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
         "procs" => cmd_procs(args),
         "disk" => cmd_disk(args),
         "env" => cmd_env(args),
+        "where" => crate::filter::cmd_where(args),
+        "sort-by" => crate::filter::cmd_sort_by(args),
         "help" => cmd_help(),
         "intentshell" => cmd_intentshell(shell, args),
         _ => 127,
@@ -299,20 +303,31 @@ fn cmd_export(shell: &mut Shell, args: &[String]) -> i32 {
     for a in args {
         if let Some((k, v)) = a.split_once('=') {
             shell.export_var(k, Some(v));
-        } else {
+        } else if crate::parser::is_valid_ident(a) {
             shell.export_var(a, None);
+        } else {
+            return bad_name("export", a);
         }
     }
     0
 }
 
+/// `export hosts=[a b]` arrives here as `hosts=[a` and `b]`.
+fn bad_name(cmd: &str, word: &str) -> i32 {
+    errln!("intentshell: {cmd}: '{word}' is not a name (assign a list without {cmd}: NAME=[a b])");
+    1
+}
+
 fn cmd_set(shell: &mut Shell, args: &[String]) -> i32 {
-    // Support: set x = value  OR  set x=value  OR  set
+    // Support: set x = value  OR  set x=value  OR  set  OR  set -e / set +e
     if args.is_empty() {
         let mut keys: Vec<_> = shell.vars.keys().cloned().collect();
         keys.sort();
         for k in keys {
-            outln!("{k}={}", shell.vars[&k]);
+            match shell.get_list(&k) {
+                Some(items) => outln!("{k}=[{}]", items.join(" ")),
+                None => outln!("{k}={}", shell.vars[&k]),
+            }
         }
         return 0;
     }
@@ -324,6 +339,12 @@ fn cmd_set(shell: &mut Shell, args: &[String]) -> i32 {
     for a in args {
         if let Some((k, v)) = a.split_once('=') {
             shell.set_var(k, v);
+        } else if let Some(flags) = a.strip_prefix('-') {
+            shell.errexit |= flags.contains('e') && !flags.starts_with('-');
+        } else if let Some(flags) = a.strip_prefix('+') {
+            shell.errexit &= !flags.contains('e');
+        } else if !crate::parser::is_valid_ident(a) {
+            return bad_name("set", a);
         }
     }
     0
@@ -377,7 +398,11 @@ fn cmd_source(shell: &mut Shell, args: &[String]) -> i32 {
     };
     let expanded = crate::expand::expand_tilde(path);
     match fs::read_to_string(&expanded) {
-        Ok(content) => crate::exec::eval_script(shell, &content),
+        Ok(content) => {
+            let status = crate::exec::eval_script(shell, &content);
+            // `return` ends the file, not the script or function that reads it.
+            shell.return_signal.take().unwrap_or(status)
+        }
         Err(e) => {
             errln!("intentshell: source: {expanded}: {e}");
             1
@@ -590,15 +615,9 @@ fn cmd_snap(shell: &mut Shell, args: &[String]) -> i32 {
                     format_relative_time(t.timestamp),
                     t.cwd.clone(),
                 ]);
+                tbl.set_exact(3, age_seconds(t.timestamp));
             }
-            if json {
-                outln!(
-                    "{}",
-                    serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default()
-                );
-            } else {
-                out!("{}", tbl.render());
-            }
+            tbl.emit(json);
             0
         }
         "restore" => {
@@ -684,19 +703,21 @@ fn cmd_tx(shell: &mut Shell, args: &[String]) -> i32 {
         };
         match shell.snapshots.load_tx(id) {
             Ok(tx) => {
-                outln!(
-                    "{}  {:?}  {}  {}",
-                    paint(&tx.id, &format!("{BOLD}{BRIGHT_CYAN}")),
-                    tx.kind,
-                    if tx.undone {
-                        paint("[undone]", DIM)
-                    } else {
-                        paint("[active]", GREEN)
-                    },
-                    format_relative_time(tx.timestamp)
-                );
-                outln!("  command: {}", tx.command);
-                outln!("  cwd:     {}", tx.cwd);
+                if !crate::ioctx::table_wanted() {
+                    outln!(
+                        "{}  {:?}  {}  {}",
+                        paint(&tx.id, &format!("{BOLD}{BRIGHT_CYAN}")),
+                        tx.kind,
+                        if tx.undone {
+                            paint("[undone]", DIM)
+                        } else {
+                            paint("[active]", GREEN)
+                        },
+                        format_relative_time(tx.timestamp)
+                    );
+                    outln!("  command: {}", tx.command);
+                    outln!("  cwd:     {}", tx.cwd);
+                }
                 let mut tbl = Table::new(vec!["Kind", "Size", "Path"]);
                 for e in &tx.entries {
                     tbl.add_row(vec![
@@ -704,8 +725,9 @@ fn cmd_tx(shell: &mut Shell, args: &[String]) -> i32 {
                         format_bytes(e.size),
                         e.path.clone(),
                     ]);
+                    tbl.set_exact(1, e.size as f64);
                 }
-                out!("{}", tbl.render());
+                tbl.emit(false);
                 return 0;
             }
             Err(e) => {
@@ -717,7 +739,7 @@ fn cmd_tx(shell: &mut Shell, args: &[String]) -> i32 {
 
     let txs = shell.snapshots.list_transactions();
     let mut tbl = Table::new(vec!["ID", "Kind", "State", "When", "Items", "Command"]);
-    for t in txs.iter().rev().take(30) {
+    for t in txs.iter().rev().take(row_limit(30)) {
         let state = if t.undone { "undone" } else { "active" };
         tbl.add_row(vec![
             t.id.clone(),
@@ -727,15 +749,9 @@ fn cmd_tx(shell: &mut Shell, args: &[String]) -> i32 {
             t.entries.len().to_string(),
             t.command.clone(),
         ]);
+        tbl.set_exact(3, age_seconds(t.timestamp));
     }
-    if json {
-        outln!(
-            "{}",
-            serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default()
-        );
-    } else {
-        out!("{}", tbl.render());
-    }
+    tbl.emit(json);
     0
 }
 
@@ -847,24 +863,18 @@ fn cmd_history(shell: &mut Shell, args: &[String]) -> i32 {
     if let Some(q) = query {
         let matches = shell.history.search_fuzzy(q);
         let mut tbl = Table::new(vec!["When", "Exit", "Command"]);
-        for e in matches.into_iter().take(40) {
+        for e in matches.into_iter().take(row_limit(40)) {
             tbl.add_row(vec![
                 format_relative_time(e.timestamp),
                 e.exit_code.to_string(),
                 e.command.clone(),
             ]);
+            tbl.set_exact(0, age_seconds(e.timestamp));
         }
-        if json {
-            outln!(
-                "{}",
-                serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default()
-            );
-        } else {
-            out!("{}", tbl.render());
-        }
+        tbl.emit(json);
         return 0;
     }
-    let start = shell.history.entries.len().saturating_sub(40);
+    let start = shell.history.entries.len().saturating_sub(row_limit(40));
     let mut tbl = Table::new(vec!["#", "When", "Exit", "Command"]);
     for (idx, e) in shell.history.entries.iter().enumerate().skip(start) {
         let code = if e.exit_code == 0 {
@@ -878,16 +888,19 @@ fn cmd_history(shell: &mut Shell, args: &[String]) -> i32 {
             code,
             e.command.clone(),
         ]);
+        tbl.set_exact(1, age_seconds(e.timestamp));
     }
-    if json {
-        outln!(
-            "{}",
-            serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default()
-        );
-    } else {
-        out!("{}", tbl.render());
-    }
+    tbl.emit(json);
     0
+}
+
+/// Tables that show only the top rows give `where` and `sort-by` all of them.
+fn row_limit(shown: usize) -> usize {
+    if crate::ioctx::table_wanted() {
+        usize::MAX
+    } else {
+        shown
+    }
 }
 
 fn cmd_files(args: &[String]) -> i32 {
@@ -951,6 +964,8 @@ fn cmd_files(args: &[String]) -> i32 {
             mode,
             size,
             format_relative_time(mtime),
+            (!ft.is_dir()).then_some(meta.len()),
+            mtime,
         ));
     }
 
@@ -960,17 +975,16 @@ fn cmd_files(args: &[String]) -> i32 {
     });
 
     let mut tbl = Table::new(vec!["Name", "Type", "Mode", "Size", "Modified"]);
-    for (_, _, kind, styled_name, mode, size, mtime) in rows {
-        tbl.add_row(vec![styled_name, kind, mode, size, mtime]);
+    for (_, _, kind, styled_name, mode, size, modified, bytes, mtime) in rows {
+        tbl.add_row(vec![styled_name, kind, mode, size, modified]);
+        if let Some(b) = bytes {
+            tbl.set_exact(3, b as f64);
+        }
+        if mtime > 0 {
+            tbl.set_exact(4, age_seconds(mtime));
+        }
     }
-    if json {
-        outln!(
-            "{}",
-            serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default()
-        );
-    } else {
-        out!("{}", tbl.render());
-    }
+    tbl.emit(json);
     0
 }
 
@@ -1001,7 +1015,7 @@ fn cmd_procs(args: &[String]) -> i32 {
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     let mut tbl = Table::new(vec!["PID", "CPU", "MEM", "Command"]);
-    for p in rows.into_iter().take(25) {
+    for p in rows.into_iter().take(row_limit(25)) {
         let cpu = p
             .cpu
             .map(|c| format!("{c}%"))
@@ -1013,14 +1027,7 @@ fn cmd_procs(args: &[String]) -> i32 {
             p.command,
         ]);
     }
-    if json {
-        outln!(
-            "{}",
-            serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default()
-        );
-    } else {
-        out!("{}", tbl.render());
-    }
+    tbl.emit(json);
     0
 }
 
@@ -1051,14 +1058,7 @@ fn cmd_disk(args: &[String]) -> i32 {
             d.mount,
         ]);
     }
-    if json {
-        outln!(
-            "{}",
-            serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default()
-        );
-    } else {
-        out!("{}", tbl.render());
-    }
+    tbl.emit(json);
     0
 }
 
@@ -1072,14 +1072,7 @@ fn cmd_rc(shell: &Shell, args: &[String]) -> i32 {
             e.status.label(),
         ]);
     }
-    if json {
-        outln!(
-            "{}",
-            serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default()
-        );
-    } else {
-        out!("{}", tbl.render());
-    }
+    tbl.emit(json);
     0
 }
 
@@ -1109,14 +1102,7 @@ fn cmd_env(args: &[String]) -> i32 {
         };
         tbl.add_row(vec![k, val]);
     }
-    if json {
-        outln!(
-            "{}",
-            serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default()
-        );
-    } else {
-        out!("{}", tbl.render());
-    }
+    tbl.emit(json);
     0
 }
 
@@ -1205,8 +1191,10 @@ fn cmd_theme(args: &[String]) -> i32 {
                     palette,
                 ]);
             }
-            out!("{}", tbl.render());
-            outln!("Switch with `theme NAME`; set INTENTSHELL_THEME or put `theme NAME` in config.intentshell to keep it.");
+            tbl.emit(false);
+            if !crate::ioctx::table_wanted() {
+                outln!("Switch with `theme NAME`; set INTENTSHELL_THEME or put `theme NAME` in config.intentshell to keep it.");
+            }
             0
         }
         ["show"] | ["current"] => {
@@ -1357,6 +1345,14 @@ fn cmd_help() -> i32 {
     outln!(
         "  {} [filter]        Structured environment table (masks secrets)",
         paint("env", CYAN)
+    );
+    outln!(
+        "  {} <test>        Filter a table (e.g. `files | where size > 1mb`)",
+        paint("where", CYAN)
+    );
+    outln!(
+        "  {} <column>    Sort a table; -r starts with the highest",
+        paint("sort-by", CYAN)
     );
     outln!(
         "  {}                IntentShell diagnostics & configuration summary",

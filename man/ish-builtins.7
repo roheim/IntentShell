@@ -76,8 +76,13 @@ with single spaces.
 Without arguments
 .B set
 lists all shell variables in sorted order.
-.B set
-takes no option letters.
+.TP
+.B "set \-e"
+.TQ
+.B "set +e"
+End the script when a command fails, or go on as usual; see
+.BR ish\-language (7).
+Other option letters are accepted but do nothing.
 .TP
 .BR unset " " \fINAME\fR " ..."
 Remove variables from the shell and from the environment.
@@ -483,15 +488,54 @@ or without
 .B #
 for a query) also take
 .BR \-\-json .
+.SS Filtering and sorting
+These two read the table that a builtin earlier in the pipeline prints, or a
+JSON array of objects from standard input, and print a table or, with
+.BR \-\-json ,
+JSON.
+.TP
+.BR where " \fIcolumn operator value\fR [" and | or " \fIcolumn operator value\fR ...] [" \-\-json ]
+Keep the rows that pass.
+The operators are
+.BR = " (or " == "), " != ", " > ", " >= ", " < ", " <=
+and
+.BR contains .
+Columns are named by heading or JSON key, ignoring case.
+Values may have a size unit
+.RB ( kb ", " mb ", " gb ", " tb )
+or, in a column of times, a unit of time
+.RB ( s ", " m ", " h ", " d ", " w ),
+where
+.B "modified < 1h"
+means within the last hour.
+Sizes and times are compared exactly, not as rounded in the table.
+A
+.B >
+after a complete test redirects.
+Without a comparison,
+.B where
+is an ordinary command name.
+.TP
+.BR sort\-by " \fIcolumn\fR [" \-r "] [" \-\-json ]
+Sort the rows from low to high, or from high to low with
+.BR \-r .
+Rows without a number in a column of numbers go last.
+.PP
+.RS
+.nf
+files | where size > 1mb | sort\-by modified
+procs | where cpu >= 20 or mem >= 10
+.fi
+.RE
 .SH EXIT STATUS
 Builtins return 0 on success and 1 for failures such as a missing file,
 unknown snapshot or bad usage, unless stated otherwise.
 .SH EXAMPLES
-Show large files first, as JSON, using a regular tool to filter:
+Show files over 1 MB, the largest first:
 .PP
 .RS
 .nf
-files \-\-json | jq \(aq.[] | select(.size | test("MB|GB")) | .name\(aq
+files | where size > 1mb | sort\-by size \-r
 .fi
 .RE
 .PP

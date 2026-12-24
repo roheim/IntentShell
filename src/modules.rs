@@ -771,15 +771,10 @@ pub fn cmd(shell: &mut Shell, args: &[String]) -> i32 {
                     meta.description,
                 ]);
             }
-            if json {
-                outln!(
-                    "{}",
-                    serde_json::to_string_pretty(&tbl.to_json()).unwrap_or_default()
-                );
-            } else if tbl.rows.is_empty() {
-                outln!("{}", paint("No modules installed. `module new NAME` creates one; `module path` shows where they live.", YELLOW));
+            if json || !tbl.rows.is_empty() || crate::ioctx::table_wanted() {
+                tbl.emit(json);
             } else {
-                out!("{}", tbl.render());
+                outln!("{}", paint("No modules installed. `module new NAME` creates one; `module path` shows where they live.", YELLOW));
             }
             0
         }

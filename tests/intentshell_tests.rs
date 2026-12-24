@@ -1336,3 +1336,302 @@ fn all_arguments_stay_separate_words() {
         "[<a]\n[b>]"
     );
 }
+
+// ---- string operators, match, lists, try, table filters ----------------------
+
+#[test]
+fn string_operators_measure_cut_and_replace() {
+    let cases = [
+        ("${#x}", "5"),
+        ("${f##*/}", "c.tar.gz"),
+        ("${f#*/}", "a/b/c.tar.gz"),
+        ("${f%/*}", "/a/b"),
+        ("${f%%.*}", "/a/b/c"),
+        ("${x/l/L}", "heLlo"),
+        ("${x//l/L}", "heLLo"),
+        ("${x/l}", "helo"),
+        ("${f//\\//-}", "-a-b-c.tar.gz"),
+        ("${f//[a-c]/_}", "/_/_/_.t_r.gz"),
+        ("${x:+set}", "set"),
+        ("${no:+set}", ""),
+        ("${no:-d$x}", "dhello"),
+        ("${no:-${nope:-deep}}", "deep"),
+        ("${new:=v}$new", "vv"),
+        ("$((${#x} + 1))", "6"),
+        // Quoted characters and values of variables are not patterns.
+        ("${s%\"*\"*}", "a*b"),
+        ("${s#*$star}", "b*c"),
+        ("${s//\\*/+}", "a+b+c"),
+    ];
+    let mut script = String::from("f=/a/b/c.tar.gz; x=hello; s='a*b*c'; star='*'\n");
+    let mut want = Vec::new();
+    for (expr, value) in cases {
+        script.push_str(&format!("echo \"({expr})\" -{expr}-\n"));
+        want.push(format!("({value}) -{value}-"));
+    }
+    assert_eq!(run_in_temp(&script), want.join("\n"));
+}
+
+#[test]
+fn unsupported_expansions_are_parse_errors() {
+    for bad in ["${x^^}", "${x:1:2}", "${!x}", "${}", "${x?}", "${x[@]}"] {
+        let err = parse_script(&format!("echo {bad}")).unwrap_err();
+        assert!(
+            err.to_string().contains("unsupported expansion"),
+            "{bad}: {err}"
+        );
+    }
+}
+
+#[test]
+fn match_runs_the_first_arm_that_fits() {
+    let script = "for f in a.jpg b.png 'x y' c.txt z do match $f
+        *.jpg, *.png then echo image
+        'x y' then
+          if true then echo spaces end
+        [cd].* then echo cd
+        else echo other
+    end end";
+    assert_eq!(run_in_temp(script), "image\nimage\nspaces\ncd\nother");
+    assert_eq!(
+        run_in_temp(
+            "match b a then echo a; b then echo b end; false; match z a then echo a end; echo $?"
+        ),
+        "b\n0"
+    );
+    // Quoted, escaped and substituted characters are plain text.
+    assert_eq!(
+        run_in_temp(
+            "p='*'; match x $p then echo var; '*' then echo quoted; \\* then echo escaped; ? then echo any end"
+        ),
+        "any"
+    );
+    // The arm's status and `return` pass through.
+    assert_eq!(
+        run_in_temp(
+            "fn f(x) match $x a then return 3; b then false end end\nf a; echo $?; f b; echo $?"
+        ),
+        "3\n1"
+    );
+    assert!(needs_continuation("match $f\n *.jpg then echo image"));
+    assert!(!needs_continuation("match $f *.jpg then echo image end"));
+    assert!(parse_script("match x a then echo a").is_err());
+    assert!(parse_script("match x echo a end").is_err());
+}
+
+#[test]
+fn lists_keep_their_items_apart() {
+    let show = "fn show() for a in \"$@\" do echo \"[$a]\" end end\n";
+    let script = format!(
+        "{show}h=[web1 'db 1']; show $h; show \"$h\"
+        h=[$h new]; echo ${{#h}} ${{h[0]}} ${{h[-1]}}
+        f=[a.txt b.txt]; echo ${{f%.txt}}
+        lines=[$(printf 'a b\\nc\\n')]; show $lines
+        none=[]; show $none; echo ${{#none}}
+        long=[
+          one # a comment
+          two
+        ]
+        i=1; echo ${{long[$i]}} ${{long[i-1]}}"
+    );
+    assert_eq!(
+        run_in_temp(&script),
+        "[web1]\n[db 1]\n[web1 db 1]\n3 web1 new\na b\n[a b]\n[c]\n0\ntwo one"
+    );
+    // A pattern as a value is still text.
+    assert_eq!(run_in_temp("x=[ab]*; echo \"$x\" ${#x}"), "[ab]* 5");
+    // Changes in a function stay there, as for any variable.
+    assert_eq!(
+        run_in_temp("h=[a]; fn f() h=[$h b]; echo ${#h} end\nf; echo ${#h}"),
+        "2\n1"
+    );
+    assert!(needs_continuation("hosts=[web1"));
+    assert!(parse_script("x=[a; b]").is_err());
+    let (_, err, ok) = run_ish("export h=[a b]");
+    assert!(!ok && err.contains("not a name"), "{err}");
+}
+
+#[test]
+fn try_stops_at_the_first_failing_command() {
+    let caught = "catch echo \"caught $?\" end; echo \"after $?\"";
+    let run = |body: &str| {
+        run_in_temp(&format!(
+            "fn f() return 7; echo no end\ntry {body} {caught}"
+        ))
+    };
+    assert_eq!(run("echo a; f; echo no"), "a\ncaught 7\nafter 0");
+    assert_eq!(run("echo a"), "a\nafter 0");
+    assert_eq!(run("x=$(false); echo no"), "caught 1\nafter 0");
+    assert_eq!(
+        run("for i in 1 2 do echo $i; false end"),
+        "1\ncaught 1\nafter 0"
+    );
+    // A failure that something tests is not an error.
+    assert_eq!(
+        run("false || true; if false then echo no end; ! true; false && echo no; echo ok"),
+        "ok\nafter 0"
+    );
+    // Also in a function called from the block, and only up to the inner `try`.
+    assert_eq!(
+        run_in_temp("fn f() false; echo no end\ntry f; echo no catch echo out end"),
+        "out"
+    );
+    assert_eq!(
+        run_in_temp("try try false catch echo in end; echo on catch echo out end"),
+        "in\non"
+    );
+    // Without `catch` the status is the failing command's.
+    assert_eq!(
+        run_in_temp("fn f() return 7 end\ntry f; echo no end; echo $?"),
+        "7"
+    );
+    assert!(needs_continuation("try false"));
+    assert!(parse_script("try false catch echo no").is_err());
+}
+
+#[test]
+fn set_e_ends_a_script_at_the_first_failure() {
+    let (out, _, ok) = run_ish(
+        "set -e; false || echo a; if false then echo no end; set +e; false; echo b; set -e; false; echo no",
+    );
+    assert_eq!((out.as_str(), ok), ("a\nb\n", false));
+
+    // A substitution is a script of its own.
+    assert_eq!(
+        run_in_temp("echo $(set -e; echo on; false; echo no); false; echo out"),
+        "on\nout"
+    );
+
+    // Not while startup files run, and not at the prompt.
+    let home = make_temp_dir("errexit-home");
+    let work = make_temp_dir("errexit-work");
+    fs::write(
+        home.join("config.intentshell"),
+        "set -e\nfalse\nset +e\nX=1\n",
+    )
+    .unwrap();
+    assert_eq!(ish_c(&home, &work, "echo $X; false; echo on"), "1\non");
+    let _ = fs::remove_dir_all(&home);
+    let _ = fs::remove_dir_all(&work);
+    let mut shell = Shell::new(true);
+    intentshell::exec::eval_script(&mut shell, "set -e; false; x=on");
+    assert_eq!(shell.get_var("x").as_deref(), Some("on"));
+    assert!(shell.should_exit.is_none());
+}
+
+#[test]
+fn where_and_sort_by_work_on_tables() {
+    let home = make_temp_dir("table-home");
+    let work = make_temp_dir("table-work");
+    fs::write(work.join("big.bin"), vec![0u8; 3 << 20]).unwrap();
+    fs::write(work.join("mid.txt"), vec![0u8; 2049]).unwrap();
+    fs::write(work.join("two.txt"), vec![0u8; 2048]).unwrap();
+    fs::write(work.join("low.txt"), b"x").unwrap();
+    fs::create_dir(work.join("sub")).unwrap();
+    let names = |script: &str| {
+        let text = ish_c(&home, &work, &format!("{script} --json"));
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_str(&text).unwrap_or_else(|e| panic!("{script}: {e}: {text}"));
+        rows.iter()
+            .map(|r| r["name"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    // Sizes are compared in bytes: both small files show as 2.0 KB.
+    assert_eq!(names("files | where size > 2kb"), "big.bin mid.txt");
+    assert_eq!(
+        names("files | where size>=2kb and name contains TXT"),
+        "mid.txt two.txt"
+    );
+    assert_eq!(
+        names("files | where type = dir or size > 1mb"),
+        "sub/ big.bin"
+    );
+    assert_eq!(names("files | where modified < 1h and size = 1"), "low.txt");
+    assert_eq!(
+        names("files | sort-by size"),
+        "low.txt two.txt mid.txt big.bin sub/"
+    );
+    assert_eq!(
+        names("files | sort-by Size -r"),
+        "big.bin mid.txt two.txt low.txt sub/"
+    );
+    // In a function, a block and an alias, and on JSON text.
+    assert_eq!(
+        names("fn big() where size > 1mb $@ end\nfiles | big"),
+        "big.bin"
+    );
+    assert_eq!(
+        names("alias tiny='where size < 1kb'\nfiles | tiny"),
+        "low.txt"
+    );
+    assert_eq!(
+        names("files --json > f.json; where size > 1mb < f.json"),
+        "big.bin"
+    );
+    assert_eq!(
+        ish_c(
+            &home,
+            &work,
+            "echo '[{\"a\":3},{\"a\":10}]' | where a > 5 --json"
+        )
+        .split_whitespace()
+        .collect::<String>(),
+        "[{\"a\":10}]"
+    );
+    // Other commands read the table as text.
+    assert_eq!(
+        ish_c(&home, &work, "files | where size > 1mb | while read l do n=$l; if test \"${l/big/}\" != \"$l\" then echo row end end"),
+        "row"
+    );
+    assert_eq!(ish_c(&home, &work, "files | where nope = 1; echo $?"), "2");
+    assert_eq!(ish_c(&home, &work, "echo text | where a = 1; echo $?"), "2");
+    let _ = fs::remove_dir_all(&home);
+    let _ = fs::remove_dir_all(&work);
+}
+
+#[test]
+#[cfg_attr(windows, ignore = "needs Unix tools such as sh, cat, grep")]
+fn quoted_and_escaped_pattern_characters_are_ordinary() {
+    let files = "echo x > ab; echo x > ac; mkdir sub\n";
+    assert_eq!(
+        run_in_temp(&format!(
+            "{files}echo \\* \"*\" a\\* [a]\"*\" a* */; x='*'; echo a$x"
+        )),
+        "* * a* [a]* ab ac sub/\na*"
+    );
+    // `rm \*` used to delete every file, and `rm "*"` did through an alias.
+    let script = "alias del='rm -f'\nrm -f \\*; del \\* '*' \"a*\"; echo a*";
+    assert_eq!(run_in_temp(&format!("{files}{script}")), "ab ac");
+}
+
+#[test]
+fn alias_arguments_arrive_unchanged() {
+    assert_eq!(
+        run_in_temp("fn show() for a in \"$@\" do echo \"[$a]\" end end\nalias s='show 1'\ns 'a;b' \"it's\" '' '$x' '~'"),
+        "[1]\n[a;b]\n[it's]\n[]\n[$x]\n[~]"
+    );
+}
+
+#[test]
+fn risk_and_explain_understand_blocks_and_table_filters() {
+    for block in [
+        "for f in * do rm -rf $f end",
+        "try rm -rf build catch echo failed end",
+        "match $f *.log then rm -rf $f end",
+        "if test -d x then echo a; echo b else rm -rf x end",
+        "! rm -rf x",
+    ] {
+        assert_eq!(assess_command(block).level, RiskLevel::Dangerous, "{block}");
+    }
+    let safe = "for f in a b do echo \"do rm -rf $f\" end";
+    assert_eq!(assess_command(safe).level, RiskLevel::Safe);
+
+    // `>` compares here, and only the last one writes to a file.
+    let filter = "files | where size > 1mb and name = x";
+    assert_eq!(assess_command(filter).level, RiskLevel::Safe);
+    assert!(!explain_command(filter).contains("overwrite"));
+    let saved = format!("{filter} > big.txt");
+    assert_eq!(assess_command(&saved).level, RiskLevel::Caution);
+    assert!(explain_command(&saved).contains("overwrite"));
+}

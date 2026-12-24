@@ -76,6 +76,9 @@ pub enum LoopSignal {
 
 pub struct Shell {
     pub vars: HashMap<String, String>,
+    /// Items of the variables that hold a list. `vars` has the same names with
+    /// the items joined by spaces.
+    pub lists: HashMap<String, Vec<String>>,
     pub aliases: HashMap<String, String>,
     pub functions: HashMap<String, FunctionDef>,
     pub positional_args: Vec<String>,
@@ -83,6 +86,15 @@ pub struct Shell {
     pub should_exit: Option<i32>,
     pub return_signal: Option<i32>,
     pub loop_signal: Option<LoopSignal>,
+    /// Status of the command that failed inside `try`, on its way to `catch`.
+    pub fail_signal: Option<i32>,
+    /// `set -e`: a failing command ends a script.
+    pub errexit: bool,
+    /// How many `try` bodies are running.
+    pub try_depth: usize,
+    /// Above 0 while running something whose failure is being tested, such as
+    /// a condition: failures there do not trigger `try` or `set -e`.
+    pub unchecked: usize,
     /// Status of the last `$(...)` in the command being expanded.
     pub subst_status: Option<i32>,
     pub jobs: Vec<Job>,
@@ -138,6 +150,7 @@ impl Shell {
 
         let mut shell = Self {
             vars: HashMap::new(),
+            lists: HashMap::new(),
             aliases: HashMap::new(),
             functions: HashMap::new(),
             positional_args: Vec::new(),
@@ -145,6 +158,10 @@ impl Shell {
             should_exit: None,
             return_signal: None,
             loop_signal: None,
+            fail_signal: None,
+            errexit: false,
+            try_depth: 0,
+            unchecked: 0,
             subst_status: None,
             jobs: Vec::new(),
             job_children: HashMap::new(),
@@ -235,7 +252,21 @@ impl Shell {
         }
     }
 
+    /// The items of a list variable, or of `$@`.
+    pub fn get_list(&self, name: &str) -> Option<&[String]> {
+        if name == "@" {
+            return Some(&self.positional_args);
+        }
+        self.lists.get(name).map(Vec::as_slice)
+    }
+
+    pub fn set_list(&mut self, name: &str, items: Vec<String>) {
+        self.set_var(name, &items.join(" "));
+        self.lists.insert(name.to_string(), items);
+    }
+
     pub fn set_var(&mut self, name: &str, value: &str) {
+        self.lists.remove(name);
         self.vars.insert(name.to_string(), value.to_string());
         if env::var_os(name).is_some() {
             env::set_var(name, value);
@@ -244,7 +275,10 @@ impl Shell {
 
     pub fn export_var(&mut self, name: &str, value: Option<&str>) {
         let val = match value {
-            Some(v) => v.to_string(),
+            Some(v) => {
+                self.lists.remove(name);
+                v.to_string()
+            }
             None => self.vars.get(name).cloned().unwrap_or_default(),
         };
         self.vars.insert(name.to_string(), val.clone());
@@ -253,13 +287,17 @@ impl Shell {
 
     pub fn unset_var(&mut self, name: &str) {
         self.vars.remove(name);
+        self.lists.remove(name);
         env::remove_var(name);
     }
 
-    /// Is something unwinding the evaluator (`exit`, `return`, or a pipe whose
-    /// reader is gone)?
+    /// Is something unwinding the evaluator (`exit`, `return`, a failure on
+    /// its way to `catch`, or a pipe whose reader is gone)?
     pub fn unwinding(&self) -> bool {
-        self.should_exit.is_some() || self.return_signal.is_some() || crate::ioctx::pipe_closed()
+        self.should_exit.is_some()
+            || self.return_signal.is_some()
+            || self.fail_signal.is_some()
+            || crate::ioctx::pipe_closed()
     }
 
     pub fn git_branch(&self) -> Option<String> {

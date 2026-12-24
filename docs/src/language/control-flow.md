@@ -31,6 +31,32 @@ Conditions can be lists and can be negated:
 if ! grep -q TODO notes.txt && test -d src then echo clean end
 ```
 
+## match
+
+`match` compares a word with patterns and runs the first part that fits:
+
+```ish
+match $file
+  *.jpg, *.png then echo image
+  *.tar.gz, *.zip then
+    echo archive
+    tar -tf $file | head
+  "read me" then echo docs
+  else echo other
+end
+```
+
+Patterns are written as in [Globbing](expansion.md#globbing), but here `*` also
+matches `/`. Several patterns for one part are separated by commas. Quoted text
+and the values of variables are compared as they are.
+
+`else` is optional and comes last. If nothing fits, `match` does nothing and its
+status is 0. It fits on one line, too:
+
+```ish
+match $answer y, yes then echo "go on" else exit 1 end
+```
+
 ## for
 
 ```ish
@@ -43,11 +69,14 @@ The words after `in` are expanded, including globs and command substitutions,
 and the body runs once for each result with the variable set to it. The
 variable keeps its last value after the loop. `done` is accepted in place of
 `end`. `for a in "$@"` visits each argument. A `for` without `in` is a parse
-error. Because there is no word splitting, `for w in $text` iterates once; to
-loop over lines or words, list them out, use globs, or read them with `while
-read`:
+error. Because there is no word splitting, `for w in $text` iterates once. To
+loop over lines, put them in a [list](expansion.md#lists) or read them with
+`while read`:
 
 ```ish
+branches=[$(git branch)]
+for b in $branches do echo "branch: $b" end
+
 git branch | while read b do echo "branch: $b" end
 ```
 
@@ -76,6 +105,38 @@ for n in 1 2 3 4 do
 end
 # prints 1 and 3
 ```
+
+## try and set -e
+
+A script normally goes on after a command fails. `try` stops at the first
+failure and runs the `catch` part, where `$?` is the status of the command that
+failed:
+
+```ish
+try
+  cargo build --release
+  scp target/release/app server:
+  ssh server systemctl restart app
+catch
+  echo "deploy failed: $?" >&2
+  exit 1
+end
+```
+
+- When nothing fails, `catch` is skipped. When it runs, the status of the whole
+  block is that of its last command.
+- `catch` is optional. Without it, a failure ends only the block: the script
+  goes on, and `$?` is the status of the command that failed.
+- A failure inside a function called from the block counts, too.
+- A failure that is tested does not count: a condition of `if` or `while`, a
+  command before `&&` or `||`, and a command after `!`. Neither does any stage
+  of a pipeline but the last.
+- `x=$(command)` fails when the command does. Inside `$(...)` the commands run
+  on after a failure.
+
+`set -e` applies the same rule to a whole script: it ends with the status of the
+first command that fails outside a `try`. `set +e` turns this off. `set -e` has
+no effect at the interactive prompt or while startup files run.
 
 ## Functions
 

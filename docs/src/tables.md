@@ -47,9 +47,52 @@ text form into other tools too.
 | `snap list [--json]` | ID, Label, Items, Created, Directory | Manual snapshots, newest first. |
 | `history [--json] [QUERY]` | #, When, Exit, Command (a query drops `#`) | See [The interactive shell](repl.md#history). |
 
+`info`, `hook list`, `module list`, `conn list`, `theme` and `rc` print tables as
+well.
+
+## Filtering and sorting
+
+`where` keeps the rows that pass a test, and `sort-by` sorts them:
+
+```console
+$ files | where size > 1mb | sort-by modified
+$ files | where name contains .log and modified > 7d
+$ procs | where cpu >= 20 or mem >= 10
+$ history | where exit != 0 | sort-by command
+$ files ~/Downloads | where size > 100mb | sort-by size -r --json
+```
+
+- A test is `COLUMN OPERATOR VALUE`. The operators are `=` (or `==`), `!=`, `>`,
+  `>=`, `<`, `<=` and `contains`. `and` binds more tightly than `or`.
+- Column names are the headings or the JSON keys, in any case.
+- Sizes take the units `kb`, `mb`, `gb` and `tb` (1 KB is 1024 bytes) and times
+  `s`, `m`, `h`, `d` and `w`. A larger time is longer ago, so
+  `modified < 1h` means within the last hour. Percent signs are optional.
+- `files`, `tx`, `snap list` and `history` compare the exact size and age, not
+  the rounded one in the table.
+- Text is compared as written; `contains` ignores case.
+- `sort-by` goes from low to high, or from high to low with `-r`. Rows without a
+  number in the column, such as the size of a directory, go last.
+- The result is a table again, for another `where`, for `sort-by`, or for any
+  program as text. Add `--json` to the last one for JSON.
+- `procs`, `tx` and `history` print only some rows, but give a `where` or
+  `sort-by` right behind them all of them.
+
+Both also read a JSON array of objects, from a file or from another program:
+
+```console
+$ docker ps --format json | jq -s . | where State = running
+$ where status >= 500 < requests.json
+```
+
+They exit with status 2 if there is no such column or no table to read, and
+with 0 even if no row is left. A `>` that follows a complete test is a
+redirection: `files | where size > 1mb > big.txt`. If `where` is not followed by
+a comparison, it is an ordinary command name, as `where git` is on Windows.
+
 ## Working with JSON
 
-`ish` does not parse JSON itself, but the output pipes straight into tools
+For anything beyond filtering and sorting, the output pipes straight into tools
 such as `jq`:
 
 ```console

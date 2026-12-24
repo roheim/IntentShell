@@ -13,9 +13,7 @@ echo ${empty:-default}     # default (also when set but empty)
 ```
 
 Names consist of letters, digits and underscores and do not start with a digit.
-An unset variable expands to nothing. `${NAME:-default}` is the only
-parameter-expansion operator; `${#NAME}`, `${NAME#pat}` and `${NAME/a/b}` are not
-supported.
+An unset variable expands to nothing.
 
 Lookup order: special parameters, then the shell's own variables, then the
 environment.
@@ -34,6 +32,75 @@ environment.
 `export NAME=value` puts a variable into the environment of child processes;
 `set NAME = value` and `NAME=value` set shell variables;
 `unset NAME` removes one. See [Builtin commands](../builtins.md).
+
+## String operators
+
+| Form | Result |
+|---|---|
+| `${#NAME}` | the number of characters in the value |
+| `${NAME#pattern}`, `${NAME##pattern}` | the value without the shortest or the longest start that matches |
+| `${NAME%pattern}`, `${NAME%%pattern}` | the value without the shortest or the longest end that matches |
+| `${NAME/pattern/text}`, `${NAME//pattern/text}` | the value with the first match or every match replaced; without `/text` the match is removed |
+| `${NAME:-text}` | the value, or `text` if the variable is unset or empty |
+| `${NAME:=text}` | the same, and the variable is set to `text` |
+| `${NAME:+text}` | `text` if the variable is set and not empty, otherwise nothing |
+
+```ish
+file=/srv/photos/cat.jpeg
+echo ${file##*/}            # cat.jpeg
+echo ${file%/*}             # /srv/photos
+echo ${file%.*}.png         # /srv/photos/cat.png
+echo ${#file}               # 20
+echo ${file/photos/art}     # /srv/art/cat.jpeg
+
+for f in *.txt do mv "$f" "${f%.txt}.md" end
+```
+
+A pattern is written as in [Globbing](#globbing), but here `*` also matches `/`.
+Quoted characters and the values of variables are plain text in it, so
+`${name#"*"}` removes a real `*`. A `/` in the pattern itself needs a
+backslash: `${path//\//:}`. The pattern and the text may contain variables,
+`$(...)` and further `${...}`.
+
+Any other `${...}` is a parse error.
+
+## Lists
+
+```ish
+hosts=[web1 web2 "db 1"]
+for h in $hosts do echo "checking $h" end
+
+echo ${#hosts}              # 3
+echo ${hosts[0]}            # web1
+echo ${hosts[-1]}           # db 1
+hosts=[$hosts web3]         # add an item
+```
+
+A list is assigned with `NAME=[item item ...]`, without spaces around the `=`.
+Line breaks and comments are allowed between the brackets.
+
+- `$hosts` gives one word for each item, and `"$hosts"` one word with all items
+  joined by spaces.
+- `${hosts[N]}` is a single item. `N` counts from 0, or back from the end if it
+  is negative, and can be any [arithmetic](arithmetic.md) expression. An item
+  that does not exist is empty.
+- `${#hosts}` is the number of items. The other
+  [string operators](#string-operators) work on every item: `${files%.txt}`.
+- Inside the brackets, patterns become file names, `$other` adds the items of
+  another list, and `$(command)` adds one item for each line of output:
+
+```ish
+branches=[$(git branch --format='%(refname:short)')]
+echo "${#branches} branches, first: ${branches[0]}"
+```
+
+Only a value that both starts with `[` and ends with `]` is a list: `x=[ab]*`
+stays text. Quote other values of that form, such as `HOST="[::1]"`. Outside an
+assignment brackets are ordinary characters: write `for h in web1 web2 do`,
+without them.
+
+`export hosts` passes the items to programs joined by spaces. Assign the list
+first; `export hosts=[a b]` is an error.
 
 ## Tilde
 
@@ -69,9 +136,10 @@ page=$(curl -fsS $url) || echo "download failed"
 
 ## Globbing
 
-A word with an unquoted `*`, `?` or `[` is a pattern. It is replaced by the
-sorted list of matching paths. Pattern characters that come from a variable or
-from quoted text are not special.
+A word with an unquoted `*`, `?` or `[...]` is a pattern. It is replaced by the
+sorted list of matching paths. Pattern characters that come from a variable,
+are quoted or follow a backslash are not special: `rm \*` and `rm "*"` remove a
+file called `*`.
 
 | Pattern | Matches |
 |---|---|
@@ -80,6 +148,8 @@ from quoted text are not special.
 | `[abc]`, `[a-z]` | one character from a set or range |
 | `[!abc]`, `[^abc]` | one character not in the set |
 | `**` | zero or more directories, as in `**/*.rs` (to a depth of 12) |
+
+A pattern that ends in `/`, such as `*/`, matches only directories.
 
 Names that begin with a dot match only a pattern component that itself begins
 with a dot, and `**` never enters hidden directories. A pattern that matches

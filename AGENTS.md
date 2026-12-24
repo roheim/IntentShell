@@ -37,8 +37,9 @@ to a temp dir.
   `tests/<name>_module_tests.rs`). A new directory under `modules/` needs a
   `# description:` and `# version:` header, a book page and a `SUMMARY.md` line;
   packaging picks it up by itself.
-- Syntax is `if/then/elif/else/end`, `for/do/end`, `while/do/end`,
-  `fn name(a, b) ... end`. Functions get a copy of variables; use `export`.
+- Syntax is `if/then/elif/else/end`, `match/then/else/end`, `for/do/end`,
+  `while/do/end`, `try/catch/end`, `fn name(a, b) ... end`; lists are
+  `x=[a b]`. Functions get a copy of variables; use `export`.
 - Errors print `intentshell: ...` and return an `i32` status.
 - Do not commit to or push `master`; work on a branch and open a PR.
 

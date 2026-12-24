@@ -1,6 +1,6 @@
 use crate::ast::{
-    Command, List, ListOp, Pipeline, Redirect, RedirectKind, Script, SimpleCommand, Statement,
-    StmtKind, Word,
+    Command, List, ListOp, MatchArm, Pipeline, Redirect, RedirectKind, Script, SimpleCommand,
+    Statement, StmtKind, Word, WordPart,
 };
 use crate::lexer::{tokenize, SpannedToken, Token};
 
@@ -84,6 +84,16 @@ impl<'a> Parser<'a> {
         &mut self,
         stop_keywords: &[&'static str],
     ) -> Result<Vec<Statement>, ParseError> {
+        self.parse_body(stop_keywords, false)
+    }
+
+    /// Statements up to a stop keyword or, with `arms`, up to a line that
+    /// starts the next arm of the enclosing `match`.
+    fn parse_body(
+        &mut self,
+        stop_keywords: &[&'static str],
+        arms: bool,
+    ) -> Result<Vec<Statement>, ParseError> {
         let saved_stops = self.block_stops.clone();
         self.block_stops = stop_keywords.to_vec();
         let mut stmts = Vec::new();
@@ -97,7 +107,7 @@ impl<'a> Parser<'a> {
                     break;
                 }
             }
-            if matches!(self.peek(), Some(Token::RParen)) {
+            if matches!(self.peek(), Some(Token::RParen)) || (arms && self.at_match_arm()) {
                 break;
             }
             let stmt = self.parse_statement()?;
@@ -325,6 +335,108 @@ impl<'a> Parser<'a> {
         Ok(StmtKind::FnDef { name, params, body })
     }
 
+    fn parse_match(&mut self) -> Result<StmtKind, ParseError> {
+        self.next_tok(); // consume 'match'
+        let subject = match self.next_tok() {
+            Some(SpannedToken {
+                token: Token::Word(w),
+                ..
+            }) => w,
+            _ => {
+                return Err(ParseError {
+                    message: "expected a word after 'match'".to_string(),
+                });
+            }
+        };
+        let mut arms = Vec::new();
+        let mut else_body = None;
+        loop {
+            self.skip_separators();
+            if self.at_match_arm() {
+                let mut words = Vec::new();
+                while self.peek_word().as_deref() != Some("then") {
+                    if let Some(Token::Word(w)) = self.next_tok().map(|t| t.token) {
+                        words.push(w);
+                    }
+                }
+                self.next_tok(); // consume 'then'
+                let body = self.parse_body(&["else", "end"], true)?;
+                arms.push(MatchArm {
+                    patterns: split_patterns(&words),
+                    body,
+                });
+                continue;
+            }
+            match self.peek_word().as_deref() {
+                Some("else") => {
+                    self.next_tok();
+                    else_body = Some(self.parse_statements(&["end"])?);
+                    if self.peek_word().as_deref() != Some("end") {
+                        break;
+                    }
+                }
+                Some("end") => {
+                    self.next_tok();
+                    return Ok(StmtKind::Match {
+                        subject,
+                        arms,
+                        else_body,
+                    });
+                }
+                Some(w) => {
+                    return Err(ParseError {
+                        message: format!("expected 'PATTERN then' in 'match', found '{w}'"),
+                    });
+                }
+                None => break,
+            }
+        }
+        Err(ParseError {
+            message: "expected 'end' to close 'match'".to_string(),
+        })
+    }
+
+    /// Is the parser at `PATTERN, PATTERN then`? Patterns are separated by
+    /// commas, which tells an arm from a command such as `if x then`.
+    fn at_match_arm(&self) -> bool {
+        let ends_with_comma =
+            |w: &Word| matches!(w.parts.last(), Some(WordPart::Literal(s)) if s.ends_with(','));
+        let starts_with_comma =
+            |w: &Word| matches!(w.parts.first(), Some(WordPart::Literal(s)) if s.starts_with(','));
+        let mut prev: Option<&Word> = None;
+        for t in &self.tokens[self.pos.min(self.tokens.len())..] {
+            let Token::Word(w) = &t.token else {
+                return false;
+            };
+            if w.is_plain_literal() && w.as_literal().as_deref() == Some("then") {
+                return prev.is_some();
+            }
+            if prev.is_some_and(|p| !ends_with_comma(p) && !starts_with_comma(w)) {
+                return false;
+            }
+            prev = Some(w);
+        }
+        false
+    }
+
+    fn parse_try(&mut self) -> Result<StmtKind, ParseError> {
+        self.next_tok(); // consume 'try'
+        let body = self.parse_statements(&["catch", "end"])?;
+        let catch_body = if self.peek_word().as_deref() == Some("catch") {
+            self.next_tok();
+            Some(self.parse_statements(&["end"])?)
+        } else {
+            None
+        };
+        if self.peek_word().as_deref() != Some("end") {
+            return Err(ParseError {
+                message: "expected 'end' to close 'try'".to_string(),
+            });
+        }
+        self.next_tok();
+        Ok(StmtKind::Try { body, catch_body })
+    }
+
     fn parse_return(&mut self) -> Result<StmtKind, ParseError> {
         self.next_tok(); // consume 'return'
         let at_stop = self.peek_word().is_some_and(|w| self.is_active_stop(&w));
@@ -383,6 +495,8 @@ impl<'a> Parser<'a> {
             Some("if") => self.parse_if()?,
             Some("for") => self.parse_for()?,
             Some("while") => self.parse_while()?,
+            Some("match") => self.parse_match()?,
+            Some("try") => self.parse_try()?,
             Some("return") => self.parse_return()?,
             Some("break") => {
                 self.next_tok();
@@ -436,6 +550,42 @@ impl<'a> Parser<'a> {
         Ok(Some(Redirect { kind, target }))
     }
 
+    /// In `where COLUMN > VALUE [and COLUMN < VALUE]...` the angle brackets
+    /// after a column compare; anywhere else they redirect.
+    fn parse_where_operator(&mut self, words: &[Word]) -> Option<Word> {
+        let is_where = words
+            .first()
+            .is_some_and(|w| w.is_plain_literal() && w.as_literal().as_deref() == Some("where"));
+        if !is_where || words.len() % 4 != 2 {
+            return None;
+        }
+        let mut op = match self.peek() {
+            Some(Token::Gt) => ">".to_string(),
+            Some(Token::Lt) => "<".to_string(),
+            _ => return None,
+        };
+        let end = self.tokens[self.pos].end;
+        self.pos += 1;
+        // `>=` arrives as `>` and a word that starts with `=`.
+        if let Some(next) = self.tokens.get_mut(self.pos) {
+            if let Token::Word(w) = &mut next.token {
+                if let Some(WordPart::Literal(s)) = w.parts.first_mut() {
+                    if next.start == end && s.starts_with('=') {
+                        op.push('=');
+                        s.remove(0);
+                        if s.is_empty() {
+                            w.parts.remove(0);
+                        }
+                        if w.parts.is_empty() {
+                            self.pos += 1;
+                        }
+                    }
+                }
+            }
+        }
+        Some(Word::plain(op))
+    }
+
     fn parse_simple_command(&mut self) -> Result<SimpleCommand, ParseError> {
         let mut assignments = Vec::new();
         let mut words = Vec::new();
@@ -444,6 +594,11 @@ impl<'a> Parser<'a> {
         let mut end_byte = start_byte;
 
         while let Some(st) = self.tokens.get(self.pos).cloned() {
+            if let Some(op) = self.parse_where_operator(&words) {
+                words.push(op);
+                end_byte = self.tokens[self.pos - 1].end;
+                continue;
+            }
             match st.token {
                 Token::Word(w) => {
                     // Stop at active block keyword terminators (e.g. then, else, end, do, done, fi)
@@ -499,8 +654,32 @@ impl<'a> Parser<'a> {
     }
 }
 
-fn try_split_assignment(word: &Word) -> Option<(String, Word)> {
-    use crate::ast::WordPart;
+/// Split the word lists of a `match` arm at unquoted commas.
+fn split_patterns(words: &[Word]) -> Vec<Word> {
+    let mut out = Vec::new();
+    for w in words {
+        let mut cur = Word { parts: Vec::new() };
+        for part in &w.parts {
+            let WordPart::Literal(s) = part else {
+                cur.parts.push(part.clone());
+                continue;
+            };
+            for (i, piece) in s.split(',').enumerate() {
+                if i > 0 {
+                    out.push(std::mem::replace(&mut cur, Word { parts: Vec::new() }));
+                }
+                if !piece.is_empty() {
+                    cur.parts.push(WordPart::Literal(piece.to_string()));
+                }
+            }
+        }
+        out.push(cur);
+    }
+    out.retain(|w| !w.parts.is_empty());
+    out
+}
+
+pub(crate) fn try_split_assignment(word: &Word) -> Option<(String, Word)> {
     let first = word.parts.first()?;
     if let WordPart::Literal(s) = first {
         let eq_pos = s.find('=')?;

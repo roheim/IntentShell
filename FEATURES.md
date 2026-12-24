@@ -55,9 +55,12 @@ More: [the interactive shell](docs/src/repl.md),
 
 - Pipelines, `&&`, `||`, `;`, redirection, and background jobs (`&`, `jobs`, `fg`)
 - Variables, `${VAR:-default}`, `$(...)`, `~`, and globs including `**`
-- `if`, `for`, `while`, `break`, `continue`, and functions with named parameters, all closed with `end`
+- String operators such as `${#name}`, `${file%.txt}` and `${path/old/new}`
+- Lists: `hosts=[web1 web2]`, `for h in $hosts do ... end`, `${hosts[0]}`
+- `if`, `match`, `for`, `while`, `break`, `continue`, and functions with named parameters, all closed with `end`
+- `try ... catch ... end` for commands that may fail, and `set -e`
 - Integer arithmetic with `$((...))`
-- No word splitting: a variable is always one word, even with spaces in it
+- No word splitting: a value is always one word, even with spaces in it
 
 ```ish
 fn count_logs(dir)
@@ -89,6 +92,8 @@ These print a table, or JSON with `--json`:
 | `tx`, `snap list` | undo transactions and snapshots |
 | `info [NAME]` | system facts: CPU, memory, disks, network, battery, GPU, containers and more |
 
+Any of these tables can be filtered and sorted:
+`files | where size > 1mb | sort-by modified`, `procs | where cpu > 20`.
 `info memory.used_pct` prints a single value, ready for a script.
 More: [structured tables](docs/src/tables.md),
 [system info](docs/src/modules.md#system-info).
@@ -160,7 +165,7 @@ More: [installing](docs/src/install.md).
 
 ## Limits
 
-`ish` is not a drop-in replacement for `sh` or `bash`. It has no `case`,
-here-documents, subshells, arrays or `Ctrl+Z` job suspension, and `2>&1`
-behaves differently.
+`ish` is not a drop-in replacement for `sh` or `bash`. It has no
+here-documents, subshells or `Ctrl+Z` job suspension, and it writes `case` as
+`match` and arrays as `[a b]`.
 See [differences from POSIX sh](docs/src/limitations.md).
