@@ -128,8 +128,14 @@ install the ones you want. Build them with `./build.sh modules` (output in
 $ sudo apt install ./dist/modules/deb/ish-module-nginx_*.deb     # Debian, Ubuntu, Mint
 $ sudo dnf install dist/modules/rpm/ish-module-nginx-*.rpm    # or zypper install
 $ sudo pacman -U dist/modules/arch/ish-module-nginx-*.pkg.tar.zst
-$ sudo tar -xzf dist/modules/macos/ish-module-nginx-*-macos.tar.gz -C /usr/local
+$ sudo tar -xzf dist/modules/macos/ish-module-nginx-*-macos-*.tar.gz -C /usr/local
 ```
+
+On macOS you can also open `dist/modules/macos/ish-module-<name>-<version>-macos-<arch>.dmg`
+and run the installer in it. To install `ish` and the modules together, build
+`./build.sh macos-bundle` and open
+`dist/macos/ish-with-modules-<version>-macos-<arch>.dmg`: its installer adds `ish`
+and all the modules, and **Customize** lets you leave modules out.
 
 The bundled modules are native programs, so build or download the package for
 your CPU architecture. The packages depend on `intentshell`, install into the system module directory

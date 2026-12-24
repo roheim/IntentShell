@@ -24,7 +24,7 @@ Output lands in `dist/modules/<format>/`.
 | deb | `ish-module-NAME_VERSION-1_<arch>.deb` (`_all` for script modules) | Ubuntu 22.04 container | `/usr/lib/ish/modules/NAME/` |
 | rpm | `ish-module-NAME-VERSION-1.<arch>.rpm` (`noarch` for script modules) | AlmaLinux 9 container (one RPM for Fedora, RHEL family, SUSE) | `/usr/lib/ish/modules/NAME/` |
 | arch | `ish-module-NAME-VERSION-1-<arch>.pkg.tar.zst` | archlinux container | `/usr/lib/ish/modules/NAME/` |
-| macos | `ish-module-NAME-VERSION-macos.tar.gz`, plus `.pkg` when built on a Mac | the host | `/usr/local/share/ish/modules/NAME/` |
+| macos | `ish-module-NAME-VERSION-macos-<arch>.tar.gz` (no `<arch>` for script modules), plus a `.pkg` and a `.dmg` holding that installer when built on a Mac | the host | `/usr/local/share/ish/modules/NAME/` |
 | aur | `PKGBUILD` + `.SRCINFO` | archlinux container | generated only, never published |
 
 - A native module package is per architecture (amd64/arm64, x86_64/aarch64) and
@@ -45,11 +45,17 @@ Output lands in `dist/modules/<format>/`.
 ## macOS
 
 ```bash
-sudo tar -xzf ish-module-nginx-0.1.0-macos.tar.gz -C /usr/local   # or double-click / `sudo installer -pkg ... -target /`
+sudo tar -xzf ish-module-nginx-0.7.0-macos-aarch64.tar.gz -C /usr/local   # or `sudo installer -pkg ... -target /`
 ```
 
-A `.pkg` is made only where `pkgbuild` exists (a Mac); the tarball can be built
-anywhere. Neither can express a dependency on the core tarball.
+Or open `ish-module-nginx-0.7.0-macos-aarch64.dmg` and run the installer in it.
+
+The `.pkg` and `.dmg` are made only where `pkgbuild` exists (a Mac); the tarball
+can be built anywhere. None of them can express a dependency on the core package.
+
+`./build.sh macos-bundle` makes one more disk image,
+`dist/macos/ish-with-modules-<version>-macos-<arch>.dmg`. Its installer holds `ish`
+and every module; **Customize** in the installer leaves modules out.
 
 ## AUR
 
@@ -62,4 +68,5 @@ as for the core AUR packages in `packaging/aur/`.
 ## Options
 
 `MODULES_DIR` (source directory), `OUT`, `ISH_MODULE_IMAGE_DEB|RPM|ARCH`,
-`ISH_MODULE_DOCKER_ARGS` (proxy / CA bundle flags), `ISH_ARCH_PLATFORM`.
+`ISH_MODULE_DOCKER_ARGS` (proxy / CA bundle flags), `ISH_ARCH_PLATFORM`,
+`ISH_MODULE_DMG=0` (skip the macOS `.dmg` files).

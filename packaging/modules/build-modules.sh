@@ -29,7 +29,7 @@
 #                                                      Fedora, RHEL family and SUSE)
 #   arch   ish-module-NAME-VERSION-1-ARCH.pkg.tar.zst (archlinux container)
 #   macos  ish-module-NAME-VERSION-macos-ARCH.tar.gz (extract into /usr/local), plus a
-#          .pkg installer when run on a Mac with pkgbuild
+#          .pkg installer and a .dmg disk image holding it when run on a Mac
 #   aur    PKGBUILD + .SRCINFO per module for the AUR, sourced from the GitHub
 #          release tag and built with cargo (generated only; nothing is published)
 #
@@ -45,6 +45,7 @@
 #   ISH_MODULE_IMAGE_DEB / _RPM / _ARCH   container images
 #   ISH_MODULE_DOCKER_ARGS                extra flags for `docker run` (proxy, CA bundle)
 #   ISH_MODULE_CORE_MIN   minimum core version to require, e.g. 0.7.0 (default: any)
+#   ISH_MODULE_DMG        0 skips the macOS .dmg files (the .pkg is still built)
 #   ISH_MODULE_TAG        git tag the AUR package downloads (default v<Cargo.toml version>)
 #
 # Container formats need Docker and work from macOS or Linux. The sources are
@@ -67,7 +68,7 @@ IMAGE_RPM=${ISH_MODULE_IMAGE_RPM:-docker.io/library/almalinux:9}
 IMAGE_ARCH=${ISH_MODULE_IMAGE_ARCH:-docker.io/library/archlinux:latest}
 PLATFORM_ARCH=${ISH_ARCH_PLATFORM:-linux/amd64}   # the archlinux image is amd64-only
 
-usage() { sed -n '2,53p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,54p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 die()   { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 # ---- module metadata ----------------------------------------------------------
@@ -419,8 +420,16 @@ build_macos() {
             --version "$version" --ownership recommended --install-location / \
             "$out/$pkg-$version$sfx.pkg" >/dev/null
         echo "built $out/$pkg-$version$sfx.pkg"
+        if [ "${ISH_MODULE_DMG:-1}" = 0 ]; then rm -rf "$w"; return 0; fi
+        # The same installer in a disk image, laid out like the core .dmg (build.sh).
+        local dmg=$out/$pkg-$version-macos$sfx.dmg
+        mkdir -p "$w/dmg"
+        cp "$out/$pkg-$version$sfx.pkg" "$w/dmg/Install $pkg.pkg"
+        cp "$ROOT/LICENSE" "$w/dmg/LICENSE"
+        "$ROOT/packaging/macos/make-dmg.sh" "$pkg $version" "$w/dmg" "$dmg"
+        echo "built $dmg"
     else
-        echo "pkgbuild not found (not a Mac): skipped the .pkg installer"
+        echo "pkgbuild not found (not a Mac): skipped the .pkg installer and the .dmg"
     fi
     rm -rf "$w"
 }
@@ -507,17 +516,8 @@ main() {
     out=$(cd "$out" && pwd)
 
     if [ "$format" = macos ]; then
-        for n in "${found[@]}"; do
-            if is_native "$MODS/$n" && [ -z "$NATIVE_OUT" ]; then
-                command -v cargo >/dev/null 2>&1 || die "module $n is native: need cargo (https://rustup.rs)"
-                NATIVE_OUT=$(mktemp -d)
-            fi
-        done
-        for n in "${found[@]}"; do
-            if is_native "$MODS/$n"; then build_native "$n"; fi
-            build_macos "$n" "$out"
-        done
-        if [ -n "$NATIVE_OUT" ]; then rm -rf "$NATIVE_OUT"; fi
+        # packages the binaries in BIN_DIR, which load_meta has checked
+        for n in "${found[@]}"; do build_macos "$n" "$out"; done
     else
         command -v docker >/dev/null 2>&1 || die "need docker for --format $format"
         local image platform=()

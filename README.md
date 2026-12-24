@@ -116,7 +116,7 @@ ish --version                 # Show version
 ./build.sh                  # macOS tarball + Fedora, RHEL, SLES RPMs + a .deb + an Arch package (skips what this machine can't build)
 ./build.sh macos --universal  # arm64 + x86_64 binary
 ./build.sh fedora rhel      # just some targets; ./build.sh --list shows what is available
-./build-macos.sh              # shortcut: macOS .dmg installer + tarball + macOS module packages (options pass through, e.g. --universal)
+./build-macos.sh              # shortcut: macOS .dmg installer + tarball + module packages (.tar.gz, .pkg, .dmg) + one .dmg with ish and all modules (options pass through, e.g. --universal)
 ./build-linux.sh              # shortcut: deb, RPMs, Arch and the Linux module packages (needs docker)
 ```
 
@@ -188,8 +188,10 @@ Each of the thirteen modules (`apache`, `backup`, `docker`, `git`, `math`, `mong
 
 ```bash
 ./build.sh modules                    # deb, rpm, arch and macOS packages for every module -> dist/modules/
-sudo apt install ./dist/modules/deb/ish-module-nginx_*.deb    # or dnf/zypper/pacman -U, or sudo tar -xzf ...-macos.tar.gz -C /usr/local
+sudo apt install ./dist/modules/deb/ish-module-nginx_*.deb    # or dnf/zypper/pacman -U, or sudo tar -xzf ...-macos-*.tar.gz -C /usr/local
 ```
+
+On a Mac each module also comes as a `.dmg` with an installer in it, and `./build.sh macos-bundle` makes one `.dmg` that installs `ish` and all the modules together (`dist/macos/ish-with-modules-<version>-macos-<arch>.dmg`; **Customize** in the installer leaves modules out).
 
 The packages depend on `intentshell`, install into the system module directory and do not enable anything; run `module enable nginx` in ish. A new directory under `modules/` is picked up automatically. See [`packaging/modules/README.md`](packaging/modules/README.md).
 
@@ -274,4 +276,4 @@ docs/check-docs.sh              # docs vs code consistency
 INTENTSHELL_HOME=$(mktemp -d) target/release/ish tests/features.ish   # end-to-end feature script
 ```
 
-CI builds and tests on Ubuntu, macOS and Windows for every pull request, runs CodeQL and an advisory clippy/rustfmt job, and a pushed `v*` tag builds release assets (tarballs, Windows zip, `.deb`, `SHA256SUMS`). `tests/mongodb-container.sh` runs the mongodb module against a real server in Docker.
+CI builds and tests on Ubuntu, macOS and Windows for every pull request, runs CodeQL and an advisory clippy/rustfmt job, and a pushed `v*` tag builds release assets (tarballs, macOS `.dmg` files for `ish` and the modules, Windows zip, `.deb`, `SHA256SUMS`). `tests/mongodb-container.sh` runs the mongodb module against a real server in Docker.
