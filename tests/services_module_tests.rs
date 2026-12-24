@@ -34,7 +34,8 @@ fn setup(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("ish-svc-{}-{tag}", std::process::id()));
     let m = d.join("modules/services");
     std::fs::create_dir_all(&m).unwrap();
-    std::fs::copy(module_bin(), m.join("module.bin")).unwrap();
+    // A link, not a copy: running a just-copied binary can fail with "Text file busy".
+    std::os::unix::fs::symlink(module_bin(), m.join("module.bin")).unwrap();
     let calls = d.join("calls");
     stub(
         &d,

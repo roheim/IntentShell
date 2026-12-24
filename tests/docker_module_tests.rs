@@ -44,7 +44,8 @@ fn setup(tag: &str) -> Env {
     let _ = std::fs::remove_dir_all(&d);
     let m = d.join("modules/docker");
     std::fs::create_dir_all(&m).unwrap();
-    std::fs::copy(
+    // A link, not a copy: running a just-copied binary can fail with "Text file busy".
+    std::os::unix::fs::symlink(
         env!("CARGO_BIN_EXE_ish-module-docker"),
         m.join("module.bin"),
     )

@@ -217,7 +217,8 @@ fn redis_module_loads_in_the_shell() {
     let home = std::env::temp_dir().join(format!("ish-redis-home-{}", std::process::id()));
     let m = home.join("modules/redis");
     std::fs::create_dir_all(&m).unwrap();
-    std::fs::copy(&bin, m.join("module.bin")).unwrap();
+    // A link, not a copy: running a just-copied binary can fail with "Text file busy".
+    std::os::unix::fs::symlink(&bin, m.join("module.bin")).unwrap();
     let (port, _) = fake();
     let out = Command::new(env!("CARGO_BIN_EXE_ish"))
         .arg("-c")

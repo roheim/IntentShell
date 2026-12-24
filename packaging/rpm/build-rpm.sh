@@ -88,9 +88,9 @@ inner() {
     version=$(awk '/^Version:/ {print $2; exit}' "$src_dir/$SPEC_REL")
 
     if command -v dnf >/dev/null 2>&1; then
-        dnf -y install rpm-build cargo rust gcc tar xz gzip
+        dnf -y install rpm-build cargo rust gcc tar xz gzip procps diffutils
     elif command -v zypper >/dev/null 2>&1; then
-        zypper --non-interactive install --no-recommends rpm-build cargo rust gcc tar xz gzip
+        zypper --non-interactive install --no-recommends rpm-build cargo rust gcc tar xz gzip procps diffutils
     else
         echo "need dnf or zypper (is this an RPM-based system?)" >&2
         exit 1

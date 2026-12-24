@@ -31,6 +31,11 @@ BuildRequires:  rust >= 1.78
 BuildRequires:  gcc
 BuildRequires:  tar
 BuildRequires:  xz
+%if %{with check}
+# The module tests run ps and diff.
+BuildRequires:  procps
+BuildRequires:  diffutils
+%endif
 
 # Rotates the ish activity log (~/.intentshell/logs/ish.log).
 Requires:       logrotate
