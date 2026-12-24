@@ -1,0 +1,23 @@
+{
+  "comments": { "lineComment": "#" },
+  "brackets": [["{", "}"], ["[", "]"], ["(", ")"]],
+  "autoClosingPairs": [
+    { "open": "{", "close": "}" },
+    { "open": "[", "close": "]" },
+    { "open": "(", "close": ")" },
+    { "open": "\"", "close": "\"", "notIn": ["string", "comment"] },
+    { "open": "'", "close": "'", "notIn": ["string", "comment"] }
+  ],
+  "surroundingPairs": [["{", "}"], ["[", "]"], ["(", ")"], ["\"", "\""], ["'", "'"]],
+  "wordPattern": "[A-Za-z_][A-Za-z0-9_]*|[^\\s;|&()<>\"'`$#{}\\[\\]=/,:]+",
+  "indentationRules": {
+    "increaseIndentPattern": "^\\s*(?!.*\\s(end|fi|done)\\s*([;|&<>#].*)?$)((if|for|while|match|try|fn|elif)\\b.*|(else|catch)\\s*(#.*)?|.*\\|\\s*(if|for|while|match|try)\\s.*)$",
+    "decreaseIndentPattern": "^\\s*((end|fi|done|elif|catch)\\b.*|else\\s*(#.*)?)$"
+  },
+  "onEnterRules": [
+    {
+      "beforeText": { "pattern": "^\\s*(?!(if|elif|for|while|match|try|fn)\\s)\\S.*\\sthen\\s*$" },
+      "action": { "indent": "indent" }
+    }
+  ]
+}

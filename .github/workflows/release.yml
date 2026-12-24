@@ -63,6 +63,20 @@ jobs:
           name: deb
           path: dist/deb/compat/debs/*.deb
 
+  vscode:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: editors/vscode
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm ci
+      - run: npm run package
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vscode
+          path: editors/vscode/*.vsix
+
   # The tarball, and ish, every module, and ish with all modules, each as a .dmg. Modules
   # are built for the machine's own architecture, so each one needs its own runner. One
   # job per runner: GitHub is short of macOS runners and cancels jobs that wait 15 minutes.
@@ -103,7 +117,7 @@ jobs:
           path: dmg/*
 
   publish:
-    needs: [linux, windows, deb, macos]
+    needs: [linux, windows, deb, macos, vscode]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
