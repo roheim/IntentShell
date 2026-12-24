@@ -76,6 +76,7 @@ count_logs /var/log
 
 More: [language overview](docs/src/language/overview.md),
 [writing `.ish` files](docs/src/writing-ish-files.md),
+[syntax colors in VS Code](docs/src/editors.md),
 [all builtin commands](docs/src/builtins.md).
 
 ## Structured output

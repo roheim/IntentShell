@@ -68,6 +68,7 @@ history, the snapshot store, hooks and info providers.
 | `tests/features.ish` | end-to-end feature script run by the real binary |
 | `tests/*_module_tests.rs`, `tests/apache_module.rs` | per-module tests against stubs and fakes (`tests/fixtures/`); `tests/mongodb-container.sh` runs mongodb against a real server |
 | `docs/`, `man/` | this book and the man pages |
+| `editors/vscode/` | the VS Code extension; see [Editor support](editors.md) |
 | `packaging/` | rpm, deb, arch, aur and per-module packages |
 | `build.rs` | builds the icon into `ish.exe`; does nothing on other systems |
 | `packaging/macos/app`, `packaging/windows`, `packaging/linux` | `ish.app`, the Windows installer with its Start menu shortcut, and the Linux menu entry |
