@@ -99,7 +99,14 @@ lists all shell variables in sorted order.
 .B "set +e"
 End the script when a command fails, or go on as usual; see
 .BR ish\-language (7).
-Other option letters are accepted but do nothing.
+Other options are an error.
+.TP
+.BR "set \-u" ", " "set \-x" ", " "set \-o pipefail"
+Make an unset variable an error, print each command before it runs, and fail a
+pipeline when any stage fails.
+.TP
+.BR "set \-\-" " [\fIarg\fR ...]"
+Replace the positional parameters.
 .TP
 .BR unset " " \fINAME\fR " ..."
 Remove variables from the shell and from the environment.
@@ -196,14 +203,21 @@ or an integer comparison
 A leading
 .B !
 negates a longer expression.
-There is no
-.B \-a
-or
-.BR \-o ;
-combine tests with
-.B &&
+.B \-r
 and
-.BR || .
+.B \-w
+test access,
+.BR \-nt ,
+.B \-ot
+and
+.B \-ef
+compare files, and
+.BR \-a ,
+.B \-o
+and
+.B "\e( \e)"
+combine expressions.
+An unknown operator, or a number that is not one, gives status 2.
 .B [
 requires a closing
 .BR ] .
@@ -231,10 +245,11 @@ Print
 .I format
 after interpreting the same escapes as
 .BR "echo \-e" ,
-replacing each
-.B %s
-with the next argument (empty if there are too few).
-No other conversion is supported and no newline is added.
+filling in
+.B "%s %b %c %d %i %u %o %x %X %e %f %%"
+with the usual flags, width and precision.
+The format is used again while arguments are left.
+No newline is added.
 .TP
 .BR read " [" \-p " \fIprompt\fR] [\fINAME\fR]"
 Read one line from standard input into

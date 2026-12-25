@@ -63,10 +63,12 @@ pub fn capture_command(shell: &mut Shell, input: &str) -> (String, i32) {
     shell.config.interactive = false;
     // The caller sees the status, so a `try` or `set -e` out here does not end
     // the commands in there. Nor does a `set -e` in there reach out here.
+    let failed = std::mem::take(&mut shell.expand_failed);
     let outer = (shell.unchecked, shell.try_depth, shell.errexit);
     (shell.unchecked, shell.try_depth, shell.errexit) = (0, 0, false);
     let status = contained(shell, |sh| eval_script(sh, input));
     (shell.unchecked, shell.try_depth, shell.errexit) = outer;
+    shell.expand_failed = failed;
     shell.config.interactive = prev_interactive;
     let text = String::from_utf8_lossy(&scope.finish()).into_owned();
     (text, status)
@@ -94,6 +96,20 @@ fn command_failed(shell: &mut Shell, status: i32) {
     } else if shell.errexit && !shell.config.interactive {
         shell.should_exit = Some(status);
     }
+}
+
+/// Did expanding the current command go wrong? Then it must not run: the
+/// caller returns status 1. Under `set -u` that also ends a script.
+fn expansion_failed(shell: &mut Shell) -> bool {
+    if !std::mem::take(&mut shell.expand_failed) {
+        return false;
+    }
+    if shell.nounset && shell.try_depth == 0 && !shell.config.interactive {
+        shell.should_exit = Some(1);
+    } else {
+        command_failed(shell, 1);
+    }
+    true
 }
 
 pub fn exec_statement(shell: &mut Shell, stmt: &Statement) -> i32 {
@@ -146,6 +162,9 @@ fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
         }
         StmtKind::For { var, items, body } => {
             let expanded = expand_words(shell, items);
+            if expansion_failed(shell) {
+                return 1;
+            }
             let mut status = 0;
             for item in expanded {
                 shell.set_var(var, &item);
@@ -194,6 +213,9 @@ fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
             else_body,
         } => {
             let text = expand_word_single(shell, subject);
+            if expansion_failed(shell) {
+                return 1;
+            }
             for arm in arms {
                 for pattern in &arm.patterns {
                     let pattern = expand_pattern(shell, pattern);
@@ -228,6 +250,9 @@ fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
                 .as_ref()
                 .and_then(|w| expand_word_single(shell, w).parse::<i32>().ok())
                 .unwrap_or(shell.last_status);
+            if expansion_failed(shell) {
+                return 1;
+            }
             shell.return_signal = Some(code);
             code
         }
@@ -305,6 +330,9 @@ fn exec_pipeline(shell: &mut Shell, pipe: &Pipeline) -> i32 {
             ..
         }] => {
             let redirs = expand_redirects(shell, redirects);
+            if expansion_failed(shell) {
+                return 1;
+            }
             exec_redirected_block(shell, kind, &redirs, raw)
         }
         cmds => exec_multi_pipeline(shell, cmds),
@@ -333,19 +361,33 @@ fn expand_assignments(shell: &mut Shell, cmd: &SimpleCommand) -> Vec<(String, St
 
 fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
     shell.subst_status = None;
+    shell.expand_failed = false;
     let args = expand_words(shell, &cmd.words);
+    if expansion_failed(shell) {
+        return 1;
+    }
 
     // Only assignments (x=hello) and redirections (> file). The status is
     // that of the last `$(...)`.
     if args.is_empty() {
         for (k, v) in &cmd.assignments {
-            match expand_value(shell, v) {
+            let value = expand_value(shell, v);
+            if expansion_failed(shell) {
+                return 1;
+            }
+            if shell.xtrace {
+                trace(&[format!("{k}={}", quote_if_needed(&shown(&value)))]);
+            }
+            match value {
                 Value::Text(s) => shell.set_var(k, &s),
                 Value::List(items) => shell.set_list(k, items),
             }
         }
         let redirs = expand_redirects(shell, &cmd.redirects);
         let status = shell.subst_status.take().unwrap_or(0);
+        if expansion_failed(shell) {
+            return 1;
+        }
         if redirs.is_empty() {
             return status;
         }
@@ -355,7 +397,33 @@ fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
 
     let assigns = expand_assignments(shell, cmd);
     let redirs = expand_redirects(shell, &cmd.redirects);
+    if expansion_failed(shell) {
+        return 1;
+    }
     run_command(shell, &args, &assigns, &redirs, &cmd.raw)
+}
+
+fn shown(value: &Value) -> String {
+    match value {
+        Value::Text(s) => s.clone(),
+        Value::List(items) => items.join(" "),
+    }
+}
+
+/// Print a command for `set -x`.
+fn trace(words: &[String]) {
+    errln!("+ {}", words.join(" "));
+}
+
+fn trace_command(shell: &Shell, args: &[String], assigns: &[(String, String)]) {
+    if shell.xtrace {
+        let words: Vec<String> = assigns
+            .iter()
+            .map(|(k, v)| format!("{k}={}", quote_if_needed(v)))
+            .chain(args.iter().map(|a| quote_if_needed(a)))
+            .collect();
+        trace(&words);
+    }
 }
 
 /// The text that alias `name` stands for, unless it starts with itself.
@@ -386,6 +454,7 @@ fn run_command(
     raw: &str,
 ) -> i32 {
     let bin = &args[0];
+    trace_command(shell, args, assigns);
 
     // Check alias expansion (single level, avoid infinite recursion)
     if let Some(mut expanded) = alias_text(shell, bin) {
@@ -912,6 +981,10 @@ fn exec_background(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
     }
     let assigns = expand_assignments(shell, cmd);
     let redirs = expand_redirects(shell, &cmd.redirects);
+    if expansion_failed(shell) {
+        return 1;
+    }
+    trace_command(shell, &args, &assigns);
     let mut started = None;
     let status = with_redirects(&redirs, || match spawn_external(&args, &assigns, &[]) {
         Ok(run) => {
@@ -925,6 +998,7 @@ fn exec_background(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
     });
     if let Some(child) = started {
         let pid = child.id();
+        shell.last_background = Some(pid);
         let id = shell.next_job_id;
         shell.job_children.insert(id, child);
         shell.next_job_id += 1;
@@ -983,6 +1057,15 @@ impl Stage<'_> {
 }
 
 fn prepare_stage<'a>(shell: &mut Shell, cmd: &'a Command, first: bool) -> Stage<'a> {
+    shell.expand_failed = false;
+    let mut stage = expand_stage(shell, cmd, first);
+    if expansion_failed(shell) {
+        stage.work = Work::Failed;
+    }
+    stage
+}
+
+fn expand_stage<'a>(shell: &mut Shell, cmd: &'a Command, first: bool) -> Stage<'a> {
     let cmd = match cmd {
         Command::Simple(cmd) => cmd,
         Command::Block {
@@ -1093,6 +1176,7 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[Command]) -> i32 {
         else {
             continue;
         };
+        trace_command(shell, args, assigns);
         maybe_auto_snapshot(shell, args, &written_files(&stage.redirs), stage.raw);
         let scope = Scope::push(
             stdouts[i].take().map(Sink::Pipe),
@@ -1150,6 +1234,9 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[Command]) -> i32 {
 
     for (i, run) in running {
         statuses[i] = finish_running(run);
+    }
+    if shell.pipefail {
+        return statuses.iter().rev().copied().find(|s| *s != 0).unwrap_or(0);
     }
     statuses[total - 1]
 }

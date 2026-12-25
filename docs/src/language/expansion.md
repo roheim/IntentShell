@@ -22,6 +22,10 @@ environment.
 |---|---|
 | `$?` | exit status of the last command |
 | `$$` | process ID of the shell |
+| `$!` | process ID of the last background job |
+| `$RANDOM` | a new number from 0 to 32767 each time |
+| `$SECONDS` | seconds since the shell started |
+| `$UID`, `$PPID` | the user's and the parent process's ID (not on Windows) |
 | `$#` | number of positional parameters |
 | `$@` | all positional parameters, each as its own word, quoted or not; none at all when there are none |
 | `$*` | all positional parameters joined by single spaces, as one word |

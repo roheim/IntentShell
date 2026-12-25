@@ -39,6 +39,8 @@ pub enum LexError {
     UnclosedList,
     BadList(char),
     BadExpansion(String),
+    /// A redirection of a descriptor other than 0, 1 and 2, such as `3>`.
+    BadDescriptor(String),
 }
 
 impl std::fmt::Display for LexError {
@@ -52,6 +54,10 @@ impl std::fmt::Display for LexError {
             LexError::UnclosedList => write!(f, "unclosed '[' in list"),
             LexError::BadList(c) => write!(f, "unexpected '{c}' in list (quote it)"),
             LexError::BadExpansion(raw) => write!(f, "unsupported expansion '{raw}'"),
+            LexError::BadDescriptor(raw) => write!(
+                f,
+                "'{raw}' is not supported: only descriptors 0, 1 and 2 can be redirected"
+            ),
         }
     }
 }
@@ -196,6 +202,36 @@ pub fn tokenize_at(input: &str) -> Result<Vec<SpannedToken>, (LexError, usize)> 
                 end: byte_offsets[i],
             });
             continue;
+        }
+        // A number right before `<` or `>` names a descriptor.
+        if c.is_ascii_digit() {
+            let mut j = i;
+            while peek(&chars, j).is_some_and(|d| d.is_ascii_digit()) {
+                j += 1;
+            }
+            if let Some(op @ ('<' | '>')) = peek(&chars, j) {
+                let number: String = chars[i..j].iter().collect();
+                match (number.as_str(), op) {
+                    // `1>` is `>` and `0<` is `<`.
+                    ("1", '>') | ("0", '<') => {
+                        i = j;
+                        let (token, width) = match (op, peek(&chars, j + 1)) {
+                            ('<', _) => (Token::Lt, 1),
+                            (_, Some('>')) => (Token::GtGt, 2),
+                            _ => (Token::Gt, 1),
+                        };
+                        i += width;
+                        tokens.push(SpannedToken {
+                            token,
+                            start,
+                            end: byte_offsets[i],
+                        });
+                        continue;
+                    }
+                    ("2", '>') => {}
+                    _ => return Err((LexError::BadDescriptor(format!("{number}{op}")), start)),
+                }
+            }
         }
         if c == '>' {
             if peek(&chars, i + 1) == Some('>') {
@@ -580,7 +616,7 @@ fn parse_braced(inner: &[char], quoted: bool) -> Result<WordPart, LexError> {
             .iter()
             .take_while(|c| c.is_ascii_alphanumeric() || **c == '_')
             .count(),
-        Some('?' | '$' | '#' | '@' | '*') => 1,
+        Some('?' | '$' | '#' | '@' | '*' | '!') => 1,
         _ => 0,
     };
     let param = |name: &[char], op: ParamOp| WordPart::Param {
@@ -799,7 +835,7 @@ fn lex_dollar(chars: &[char], i: &mut usize, quoted: bool) -> Result<Option<Word
     }
 
     // Special vars
-    if matches!(next, '?' | '$' | '#' | '@' | '*') || next.is_ascii_digit() {
+    if matches!(next, '?' | '$' | '#' | '@' | '*' | '!') || next.is_ascii_digit() {
         *i += 2;
         return Ok(Some(WordPart::Var(next.to_string())));
     }

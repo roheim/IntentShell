@@ -20,6 +20,7 @@ use crate::ast::{
 use crate::builtins::{all_builtins, is_builtin};
 use crate::parser::{is_valid_ident, parse_script_to, ParseError};
 use crate::shell::Shell;
+use crate::test_expr::{BINARY, UNARY};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -843,7 +844,6 @@ impl<'a> Walker<'a> {
             self.word(w, at, ctx, None);
         }
         self.redirects(&c.redirects, at, ctx);
-        self.numbered_redirect(c, at);
 
         let Some(first) = c.words.first() else {
             return;
@@ -898,39 +898,6 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// `3>file` and `1>file`: only `2>` is special.
-    fn numbered_redirect(&mut self, c: &SimpleCommand, at: usize) {
-        if c.redirects.is_empty() {
-            return;
-        }
-        let Ok(tokens) = crate::lexer::tokenize(&c.raw) else {
-            return;
-        };
-        use crate::lexer::Token;
-        for pair in tokens.windows(2) {
-            let Token::Word(w) = &pair[0].token else {
-                continue;
-            };
-            let digit = w.is_plain_literal()
-                && w.as_literal()
-                    .is_some_and(|s| s.len() == 1 && s.as_bytes()[0].is_ascii_digit());
-            if digit
-                && pair[0].end == pair[1].start
-                && matches!(
-                    pair[1].token,
-                    Token::Gt | Token::GtGt | Token::Lt | Token::GtAmpTwo
-                )
-            {
-                let n = &c.raw[pair[0].start..pair[0].end];
-                self.error(
-                    at + pair[0].start,
-                    format!("'{n}' is passed to the command: only 2> can have a number"),
-                    "use > for output, < for input and 2> for errors",
-                );
-            }
-        }
-    }
-
     // ---- builtins ------------------------------------------------------------
 
     fn builtin(&mut self, name: &str, args: &[Word], c: &SimpleCommand, at: usize, ctx: Ctx) {
@@ -980,8 +947,8 @@ impl<'a> Walker<'a> {
                 {
                     self.warn(
                         at,
-                        format!("printf only knows %s, and prints '{bad}' as it is"),
-                        if bad == "%%" { "write a single %" } else { "" },
+                        format!("printf does not know '{bad}', and prints it as it is"),
+                        "it knows %s %b %c %d %i %u %o %x %X %e %f and %%",
                     );
                 }
             }
@@ -1029,24 +996,18 @@ impl<'a> Walker<'a> {
                 }
                 continue;
             }
-            let flags = t.strip_prefix(['-', '+']);
             if t == "--" {
-                self.error(at, "'set --' does not change the arguments $1, $2, ...", "");
                 return;
-            } else if flags.is_some_and(|f| f.contains('u') || f.contains('x')) || t == "pipefail" {
-                self.warn(
-                    at,
-                    format!(
-                        "'{t}' has no effect in ish{}",
-                        if t.contains('e') && t != "pipefail" {
-                            ", apart from the e"
-                        } else {
-                            ""
-                        }
-                    ),
-                    "set -e ends the script at the first failure",
-                );
-                return;
+            }
+            if let Some(flags) = t.strip_prefix(['-', '+']) {
+                if let Some(bad) = flags.chars().find(|c| !"euxo".contains(*c)) {
+                    self.warn(
+                        at,
+                        format!("'set' has no option -{bad}"),
+                        "it has -e, -u, -x and -o pipefail",
+                    );
+                    return;
+                }
             }
         }
     }
@@ -1085,10 +1046,8 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// `test` answers "false" to whatever it does not understand.
+    /// `test` fails with status 2 on what it does not understand.
     fn test(&mut self, name: &str, args: &[Word], c: &SimpleCommand, at: usize) {
-        const UNARY: &[&str] = &["-e", "-f", "-d", "-z", "-n", "-s", "-L", "-x"];
-        const BINARY: &[&str] = &["=", "==", "!=", "-eq", "-ne", "-lt", "-le", "-gt", "-ge"];
         let mut args = args;
         for w in args.windows(2) {
             if matches!(literal(&w[0]).as_deref(), Some("-z" | "-n")) {
@@ -1144,14 +1103,23 @@ impl<'a> Walker<'a> {
                 return;
             }
         }
-        let mut always = "false";
+        // `-a` and `-o` join tests of any length.
+        if args.len() > 2
+            && args
+                .iter()
+                .skip(1)
+                .any(|w| matches!(literal(w).as_deref(), Some("-a" | "-o")))
+        {
+            return;
+        }
+        let mut negated = false;
         while args.len() > 2 && literal(&args[0]).as_deref() == Some("!") {
             let compares = literal(&args[1]).is_some_and(|op| BINARY.contains(&op.as_str()));
             if args.len() == 3 && compares {
                 break;
             }
             args = &args[1..];
-            always = if always == "false" { "true" } else { "false" };
+            negated = !negated;
         }
         let t: Vec<Option<String>> = args.iter().map(literal).collect();
         let t: Vec<Option<&str>> = t.iter().map(|t| t.as_deref()).collect();
@@ -1167,40 +1135,29 @@ impl<'a> Walker<'a> {
                         at,
                         format!(
                             "this is always {}: it tests one word that contains '='",
-                            if always == "false" { "true" } else { "false" }
+                            if negated { "false" } else { "true" }
                         ),
                         "put spaces around the =",
                     );
                 }
             }
             ([a, _], [Some(op), _]) if plain(a) && *op != "!" && !UNARY.contains(op) => {
-                if op.starts_with('-') && op.len() > 1 {
-                    let hint = format!("it knows {}", UNARY.join(" "));
-                    self.error(
-                        at,
-                        format!("'test' has no {op}, so this is always {always}"),
-                        &hint,
-                    );
+                let hint = format!("it knows {}", UNARY.join(" "));
+                let message = if op.starts_with('-') && op.len() > 1 {
+                    format!("'test' has no {op}, so this fails")
                 } else {
-                    self.error(
-                        at,
-                        format!("this test is incomplete, so it is always {always}"),
-                        "",
-                    );
-                }
+                    "this test is incomplete, so it fails".to_string()
+                };
+                self.error(at, message, &hint);
             }
             ([_, b], [None, Some(op)]) if plain(b) && BINARY.contains(op) => {
-                self.error(
-                    at,
-                    format!("nothing follows '{op}', so this is always {always}"),
-                    "",
-                );
+                self.error(at, format!("nothing follows '{op}', so this fails"), "");
             }
             ([_, o, _], [_, Some(op), _]) if plain(o) && !BINARY.contains(op) => {
                 let hint = format!("it knows {}", BINARY.join(" "));
                 self.error(
                     at,
-                    format!("'test' cannot compare with '{op}', so this is always {always}"),
+                    format!("'test' cannot compare with '{op}', so this fails"),
                     &hint,
                 );
             }
@@ -1218,8 +1175,8 @@ impl<'a> Walker<'a> {
             _ if args.len() > 3 => {
                 self.error(
                     at,
-                    format!("this test has too many words, so it is always {always}"),
-                    "join two tests with && or ||, and use 'then' or a line break to end a condition",
+                    "this test has too many words, so it fails",
+                    "join two tests with -a, -o, && or ||, and end a condition with 'then' or a line break",
                 );
             }
             _ => {}
@@ -1902,7 +1859,7 @@ fn brace_expansion(s: &str) -> Option<(usize, &str)> {
     (list || range).then(|| (open, &s[open..=close]))
 }
 
-/// The first `printf` conversion that is not `%s`.
+/// The first `printf` conversion that the builtin does not have.
 fn unknown_conversion(format: &str) -> Option<String> {
     let mut rest = format;
     while let Some(i) = rest.find('%') {
@@ -1912,7 +1869,7 @@ fn unknown_conversion(format: &str) -> Option<String> {
             .map(|n| n + 1)?;
         let c = spec[len..].chars().next()?;
         let end = len + c.len_utf8();
-        if "diouxXeEfFgGcbqs%".contains(c) && &spec[..end] != "%s" {
+        if "aAgGq".contains(c) {
             return Some(spec[..end].to_string());
         }
         rest = &spec[end..];

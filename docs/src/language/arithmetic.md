@@ -42,13 +42,13 @@ Comparisons and the logical operators give `1` or `0`.
 
 ## Errors
 
-Division or remainder by zero, and any syntax error, print a message and make
-the expression evaluate to 0:
+Division or remainder by zero, and any syntax error, print a message. The
+command that needed the value does not run and has status 1, so `set -e` ends a
+script there:
 
 ```console
 $ echo $((1 / 0))
 intentshell: arithmetic: division by zero
-0
 ```
 
 ## What is missing

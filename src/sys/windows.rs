@@ -317,3 +317,38 @@ pub fn executable_candidates(dir: &Path, cmd: &str) -> Vec<PathBuf> {
 pub fn cpu_ticks_per_core() -> Option<Vec<[u64; 4]>> {
     None
 }
+
+/// May this process read the file? (`test -r`)
+pub fn can_read(path: &Path) -> bool {
+    fs::metadata(path).is_ok()
+}
+
+/// May this process write the file? (`test -w`)
+pub fn can_write(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|m| !m.permissions().readonly())
+}
+
+pub fn is_fifo(_meta: &Metadata) -> bool {
+    false
+}
+
+pub fn is_socket(_meta: &Metadata) -> bool {
+    false
+}
+
+/// Are these two names for the same file? (`test -ef`)
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// Windows has no numeric user id, so `$UID` and `$PPID` stay unset.
+pub fn user_id() -> Option<u32> {
+    None
+}
+
+pub fn parent_id() -> Option<u32> {
+    None
+}

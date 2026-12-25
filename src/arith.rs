@@ -234,7 +234,7 @@ impl Parser<'_> {
                 self.pos += 1;
             }
             let name_start = self.pos;
-            if self.chars.get(self.pos) == Some(&'?') && c == '$' {
+            if matches!(self.chars.get(self.pos), Some('?' | '!')) && c == '$' {
                 self.pos += 1;
             } else {
                 while self.pos < self.chars.len()
@@ -247,7 +247,11 @@ impl Parser<'_> {
                 return Err(format!("unexpected '{}'", self.chars[start]));
             }
             let name: String = self.chars[name_start..self.pos].iter().collect();
-            let val = self.shell.get_var(&name).unwrap_or_default();
+            let val = match self.shell.get_var(&name) {
+                Some(v) => v,
+                None if self.shell.nounset => return Err(format!("{name}: unbound variable")),
+                None => String::new(),
+            };
             return Ok(val.trim().parse::<i64>().unwrap_or(0));
         }
         Err(format!("unexpected '{c}'"))
