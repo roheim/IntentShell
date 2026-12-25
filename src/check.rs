@@ -1272,13 +1272,7 @@ impl<'a> Walker<'a> {
         self.parts(&w.parts, at, ctx, updates);
     }
 
-    fn parts(
-        &mut self,
-        parts: &[WordPart],
-        at: usize,
-        ctx: Ctx,
-        updates: Option<&str>,
-    ) {
+    fn parts(&mut self, parts: &[WordPart], at: usize, ctx: Ctx, updates: Option<&str>) {
         for p in parts {
             match p {
                 WordPart::Literal(_) | WordPart::SingleQuoted(_) => {}

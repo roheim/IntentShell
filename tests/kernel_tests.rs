@@ -15,7 +15,10 @@ fn module_lists_are_read() {
     let mac = parse_kextstat(
         "   12    3 0xffffff7f80000000 0x2000     0x2000     com.apple.kpi.bsd (22.1.0) 1A <7>\n",
     );
-    assert_eq!((mac[0].name.as_str(), mac[0].size), ("com.apple.kpi.bsd", 8192));
+    assert_eq!(
+        (mac[0].name.as_str(), mac[0].size),
+        ("com.apple.kpi.bsd", 8192)
+    );
     let win = parse_driverquery("\"ACPI\",\"ACPI Driver\",\"Kernel\",\"\"\n");
     assert_eq!(win[0].name, "ACPI");
 }

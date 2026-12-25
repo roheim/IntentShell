@@ -86,7 +86,10 @@ fn info(json: bool) -> Result<(), String> {
     } else if cfg!(target_os = "macos") {
         let read = |name: &str| output("sysctl", &["-n", name]).ok();
         add("build", read("kern.version").map(|t| t.trim().to_string()));
-        add("command_line", read("kern.bootargs").map(|t| t.trim().to_string()));
+        add(
+            "command_line",
+            read("kern.bootargs").map(|t| t.trim().to_string()),
+        );
     }
     let mut table = Table::new(vec!["Fact", "Value"]);
     for (name, value) in facts {
@@ -187,7 +190,9 @@ pub fn param_path(root: &Path, name: &str) -> Result<PathBuf, String> {
     {
         return Err(format!("'{name}' is not a setting name"));
     }
-    Ok(parts.iter().fold(root.to_path_buf(), |p, part| p.join(part)))
+    Ok(parts
+        .iter()
+        .fold(root.to_path_buf(), |p, part| p.join(part)))
 }
 
 /// The settings below `dir` that can be read, as `(name, value)`.

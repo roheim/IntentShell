@@ -460,7 +460,11 @@ impl SnapshotStore {
             }
         }
         let now = std::time::SystemTime::now();
-        for dir in fs::read_dir(&self.blobs_dir).into_iter().flatten().flatten() {
+        for dir in fs::read_dir(&self.blobs_dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
             for blob in fs::read_dir(dir.path()).into_iter().flatten().flatten() {
                 if used.contains(blob.file_name().to_string_lossy().as_ref()) {
                     continue;

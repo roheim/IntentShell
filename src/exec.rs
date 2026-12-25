@@ -1,5 +1,5 @@
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Write, IsTerminal};
+use std::io::{self, IsTerminal, Read, Write};
 use std::process::{Command as Process, Stdio};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
@@ -12,9 +12,9 @@ use crate::builtins::{is_builtin, run_builtin};
 use crate::expand::{expand_pattern, expand_value, expand_word_single, expand_words, Value};
 use crate::intent::{handle_intent_interactive, looks_like_natural_language};
 use crate::ioctx::{self, Dest, ErrSink, Handover, Scope, Sink, Source};
+use crate::jobs::{self, Member};
 use crate::parser::parse_script;
 use crate::pattern::Pattern;
-use crate::jobs::{self, Member};
 use crate::shell::{FunctionDef, LoopSignal, Shell};
 use crate::snapshot::{extract_mutated_paths, TxKind, OVER_LIMIT};
 use crate::sys;
@@ -596,11 +596,7 @@ fn run_command(
         shell.expand_failed = false;
         let status = with_redirects(redirs, || run_builtin(shell, bin, &args[1..]));
         // It tried to change a readonly variable.
-        return if expansion_failed(shell) {
-            1
-        } else {
-            status
-        };
+        return if expansion_failed(shell) { 1 } else { status };
     }
 
     // Command provided by a native (binary) module
@@ -614,7 +610,10 @@ fn run_command(
         if bin == "kill" {
             let pids = job_pids(shell, args);
             let status = with_redirects(redirs, || exec_external(shell, &pids, assigns, &[], raw));
-            if !args.iter().any(|a| matches!(a.as_str(), "-STOP" | "-TSTP" | "-CONT" | "-0")) {
+            if !args
+                .iter()
+                .any(|a| matches!(a.as_str(), "-STOP" | "-TSTP" | "-CONT" | "-0"))
+            {
                 wake_killed_jobs(shell, args);
             }
             return status;
@@ -719,10 +718,11 @@ fn exec_replace(
         if shell.subshell_depth > 0 || buffered {
             return run_here(args, assigns);
         }
-        let result = external_command(args, assigns, &[], sys::Place::Here).and_then(|(command, _)| {
-            ioctx::flush();
-            sys::replace_process(command)
-        });
+        let result =
+            external_command(args, assigns, &[], sys::Place::Here).and_then(|(command, _)| {
+                ioctx::flush();
+                sys::replace_process(command)
+            });
         match result {
             Ok(()) => 0,
             Err(e) => {
@@ -1289,14 +1289,16 @@ fn exec_background(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
         return 1;
     }
     let mut started = None;
-    let status = with_redirects(&redirs, || match spawn_external(&args, &assigns, &[], sys::Place::Background) {
-        Ok(run) => {
-            started = Some(run.child);
-            0
-        }
-        Err(e) => {
-            errln!("{} {}: {e}", paint("intentshell:", RED), args[0]);
-            126
+    let status = with_redirects(&redirs, || {
+        match spawn_external(&args, &assigns, &[], sys::Place::Background) {
+            Ok(run) => {
+                started = Some(run.child);
+                0
+            }
+            Err(e) => {
+                errln!("{} {}: {e}", paint("intentshell:", RED), args[0]);
+                126
+            }
         }
     });
     if let Some(child) = started {
@@ -1319,12 +1321,13 @@ fn run_in_background(shell: &mut Shell, stmt: &Statement) -> i32 {
             list.first.negated,
         ) {
             let name = cmd.words.first().and_then(|w| w.as_literal());
-            let shells_own = name.as_deref().is_some_and(|n| {
-                shell.functions.contains_key(n) || shell.aliases.contains_key(n)
-            });
+            let shells_own = name
+                .as_deref()
+                .is_some_and(|n| shell.functions.contains_key(n) || shell.aliases.contains_key(n));
             // Windows cannot copy the shell, so builtins there are looked up
             // as programs.
-            let in_shell = shells_own || (!cfg!(windows) && name.as_deref().map_or(true, is_builtin));
+            let in_shell =
+                shells_own || (!cfg!(windows) && name.as_deref().map_or(true, is_builtin));
             if !in_shell {
                 return exec_background(shell, cmd);
             }
@@ -1609,7 +1612,12 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[Command]) -> i32 {
         }
     }
     if shell.pipefail {
-        return statuses.iter().rev().copied().find(|s| *s != 0).unwrap_or(0);
+        return statuses
+            .iter()
+            .rev()
+            .copied()
+            .find(|s| *s != 0)
+            .unwrap_or(0);
     }
     statuses[total - 1]
 }

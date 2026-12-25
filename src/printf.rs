@@ -3,7 +3,11 @@
 
 /// The formatted text and the first problem found, if any. As in `sh`, the
 /// format is used again until every argument has been printed.
-pub fn format(fmt: &str, args: &[String], unescape: fn(&str) -> String) -> (String, Option<String>) {
+pub fn format(
+    fmt: &str,
+    args: &[String],
+    unescape: fn(&str) -> String,
+) -> (String, Option<String>) {
     let fmt: Vec<char> = unescape(fmt).chars().collect();
     let mut out = String::new();
     let mut problem = None;
@@ -41,7 +45,10 @@ pub fn format(fmt: &str, args: &[String], unescape: fn(&str) -> String) -> (Stri
                     *i += 1;
                     return Some(next().and_then(|a| a.parse().ok()).unwrap_or(0));
                 }
-                let digits: String = fmt[*i..].iter().take_while(|c| c.is_ascii_digit()).collect();
+                let digits: String = fmt[*i..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect();
                 *i += digits.len();
                 digits.parse().ok()
             };
@@ -64,7 +71,10 @@ pub fn format(fmt: &str, args: &[String], unescape: fn(&str) -> String) -> (Stri
             }
             if !"sbcdiuoxXeEfF".contains(conv) {
                 problem.get_or_insert_with(|| {
-                    format!("unsupported conversion '{}'", String::from_iter(&fmt[start..i]))
+                    format!(
+                        "unsupported conversion '{}'",
+                        String::from_iter(&fmt[start..i])
+                    )
                 });
                 out.extend(&fmt[start..i]);
                 continue;

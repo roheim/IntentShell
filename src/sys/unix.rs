@@ -8,8 +8,8 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
 
 use libc::c_int;
-use std::process::{Command, ExitStatus, Stdio, Child};
-use std::sync::atomic::{AtomicBool, Ordering, AtomicI32};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 // ---- pipes and standard streams ---------------------------------------------
 
@@ -582,7 +582,7 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 /// The user and parent process ids behind `$UID` and `$PPID`.
-pub fn user_id() -> Option<u32> {
+pub fn process_owner() -> Option<u32> {
     // SAFETY: getuid has no preconditions and cannot fail.
     Some(unsafe { libc::getuid() })
 }
