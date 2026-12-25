@@ -57,3 +57,23 @@ path = "modules/ssh/main.rs"
 [[bin]]
 name = "ish-module-kubernetes"
 path = "modules/kubernetes/main.rs"
+
+[[bin]]
+name = "ish-module-packages"
+path = "modules/packages/main.rs"
+
+[[bin]]
+name = "ish-module-schedule"
+path = "modules/schedule/main.rs"
+
+[[bin]]
+name = "ish-module-disk"
+path = "modules/disk/main.rs"
+
+[[bin]]
+name = "ish-module-certfw"
+path = "modules/certfw/main.rs"
+
+[[bin]]
+name = "ish-module-terraform"
+path = "modules/terraform/main.rs"

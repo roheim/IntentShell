@@ -26,7 +26,13 @@ pub fn read(d: &[u8]) -> Option<(Tlv<'_>, &[u8])> {
     if d.len() < end {
         return None;
     }
-    Some((Tlv { tag, body: &d[hdr..end] }, &d[end..]))
+    Some((
+        Tlv {
+            tag,
+            body: &d[hdr..end],
+        },
+        &d[end..],
+    ))
 }
 
 fn children(d: &[u8]) -> Vec<Tlv<'_>> {
@@ -129,7 +135,9 @@ pub fn parse_cert(der: &[u8]) -> Option<Cert> {
         sans: vec![],
     };
     for ext in items.iter().skip(6).filter(|t| t.tag == 0xa3) {
-        let Some((seq, _)) = read(ext.body) else { continue };
+        let Some((seq, _)) = read(ext.body) else {
+            continue;
+        };
         for e in children(seq.body) {
             let k = children(e.body);
             // SEQ { oid, [critical], OCTET STRING }
@@ -206,11 +214,23 @@ mod tests {
 
     #[test]
     fn times() {
-        let t = Tlv { tag: 0x17, body: b"270102124300Z" };
-        assert_eq!(parse_time(&t), Some(days_from_civil(2027, 1, 2) * 86400 + 12 * 3600 + 43 * 60));
-        let g = Tlv { tag: 0x18, body: b"20500101000000Z" };
+        let t = Tlv {
+            tag: 0x17,
+            body: b"270102124300Z",
+        };
+        assert_eq!(
+            parse_time(&t),
+            Some(days_from_civil(2027, 1, 2) * 86400 + 12 * 3600 + 43 * 60)
+        );
+        let g = Tlv {
+            tag: 0x18,
+            body: b"20500101000000Z",
+        };
         assert_eq!(parse_time(&g), Some(days_from_civil(2050, 1, 1) * 86400));
-        let old = Tlv { tag: 0x17, body: b"990101000000Z" };
+        let old = Tlv {
+            tag: 0x17,
+            body: b"990101000000Z",
+        };
         assert_eq!(parse_time(&old), Some(days_from_civil(1999, 1, 1) * 86400));
     }
 

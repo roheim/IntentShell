@@ -39,6 +39,11 @@
   - [The Docker and Podman module](docker.md)
   - [The Kubernetes module](kubernetes.md)
   - [The ssh module](ssh.md)
+  - [The packages module](packages.md)
+  - [The schedule module](schedule.md)
+  - [The disk module](disk.md)
+  - [The certificates and firewall module](certfw.md)
+  - [The terraform module](terraform.md)
 - [Differences from POSIX sh](limitations.md)
 
 # Safety, intent and AI

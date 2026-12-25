@@ -103,13 +103,15 @@ More: [structured tables](docs/src/tables.md),
 
 ## Modules
 
-Modules add commands. Fourteen come with the project, each in its own
+Modules add commands. Nineteen come with the project, each in its own
 `ish-module-NAME` package, and none loads until you run `module enable NAME`.
 
 | Module | Command | What it does |
 |---|---|---|
 | [`apache`](docs/src/apache.md) | `apache` | Apache HTTPD service, virtual hosts, certificates, logs, health |
 | [`backup`](docs/src/backup.md) | `backup` | Scheduled file and database backups, with restore tests |
+| [`certfw`](docs/src/certfw.md) | `cert`, `fw` | Certificate expiry warnings, open ports, ufw and firewalld rules |
+| [`disk`](docs/src/disk.md) | `space` | Find what fills a drive; clean caches and old build output |
 | [`docker`](docs/src/docker.md) | `dk` | Docker and Podman containers, logs, shells, cleanup |
 | [`git`](docs/src/git.md) | `gx` | Checked commits, sync, undo, cleanup, releases, worktrees |
 | [`kubernetes`](docs/src/kubernetes.md) | `kube` | Kubernetes pods, logs, restart reasons, rolling restarts |
@@ -118,10 +120,13 @@ Modules add commands. Fourteen come with the project, each in its own
 | [`mysql`](docs/src/mysql.md) | `mydb` | The same for MySQL and MariaDB |
 | [`netdiag`](docs/src/netdiag.md) | `netdiag` | DNS, open ports, TLS certificate expiry |
 | [`nginx`](docs/src/nginx.md) | `ngx` | NGINX service, domains, certificates, logs, security audit |
+| [`packages`](docs/src/packages.md) | `pkg` | Search, install, upgrade and remove packages on apt, dnf, pacman and Homebrew |
 | [`postgres`](docs/src/postgres.md) | `pgdb` | PostgreSQL service, health, performance, roles, backups |
 | [`redis`](docs/src/redis.md) | `redis` | Redis and Valkey service, memory, clients, slow log |
+| [`schedule`](docs/src/schedule.md) | `sched` | Cron jobs and systemd timers: list, add, explain, check |
 | [`services`](docs/src/services.md) | `svc` | systemd and launchd services: failures, logs, restarts |
 | [`ssh`](docs/src/ssh.md) | `sshx` | SSH hosts, keys and saved tunnels |
+| [`terraform`](docs/src/terraform.md) | `tf` | Terraform and OpenTofu: short plans, confirmed applies, drift |
 
 Write your own as an `ish` script or a native program; `module new NAME`
 creates a starter. More: [modules](docs/src/modules.md),

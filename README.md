@@ -74,6 +74,11 @@ For a shorter overview with links to every guide, see [FEATURES.md](FEATURES.md)
   - `modules/postgres/` (command `pgdb`) and `modules/mysql/` (command `mydb`, MySQL and MariaDB) are native Rust modules, each its own package: service control, `health`, `perf`, `queries`/`locks`/`kill`, `replication`, `sizes`, `indexes`, `users`, `config set` (checked and rolled back), `logs`, `backup`/`restore`. Reads run read-only, passwords never reach a command line, `--json` and `--dry-run` work throughout. See [docs/src/postgres.md](docs/src/postgres.md) and [docs/src/mysql.md](docs/src/mysql.md).
   - `modules/docker/` is a native (Rust) module for Docker and Podman (command `dk`): `dk ps|images|stats`, `dk logs` with `--grep`/`--errors`, `dk sh`, lifecycle, and `dk clean` (a dry run until `--yes`). See [docs/src/docker.md](docs/src/docker.md).
   - `modules/kubernetes/` is a native (Rust) module for Kubernetes on top of `kubectl` (command `kube`): `kube pods [--bad]`, `kube restarts` (which containers restarted and why), `kube logs` by partial pod name or `deploy/NAME` with `--grep`/`--errors`, and `kube restart NAME` (rolling restart; `--dry-run`, `--wait`). See [docs/src/kubernetes.md](docs/src/kubernetes.md).
+  - `modules/packages/` (command `pkg`) searches, installs, upgrades and removes packages the same way on apt, dnf, pacman and Homebrew, and shows what it will do before it asks. See [docs/src/packages.md](docs/src/packages.md).
+  - `modules/schedule/` (command `sched`) lists, adds and checks cron jobs and systemd timers, and says a schedule in words with its next runs. See [docs/src/schedule.md](docs/src/schedule.md).
+  - `modules/disk/` (command `space`) finds what fills a drive and cleans up caches and old build output, only after listing them. See [docs/src/disk.md](docs/src/disk.md).
+  - `modules/certfw/` (commands `cert` and `fw`) warns about certificates that expire soon, shows which ports the network can reach, and opens or closes one with ufw or firewalld. See [docs/src/certfw.md](docs/src/certfw.md).
+  - `modules/terraform/` (command `tf`) sums up Terraform and OpenTofu plans and applies exactly the plan it showed, after asking; deleting needs the workspace name typed in. See [docs/src/terraform.md](docs/src/terraform.md).
   - Hooks let modules react to the core: `hook add chdir my_fn` (events: `startup`, `prompt`, `preexec`, `postexec`, `chdir`, `exit`).
   - `info` reads system facts (`os`, `cpu`, `memory`, `load`, `uptime`, `procs`, `disk`, and `disks` for every mount, `cpuperf` for per-core and total CPU use, `diskio` for throughput, IOPS and latency, `network`, `thermal`, `battery`, `services`, `updates`, `logins`, `containers`, `gpu`) as a table, `--json`, or one bare value (`info memory.used_pct`); modules add providers with `info register`.
 
@@ -198,7 +203,7 @@ Built in an `archlinux` container with `makepkg`; installs the man pages and reg
 
 ### Install a module package
 
-Each of the fourteen modules (`apache`, `backup`, `docker`, `git`, `kubernetes`, `math`, `mongodb`, `mysql`, `netdiag`, `nginx`, `postgres`, `redis`, `services`, `ssh`) is packaged separately as `ish-module-<name>`, so you only install the ones you want:
+Each of the nineteen modules (`apache`, `backup`, `certfw`, `disk`, `docker`, `git`, `kubernetes`, `math`, `mongodb`, `mysql`, `netdiag`, `nginx`, `packages`, `postgres`, `redis`, `schedule`, `services`, `ssh`, `terraform`) is packaged separately as `ish-module-<name>`, so you only install the ones you want:
 
 ```bash
 ./build.sh modules                    # deb, rpm, arch and macOS packages for every module -> dist/modules/
