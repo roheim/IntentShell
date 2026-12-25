@@ -268,6 +268,16 @@ pub fn owned_by_me(_path: &Path) -> bool {
     true
 }
 
+/// What to open for the target of a redirection. Scripts write `/dev/null`,
+/// which is called `NUL` here.
+pub fn device_path(target: &str) -> &str {
+    if target == "/dev/null" {
+        "NUL"
+    } else {
+        target
+    }
+}
+
 pub fn user_name() -> String {
     std::env::var("USERNAME").unwrap_or_else(|_| "unknown".to_string())
 }

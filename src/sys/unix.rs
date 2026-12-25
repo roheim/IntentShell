@@ -765,6 +765,11 @@ pub fn owned_by_me(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.uid() == me)
 }
 
+/// What to open for the target of a redirection: here, the name itself.
+pub fn device_path(target: &str) -> &str {
+    target
+}
+
 /// Login name of the user this process runs as (the uid if it has none).
 pub fn user_name() -> String {
     // SAFETY: getpwuid returns null or a pointer to a static record, whose

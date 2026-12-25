@@ -945,10 +945,11 @@ fn let_and_mapfile() {
 
 #[test]
 fn the_directory_stack() {
-    let script = "mkdir a b; cd a; pushd ../b > /dev/null; echo ${PWD##*/}
-        pushd > /dev/null; echo ${PWD##*/}; dirs -v | wc -l | tr -d ' '
-        pushd +1 > /dev/null; echo ${PWD##*/}; popd > /dev/null; echo ${PWD##*/}
-        cd -P ..; cd -- b; echo ${PWD##*/}; popd";
+    let script = "mkdir a b; echo a > a/name; echo b > b/name; cd a
+        pushd ../b > /dev/null; cat name
+        pushd > /dev/null; cat name; dirs -v | wc -l | tr -d ' '
+        pushd +1 > /dev/null; cat name; popd > /dev/null; cat name
+        cd -P ..; cd -- b; cat name; popd";
     let (out, err, status) = run(script);
     assert_eq!((out.as_str(), status), ("b\na\n2\nb\na\nb\n", 1));
     assert!(err.contains("stack is empty"), "{err}");
@@ -1004,4 +1005,11 @@ fn hash_times_and_suspend() {
     assert_eq!(run("hash no-such-program").2, 1);
     assert_eq!(stdout("times").lines().count(), 2);
     assert_eq!(run("suspend").2, 1);
+}
+
+#[test]
+fn dev_null_is_there_on_every_platform() {
+    let script = "echo a > /dev/null; echo b >> /dev/null; echo c &> /dev/null
+        read x < /dev/null; echo $?; sh -c 'echo d; echo e >&2' > /dev/null 2>&1; echo $?";
+    assert_eq!(run(script), ("1\n0\n".into(), String::new(), 0));
 }

@@ -1341,15 +1341,16 @@ fn written_files(redirs: &[Redir]) -> Vec<String> {
         })
         .map(|(_, target)| target.clone())
         // A pipe of `>(command)` is not a file to save.
-        .filter(|target| !target.starts_with("/dev/fd/"))
+        .filter(|target| !target.starts_with("/dev/fd/") && target != "/dev/null")
         .collect()
 }
 
 fn open_for_write(target: &str, append: bool) -> Result<File, String> {
+    let path = sys::device_path(target);
     if append {
-        OpenOptions::new().create(true).append(true).open(target)
+        OpenOptions::new().create(true).append(true).open(path)
     } else {
-        File::create(target)
+        File::create(path)
     }
     .map_err(|e| format!("{target}: {e}"))
 }
@@ -1388,7 +1389,8 @@ fn enter_redirects(redirs: &[Redir]) -> Result<Scope, String> {
             RedirectKind::StdoutTrunc => out = Some(Sink::File(open_for_write(target, false)?)),
             RedirectKind::StdoutAppend => out = Some(Sink::File(open_for_write(target, true)?)),
             RedirectKind::Stdin => {
-                let f = File::open(target).map_err(|e| format!("{target}: {e}"))?;
+                let f =
+                    File::open(sys::device_path(target)).map_err(|e| format!("{target}: {e}"))?;
                 stdin = Some(Source::File(f));
             }
             RedirectKind::HereDoc | RedirectKind::HereString => {
