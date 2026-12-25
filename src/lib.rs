@@ -40,6 +40,7 @@ pub mod snapshot;
 pub mod sys;
 pub mod test_expr;
 pub mod sysextra;
+pub mod subshell;
 pub mod sysinfo;
 pub mod sysperf;
 pub mod table;

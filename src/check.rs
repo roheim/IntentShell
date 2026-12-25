@@ -528,29 +528,25 @@ impl<'a> Walker<'a> {
             } else {
                 "a file name goes after > and <"
             }
-        } else if message == "expected command" {
-            if let Some(inside) = after.strip_prefix('(') {
-                if last_word.ends_with('=') {
-                    message = "a list is written with brackets, not parentheses".into();
-                    "write NAME=[a b c]"
-                } else if inside.trim_start().starts_with(')') && !last_word.is_empty() {
-                    message = "a function is not defined with ()".into();
-                    "write fn NAME(a, b) ... end"
-                } else {
-                    message = "'(' cannot start a command".into();
-                    "subshells are not supported; quote ( and ) to use them as text"
-                }
+        } else if message == "unexpected '('" {
+            if last_word.ends_with('=') {
+                message = "a list is written with brackets, not parentheses".into();
+                "write NAME=[a b c]"
+            } else if after[1..].trim_start().starts_with(')') {
+                message = "a function is not defined with ()".into();
+                "write fn NAME(a, b) ... end"
             } else {
-                message = match after.chars().next() {
-                    Some('\n') | None => "a command is missing here".into(),
-                    Some(_) => {
-                        let word: String =
-                            after.chars().take_while(|c| !c.is_whitespace()).collect();
-                        format!("a command is missing before '{word}'")
-                    }
-                };
-                ""
+                "quote ( and ) to use them as text"
             }
+        } else if message == "expected command" {
+            message = match after.chars().next() {
+                Some('\n') | None => "a command is missing here".into(),
+                Some(_) => {
+                    let word: String = after.chars().take_while(|c| !c.is_whitespace()).collect();
+                    format!("a command is missing before '{word}'")
+                }
+            };
+            ""
         } else if message.contains("to close") {
             let block = message.rsplit('\'').nth(1).unwrap_or("").to_string();
             message = format!("this '{block}' is never closed with 'end'");
@@ -712,6 +708,7 @@ impl<'a> Walker<'a> {
                     self.status_number("return", w, at);
                 }
             }
+            StmtKind::Group(body) | StmtKind::Subshell(body) => self.body(body, ctx),
             StmtKind::Break | StmtKind::Continue => {
                 if !ctx.in_loop {
                     let word = if matches!(kind, StmtKind::Break) {
@@ -1931,7 +1928,7 @@ fn foreign_word(c: &Call) -> Option<(String, String)> {
         ));
     }
     match name {
-        "end" | "fi" | "done" => Some((
+        "end" | "fi" | "done" | "}" => Some((
             format!("'{name}' closes a block, but none is open here"),
             "remove it, or look for an 'end' too many above".into(),
         )),
@@ -1943,7 +1940,6 @@ fn foreign_word(c: &Call) -> Option<(String, String)> {
         "[[" => unsupported("use test or [ ]"),
         "until" => unsupported("use while ! ..."),
         "function" => unsupported("write fn NAME(a, b) ... end"),
-        "{" | "}" => unsupported("blocks end with 'end'"),
         "local" | "declare" | "typeset" => {
             unsupported("variables set in a function are local already")
         }

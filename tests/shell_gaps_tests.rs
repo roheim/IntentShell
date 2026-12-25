@@ -160,3 +160,67 @@ fn kill_takes_a_job_number() {
     let out = stdout("sleep 30 & kill %1; wait %1; echo $?");
     assert!(out.ends_with("143\n"), "{out}");
 }
+
+// ---- $( ), ( ) and { } ----------------------------------------------------
+
+#[test]
+fn command_substitution_changes_nothing_outside() {
+    let d = dir();
+    std::fs::create_dir(d.join("sub")).unwrap();
+    let script = "x=1; fn f() echo old end
+y=$(x=2; cd sub; export GAPS_VAR=1; alias hi='echo hi'; fn f() echo new end; set -u; set -- a; echo k)
+echo $x $y $# [$GAPS_VAR]; f; echo $nope.
+test -d sub && echo same-dir";
+    assert_eq!(run_in(&d, script).0, "1 k 0 []\nold\n.\nsame-dir\n");
+}
+
+#[test]
+fn subshell_keeps_its_changes_and_its_exit() {
+    let d = dir();
+    std::fs::create_dir(d.join("sub")).unwrap();
+    let script = "x=1; (x=2; cd sub; echo $x; exit 3); echo $? $x; test -d sub && echo back
+(echo a; echo b) | sort -r
+(echo to-file) > f; cat f
+( (echo nested) )";
+    assert_eq!(
+        run_in(&d, script).0,
+        "2\n3 1\nback\nb\na\nto-file\nnested\n"
+    );
+}
+
+#[test]
+fn group_runs_in_the_shell() {
+    let d = dir();
+    let script = "{ x=2; echo a; echo b; } > f; echo $x; cat f
+{ echo }; echo {}; }
+false || { echo fallback; }";
+    assert_eq!(run_in(&d, script).0, "2\na\nb\n}\n{}\nfallback\n");
+}
+
+#[test]
+fn set_e_and_try_see_a_failed_subshell() {
+    assert_eq!(run("set -e; (false; echo inside); echo after"), (String::new(), String::new(), 1));
+    assert_eq!(
+        stdout("set -e; (false; echo inside) || echo caught"),
+        "inside\n"
+    );
+    assert_eq!(
+        stdout("try (false; echo no) catch echo caught end"),
+        "caught\n"
+    );
+}
+
+#[test]
+fn stray_parentheses_are_errors() {
+    for script in ["echo a )", "x=(a b)", "((i++))", "( )", "(echo a"] {
+        assert_eq!(run(script).2, 2, "{script}");
+    }
+}
+
+#[test]
+fn risk_rating_looks_inside_parentheses_and_braces() {
+    use intentshell::risk::{assess_command, RiskLevel};
+    for line in ["(sudo ls)", "{ sudo ls; }", "( (sudo ls) )"] {
+        assert_eq!(assess_command(line).level, RiskLevel::Dangerous, "{line}");
+    }
+}

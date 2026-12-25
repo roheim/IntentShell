@@ -19,7 +19,14 @@ impl std::fmt::Display for ParseError {
 }
 
 pub fn parse_script(input: &str) -> Result<Script, ParseError> {
-    parse_script_to(input).map(|(script, _)| script)
+    let (script, end) = parse_script_to(input)?;
+    if end < input.len() {
+        return Err(ParseError {
+            message: "unexpected ')'".to_string(),
+            at: end,
+        });
+    }
+    Ok(script)
 }
 
 /// Like [`parse_script`], plus the byte offset where parsing stopped: a `)`
@@ -142,6 +149,12 @@ impl<'a> Parser<'a> {
                     // Already consumed in parse_statement
                 }
                 None => break,
+                Some(Token::LParen) => {
+                    return Err(ParseError {
+                        message: "unexpected '('".to_string(),
+                        at: self.offset(),
+                    });
+                }
                 Some(Token::Word(w)) if w.is_plain_literal() => {
                     if let Some(s) = w.as_literal() {
                         if stop_keywords.contains(&s.as_str()) {
@@ -166,9 +179,12 @@ impl<'a> Parser<'a> {
             let pipe = &mut list.first;
             let lone = list.rest.is_empty() && !pipe.negated && pipe.commands.len() == 1;
             match pipe.commands.pop() {
+                // A subshell stays a list, so that its failure is noticed.
                 Some(Command::Block {
                     kind, redirects, ..
-                }) if lone && redirects.is_empty() => *kind,
+                }) if lone && redirects.is_empty() && !matches!(*kind, StmtKind::Subshell(_)) => {
+                    *kind
+                }
                 Some(last) => {
                     pipe.commands.push(last);
                     StmtKind::List(list)
@@ -187,6 +203,43 @@ impl<'a> Parser<'a> {
             background,
             start,
         })
+    }
+
+    fn parse_subshell(&mut self) -> Result<StmtKind, ParseError> {
+        let opener = self.offset();
+        let error = |message: &str| {
+            Err(ParseError {
+                message: message.to_string(),
+                at: opener,
+            })
+        };
+        self.next_tok(); // consume '('
+        if matches!(self.peek(), Some(Token::LParen)) && self.offset() == opener + 1 {
+            return error("'((' is not supported; use $(( )) for arithmetic, or test");
+        }
+        let body = self.parse_statements(&[])?;
+        if !matches!(self.peek(), Some(Token::RParen)) {
+            return error("expected ')' to close '('");
+        }
+        self.next_tok();
+        if body.is_empty() {
+            return error("expected command");
+        }
+        Ok(StmtKind::Subshell(body))
+    }
+
+    fn parse_group(&mut self) -> Result<StmtKind, ParseError> {
+        let opener = self.offset();
+        self.next_tok(); // consume '{'
+        let body = self.parse_statements(&["}"])?;
+        if self.peek_word().as_deref() != Some("}") {
+            return Err(ParseError {
+                message: "expected '}' to close '{'".to_string(),
+                at: opener,
+            });
+        }
+        self.next_tok();
+        Ok(StmtKind::Group(body))
     }
 
     fn parse_if(&mut self) -> Result<StmtKind, ParseError> {
@@ -537,6 +590,8 @@ impl<'a> Parser<'a> {
     fn parse_command(&mut self) -> Result<Command, ParseError> {
         let start = self.tokens.get(self.pos).map(|t| t.start).unwrap_or(0);
         let kind = match self.peek_word().as_deref() {
+            _ if matches!(self.peek(), Some(Token::LParen)) => self.parse_subshell()?,
+            Some("{") => self.parse_group()?,
             Some("if") => self.parse_if()?,
             Some("for") => self.parse_for()?,
             Some("while") => self.parse_while()?,
@@ -651,7 +706,8 @@ impl<'a> Parser<'a> {
                     // Stop at active block keyword terminators (e.g. then, else, end, do, done, fi)
                     if w.is_plain_literal() {
                         if let Some(s) = w.as_literal() {
-                            if self.is_active_stop(&s) {
+                            // `}` closes a group only where a command would.
+                            if self.is_active_stop(&s) && (s != "}" || words.is_empty()) {
                                 break;
                             }
                         }

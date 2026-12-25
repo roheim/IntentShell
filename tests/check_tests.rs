@@ -52,7 +52,7 @@ const MISTAKES: &[(&str, usize, usize, &str)] = &[
     // Habits from other shells.
     ("x=(a b)", 1, 3, "brackets, not parentheses"),
     ("foo() { echo; }", 1, 4, "not defined with ()"),
-    ("(cd /)", 1, 1, "cannot start a command"),
+    ("((i++))", 1, 1, "is not supported"),
     ("cat <<EOF\nhi\nEOF", 1, 5, "here-documents"),
     ("[[ a = a ]]", 1, 1, "'[[' is not supported"),
     ("fn f()\n  local x\nend", 2, 3, "'local' is not supported"),

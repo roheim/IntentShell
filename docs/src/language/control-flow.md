@@ -106,6 +106,19 @@ end
 # prints 1 and 3
 ```
 
+## Groups and subshells
+
+`{ a; b; }` runs commands as one, to redirect or pipe them together. Put a `;`
+or a new line before the `}`. `( a; b )` does the same, and then undoes what the
+commands changed in the shell: variables, the environment, aliases, functions,
+options and the directory. `exit` in it ends only the subshell. `$(...)` keeps
+its changes to itself in the same way.
+
+```ish
+{ date; echo done; } >> log.txt
+(cd build && make)          # the shell stays where it was
+```
+
 ## try and set -e
 
 A script normally goes on after a command fails. `try` stops at the first

@@ -14,6 +14,7 @@ tell a deliberate design choice from a gap. Everything here is true of version
 | Arrays | `a=(x y)`, `"${a[@]}"` | [lists](language/expansion.md#lists): `a=[x y]`, `$a` |
 | Functions | `name() { ... }` | `fn name(a, b) ... end`, with named parameters |
 | Word splitting | unquoted `$var` splits on whitespace | never; a variable is always one word (`$@` is one per argument, quoted or not, and a list one per item) |
+| Subshells | a separate process | `( ... )` and `$(...)` run in the shell, which puts its state back afterwards; `$$` is the same inside |
 | Pipelines | each stage in a subshell | builtins, functions and blocks run in the shell itself, so the last stage can set variables |
 | Function variables | global unless declared `local` | every change inside a function is discarded on return |
 | `then` / `do` | required | optional |
@@ -26,7 +27,7 @@ These produce a parse error or "command not found", or are treated as plain
 text. [`ish check`](language/scripts.md#checking-a-script) finds most of them in a
 script:
 
-- `until`, subshells `( ... )`, brace groups `{ ...; }`, `[[ ... ]]`
+- `until`, `[[ ... ]]`, `((...))`
 - here-documents (`<<`) and here-strings (`<<<`)
 - backquote command substitution (`` `cmd` ``), brace expansion (`{a,b}`),
   `~user`, process substitution

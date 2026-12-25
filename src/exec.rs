@@ -64,10 +64,15 @@ pub fn capture_command(shell: &mut Shell, input: &str) -> (String, i32) {
     // The caller sees the status, so a `try` or `set -e` out here does not end
     // the commands in there. Nor does a `set -e` in there reach out here.
     let failed = std::mem::take(&mut shell.expand_failed);
-    let outer = (shell.unchecked, shell.try_depth, shell.errexit);
-    (shell.unchecked, shell.try_depth, shell.errexit) = (0, 0, false);
-    let status = contained(shell, |sh| eval_script(sh, input));
-    (shell.unchecked, shell.try_depth, shell.errexit) = outer;
+    // The caller sees the status, so a `try` or `set -e` out here does not end
+    // the commands in there.
+    let outer = (shell.unchecked, shell.try_depth);
+    (shell.unchecked, shell.try_depth) = (0, 0);
+    let status = crate::subshell::isolated(shell, |shell| {
+        shell.errexit = false;
+        contained(shell, |sh| eval_script(sh, input))
+    });
+    (shell.unchecked, shell.try_depth) = outer;
     shell.expand_failed = failed;
     shell.config.interactive = prev_interactive;
     let text = String::from_utf8_lossy(&scope.finish()).into_owned();
@@ -256,6 +261,8 @@ fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
             shell.return_signal = Some(code);
             code
         }
+        StmtKind::Group(body) => exec_block(shell, body),
+        StmtKind::Subshell(body) => exec_subshell(shell, body),
         StmtKind::Break => {
             shell.loop_signal = Some(LoopSignal::Break);
             0
@@ -265,6 +272,24 @@ fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
             0
         }
     }
+}
+
+/// `( ... )`: what it changes in the shell is undone at the end, and `exit` or
+/// `return` end it alone.
+fn exec_subshell(shell: &mut Shell, body: &[Statement]) -> i32 {
+    // Inside `try`, the first failure ends the subshell, as `set -e` would.
+    let in_try = shell.try_depth > 0;
+    let outer = (shell.try_depth, shell.config.interactive);
+    shell.try_depth = 0;
+    let status = crate::subshell::isolated(shell, |shell| {
+        if in_try {
+            shell.errexit = true;
+            shell.config.interactive = false;
+        }
+        contained(shell, |sh| exec_block(sh, body))
+    });
+    (shell.try_depth, shell.config.interactive) = outer;
+    status
 }
 
 /// Consumes a pending `break`/`continue`; returns true if the loop must stop.
@@ -308,8 +333,10 @@ fn exec_list(shell: &mut Shell, list: &List) -> i32 {
         status = exec_pipeline(shell, pipe);
         shell.unchecked -= usize::from(tested);
         shell.last_status = status;
-        // A block has already dealt with the failures inside it.
-        let block = matches!(pipe.commands.as_slice(), [Command::Block { .. }]);
+        // A block has already dealt with the failures inside it. A subshell
+        // has only ended itself.
+        let block = matches!(pipe.commands.as_slice(), [Command::Block { kind, .. }]
+            if !matches!(**kind, StmtKind::Subshell(_)));
         if status != 0 && !tested && !block {
             command_failed(shell, status);
         }
