@@ -116,9 +116,12 @@ fn main() {
     start_logging(&mut shell, &rc_opts);
     logging::write(&shell.intentshell_home, "info", "session start");
     intentshell::sys::ignore_sigint_in_shell();
+    intentshell::sys::start_job_control();
     print_banner(&shell);
 
     let mut buffer = String::new();
+    // Leaving with stopped jobs takes asking twice.
+    let mut warned = false;
     loop {
         let finished = shell.reap_jobs();
         for job in finished {
@@ -162,6 +165,12 @@ fn main() {
                 shell.history.push(trimmed, &cwd_str, code);
                 log_command(&shell, "command", trimmed, cwd_str.as_ref(), code);
 
+                if shell.should_exit.is_some() && stay_for_stopped_jobs(&shell, warned) {
+                    shell.should_exit = None;
+                    warned = true;
+                } else if trimmed != "jobs" {
+                    warned = false;
+                }
                 if let Some(exit_code) = shell.should_exit {
                     log_session_end(&shell, exit_code);
                     finish(&mut shell, exit_code);
@@ -171,6 +180,10 @@ fn main() {
                 buffer.clear();
             }
             ReadResult::Eof => {
+                if stay_for_stopped_jobs(&shell, warned) {
+                    warned = true;
+                    continue;
+                }
                 println!("{}", paint("bye ✦", DIM));
                 let status = shell.last_status.to_string();
                 intentshell::hooks::run(&mut shell, "exit", &[status]);
@@ -179,6 +192,14 @@ fn main() {
             }
         }
     }
+}
+
+fn stay_for_stopped_jobs(shell: &Shell, warned: bool) -> bool {
+    let stay = !warned && shell.jobs.iter().any(|j| j.stopped);
+    if stay {
+        eprintln!("intentshell: there are stopped jobs (see `jobs`); exit again to leave them");
+    }
+    stay
 }
 
 /// Load the startup files, then set up the log (which they may turn off).

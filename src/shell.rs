@@ -20,6 +20,7 @@ pub struct Job {
     pub pid: u32,
     pub command: String,
     pub running: bool,
+    pub stopped: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -127,7 +128,9 @@ pub struct Shell {
     pub subst_status: Option<i32>,
     pub jobs: Vec<Job>,
     /// Child handles of background jobs, by job id (kept so they can be polled and waited on).
-    pub job_children: HashMap<usize, std::process::Child>,
+    pub job_children: HashMap<usize, Vec<crate::jobs::Member>>,
+    /// The terminal setup a stopped job had.
+    pub job_modes: HashMap<usize, Option<crate::sys::TerminalModes>>,
     pub next_job_id: usize,
     /// Exit statuses of ended background jobs that `wait` has not asked about.
     pub job_statuses: Vec<(Job, i32)>,
@@ -209,6 +212,7 @@ impl Shell {
             subst_status: None,
             jobs: Vec::new(),
             job_children: HashMap::new(),
+            job_modes: HashMap::new(),
             next_job_id: 1,
             job_statuses: Vec::new(),
             history,
@@ -418,10 +422,16 @@ impl Shell {
                 continue;
             }
             let status = match self.job_children.get_mut(&job.id) {
-                Some(child) => match child.try_wait() {
-                    Ok(None) => continue,
-                    Ok(Some(status)) => crate::sys::exit_status_code(status),
-                    Err(_) => 127,
+                Some(members) => match crate::jobs::poll(members, false) {
+                    crate::jobs::State::Done(status) => status,
+                    crate::jobs::State::Stopped => {
+                        if !job.stopped {
+                            job.stopped = true;
+                            errln!("[{}]+ Stopped  {}", job.id, job.command);
+                        }
+                        continue;
+                    }
+                    crate::jobs::State::Running => continue,
                 },
                 None => 127,
             };

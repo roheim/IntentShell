@@ -94,10 +94,10 @@ if test -f a && test -f b then echo both end
 
 | Command | What it does |
 |---|---|
-| `jobs` | List background jobs started with `&`. |
-| `fg [%id]` | Wait for a job (the latest by default) and return its exit status. `Ctrl+C` reaches the job while it does. |
+| `jobs` | List jobs, running or stopped. |
+| `fg [%id]` | Bring a job to the foreground, resume it if it was stopped, and return its exit status. With no `%id`, the last stopped job, or else the latest. `Ctrl+C` and `Ctrl+Z` reach the job while it has the terminal. |
 | `wait [%id\|PID ...]` | Wait until the named jobs, or all of them, have ended. The status is that of the last one named, 0 with no argument, 127 for a job there is none of. |
-| `bg` | Prints a notice. Background jobs already run asynchronously. |
+| `bg [%id]` | Let a stopped job go on in the background. |
 
 ## Safety and intent
 

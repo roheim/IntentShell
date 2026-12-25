@@ -124,10 +124,7 @@ pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
         "jobs" => cmd_jobs(shell),
         "fg" => cmd_fg(shell, args),
         "wait" => cmd_wait(shell, args),
-        "bg" => {
-            outln!("{}", paint("Background jobs run asynchronously.", DIM));
-            0
-        }
+        "bg" => cmd_bg(shell, args),
         "read" => cmd_read(shell, args),
         "eval" => crate::shellcmds::eval(shell, args),
         "command" => crate::shellcmds::command(shell, args),
@@ -495,37 +492,49 @@ fn cmd_jobs(shell: &mut Shell) -> i32 {
         return 0;
     }
     for j in &shell.jobs {
-        outln!("[{}] {}  running  {}", j.id, j.pid, j.command);
+        let state = if j.stopped { "stopped" } else { "running" };
+        outln!("[{}] {}  {state}  {}", j.id, j.pid, j.command);
     }
     0
 }
 
+/// The job that `fg` or `bg` means: the one named, or else the last stopped
+/// one, or else the last one.
+fn chosen_job(shell: &Shell, args: &[String]) -> Option<usize> {
+    match args.first().map(String::as_str) {
+        None | Some("%%" | "%+") => shell
+            .jobs
+            .iter()
+            .rposition(|j| j.stopped)
+            .or_else(|| shell.jobs.len().checked_sub(1)),
+        Some(s) => {
+            let id: usize = s.trim_start_matches('%').parse().ok()?;
+            shell.jobs.iter().position(|j| j.id == id)
+        }
+    }
+}
+
 fn cmd_fg(shell: &mut Shell, args: &[String]) -> i32 {
     shell.reap_jobs();
-    let idx = if let Some(s) = args.first() {
-        let id: usize = s.trim_start_matches('%').parse().unwrap_or(0);
-        shell.jobs.iter().position(|j| j.id == id)
-    } else {
-        if shell.jobs.is_empty() {
-            None
-        } else {
-            Some(shell.jobs.len() - 1)
-        }
-    };
-    let Some(pos) = idx else {
+    let Some(pos) = chosen_job(shell, args) else {
         errln!("intentshell: fg: no matching job");
         return 1;
     };
     let job = shell.jobs.remove(pos);
     outln!("{}", job.command);
-    match shell.job_children.remove(&job.id) {
-        Some(mut child) => {
-            // Ctrl-C goes to the job while it has the terminal.
-            let _loan = sys::lend_terminal(job.pid);
-            child.wait().map_or(1, sys::exit_status_code)
-        }
-        None => 1,
-    }
+    crate::ioctx::flush();
+    crate::jobs::resume_foreground(shell, job)
+}
+
+fn cmd_bg(shell: &mut Shell, args: &[String]) -> i32 {
+    shell.reap_jobs();
+    let Some(pos) = chosen_job(shell, args) else {
+        errln!("intentshell: bg: no matching job");
+        return 1;
+    };
+    let id = shell.jobs[pos].id;
+    crate::jobs::resume_background(shell, id);
+    0
 }
 
 /// `wait [%JOB|PID ...]`: until the jobs end. The status is that of the last
@@ -538,7 +547,7 @@ fn cmd_wait(shell: &mut Shell, args: &[String]) -> i32 {
     }
     let mut status = 0;
     if args.is_empty() {
-        while !shell.jobs.is_empty() && !(watching && sys::interrupted()) {
+        while shell.jobs.iter().any(|j| !j.stopped) && !(watching && sys::interrupted()) {
             pause(shell);
         }
         shell.job_statuses.clear();
@@ -548,16 +557,20 @@ fn cmd_wait(shell: &mut Shell, args: &[String]) -> i32 {
             Some(n) => n.parse() == Ok(j.id),
             None => a.parse() == Ok(j.pid),
         };
-        while shell.jobs.iter().any(&named) && !(watching && sys::interrupted()) {
+        while shell.jobs.iter().any(|j| named(j) && !j.stopped)
+            && !(watching && sys::interrupted())
+        {
             pause(shell);
         }
         status = match shell.job_statuses.iter().position(|(j, _)| named(j)) {
             Some(i) => shell.job_statuses.remove(i).1,
             None => {
-                if !shell.jobs.iter().any(&named) {
+                if shell.jobs.iter().any(&named) {
+                    sys::STOPPED_STATUS
+                } else {
                     errln!("intentshell: wait: {a}: no such job");
+                    127
                 }
-                127
             }
         };
     }

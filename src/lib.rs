@@ -24,6 +24,7 @@ pub mod history;
 pub mod hooks;
 pub mod http;
 pub mod info;
+pub mod jobs;
 pub mod intent;
 pub mod lexer;
 pub mod logging;

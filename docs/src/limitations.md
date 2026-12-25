@@ -36,8 +36,8 @@ script:
 - `ulimit`, `declare`, `let`, `pushd` and `popd`
 - the `name() { ... }` form of a function (write `fn name() ... end`)
 - `trap` for signals other than `HUP`, `INT` and `TERM`, and `ERR` or `DEBUG`
-- running a builtin, function, pipeline or list in the background
-- job suspension and `Ctrl+Z`; `bg` only prints a notice
+- on Windows, job control and running anything but a single program in the
+  background
 - reading `/etc/profile` or `~/.profile` (see [Configuration](configuration.md))
 
 ## Behavior that surprises people

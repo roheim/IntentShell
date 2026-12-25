@@ -500,7 +500,7 @@ and then
 .IR b .
 .TP
 .IB command " &"
-Start a single external command in the background and print
+Run a command in the background and print
 .RB \(lq "[id] pid  command" \(rq .
 Use
 .BR jobs ,
@@ -509,12 +509,16 @@ and
 .B bg
 (see
 .BR ish\-builtins (7)).
-Builtins, functions, pipelines and lists cannot be run in the background;
-they run in the foreground.
+Builtins, functions, pipelines, lists and blocks run in a copy of the shell.
 .B "kill %id"
 ends a job.
-A job reads nothing from the terminal, and on Linux and macOS it has its own
-process group, so Ctrl\-C on a later command leaves it running.
+At the prompt on Linux and macOS, Ctrl\-Z stops the foreground program, and a
+job that reads from the terminal is stopped until
+.B fg
+resumes it.
+In scripts a job reads nothing from the terminal.
+Windows has no job control, and only a single program runs in the background
+there.
 .SH REDIRECTION
 .TP
 .BI > " file"

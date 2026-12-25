@@ -14,7 +14,8 @@ use crate::intent::{handle_intent_interactive, looks_like_natural_language};
 use crate::ioctx::{self, Dest, ErrSink, Handover, Scope, Sink, Source};
 use crate::parser::parse_script;
 use crate::pattern::Pattern;
-use crate::shell::{FunctionDef, Job, LoopSignal, Shell};
+use crate::jobs::{self, Member};
+use crate::shell::{FunctionDef, LoopSignal, Shell};
 use crate::snapshot::{extract_mutated_paths, TxKind, OVER_LIMIT};
 use crate::sys;
 use crate::tunnel::{SshSettings, Tunnel, VIA_VAR};
@@ -128,17 +129,7 @@ fn expansion_failed(shell: &mut Shell) -> bool {
 
 pub fn exec_statement(shell: &mut Shell, stmt: &Statement) -> i32 {
     if stmt.background {
-        if let StmtKind::List(list) = &stmt.kind {
-            if let ([Command::Simple(cmd)], true) =
-                (list.first.commands.as_slice(), list.rest.is_empty())
-            {
-                // Functions run in the shell itself, so in the foreground.
-                let name = cmd.words.first().and_then(|w| w.as_literal());
-                if !name.is_some_and(|n| shell.functions.contains_key(&n)) {
-                    return exec_background(shell, cmd);
-                }
-            }
-        }
+        return run_in_background(shell, stmt);
     }
     exec_kind(shell, &stmt.kind)
 }
@@ -613,19 +604,22 @@ fn run_command(
     }
 
     // Command provided by a native (binary) module
-    if let Some(status) = native_dispatch(shell, args, assigns, redirs) {
+    if let Some(status) = native_dispatch(shell, args, assigns, redirs, raw) {
         return status;
     }
 
     // External command?
     if Shell::find_executable(bin).is_some() {
         // `kill` is a program and knows nothing about the shell's jobs.
-        let args = if bin == "kill" {
-            job_pids(shell, args)
-        } else {
-            args.to_vec()
-        };
-        return with_redirects(redirs, || exec_external(&args, assigns, &[]));
+        if bin == "kill" {
+            let pids = job_pids(shell, args);
+            let status = with_redirects(redirs, || exec_external(shell, &pids, assigns, &[], raw));
+            if !args.iter().any(|a| matches!(a.as_str(), "-STOP" | "-TSTP" | "-CONT" | "-0")) {
+                wake_killed_jobs(shell, args);
+            }
+            return status;
+        }
+        return with_redirects(redirs, || exec_external(shell, args, assigns, &[], raw));
     }
 
     // Auto-intent fallback: if it looks like natural language and no binary matches
@@ -657,14 +651,40 @@ fn run_command(
 
 /// Replace each `%N` that names a job with its process id.
 fn job_pids(shell: &Shell, args: &[String]) -> Vec<String> {
-    args.iter()
-        .map(|a| {
-            a.strip_prefix('%')
-                .and_then(|n| n.parse::<usize>().ok())
-                .and_then(|n| shell.jobs.iter().find(|j| j.id == n))
-                .map_or_else(|| a.clone(), |j| j.pid.to_string())
-        })
-        .collect()
+    let mut out: Vec<String> = Vec::new();
+    for a in args {
+        let job = a
+            .strip_prefix('%')
+            .and_then(|n| n.parse::<usize>().ok())
+            .and_then(|n| shell.jobs.iter().find(|j| j.id == n));
+        let Some(job) = job else {
+            out.push(a.clone());
+            continue;
+        };
+        if cfg!(windows) {
+            out.push(job.pid.to_string());
+            continue;
+        }
+        // The whole process group, so that pipelines end too.
+        if !out.iter().any(|a| a == "--") {
+            out.push("--".to_string());
+        }
+        out.push(format!("-{}", job.pid));
+    }
+    out
+}
+
+/// `kill` of a stopped job has to resume it, or the signal waits.
+fn wake_killed_jobs(shell: &Shell, args: &[String]) {
+    for a in args {
+        let job = a
+            .strip_prefix('%')
+            .and_then(|n| n.parse::<usize>().ok())
+            .and_then(|n| shell.jobs.iter().find(|j| j.id == n && j.stopped));
+        if let Some(job) = job {
+            sys::continue_group(job.pid);
+        }
+    }
 }
 
 /// `exec CMD ARG...` replaces the shell with a program. `exec` with only
@@ -697,9 +717,9 @@ fn exec_replace(
         let buffered = matches!(ioctx::out_dest(), Dest::Buffer(_))
             || matches!(ioctx::err_dest(), Dest::Buffer(_));
         if shell.subshell_depth > 0 || buffered {
-            return exec_external(args, assigns, &[]);
+            return run_here(args, assigns);
         }
-        let result = external_command(args, assigns, &[], false).and_then(|(command, _)| {
+        let result = external_command(args, assigns, &[], sys::Place::Here).and_then(|(command, _)| {
             ioctx::flush();
             sys::replace_process(command)
         });
@@ -910,6 +930,7 @@ fn native_dispatch(
     args: &[String],
     assigns: &[(String, String)],
     redirs: &[Redir],
+    raw: &str,
 ) -> Option<i32> {
     let Rewritten {
         args: nargs,
@@ -932,7 +953,7 @@ fn native_dispatch(
     nassigns.push(("ISH_EVENT_FILE".to_string(), evfile.display().to_string()));
     // Only the module's own output is redirected, not that of its hooks.
     let status = with_redirects(redirs, || {
-        let status = exec_external(&nargs, &nassigns, &unset);
+        let status = exec_external(shell, &nargs, &nassigns, &unset, raw);
         drop(tunnel);
         status
     });
@@ -1098,9 +1119,9 @@ fn spawn_external(
     args: &[String],
     assigns: &[(String, String)],
     unset: &[String],
-    background: bool,
+    place: sys::Place,
 ) -> io::Result<Running> {
-    let (mut command, pipes) = external_command(args, assigns, unset, background)?;
+    let (mut command, pipes) = external_command(args, assigns, unset, place)?;
     ioctx::flush();
     let child = command.spawn()?;
     // Close the shell's copies of the child's pipe ends so readers see EOF.
@@ -1128,7 +1149,7 @@ fn external_command(
     args: &[String],
     assigns: &[(String, String)],
     unset: &[String],
-    background: bool,
+    place: sys::Place,
 ) -> io::Result<(Process, Captures)> {
     let mut command = Process::new(&args[0]);
     command.args(&args[1..]);
@@ -1140,7 +1161,7 @@ fn external_command(
     }
     if let Some(f) = ioctx::stdin_file()? {
         command.stdin(Stdio::from(f));
-    } else if background {
+    } else if matches!(place, sys::Place::Background) && !sys::job_control() {
         // As in `sh`, a job does not compete for what is typed.
         command.stdin(Stdio::null());
     }
@@ -1182,9 +1203,7 @@ fn external_command(
     }
 
     sys::restore_sigint_in_child(&mut command);
-    if background {
-        sys::separate_job(&mut command);
-    }
+    sys::place(&mut command, place);
     Ok((command, pipes))
 }
 
@@ -1201,21 +1220,58 @@ fn finish_running(mut run: Running) -> i32 {
     }
 }
 
-fn exec_external(args: &[String], assigns: &[(String, String)], unset: &[String]) -> i32 {
-    match spawn_external(args, assigns, unset, false) {
-        Ok(run) => {
-            let status = finish_running(run);
-            // 128 + SIGPIPE
-            if status == 141 {
-                ioctx::child_hit_closed_pipe();
-            }
-            status
-        }
-        Err(e) => {
-            errln!("{} {}: {e}", paint("intentshell:", RED), args[0]);
-            126
-        }
+/// Run a program and wait for it. At the prompt it is a job of its own, which
+/// Ctrl+Z can stop.
+fn exec_external(
+    shell: &mut Shell,
+    args: &[String],
+    assigns: &[(String, String)],
+    unset: &[String],
+    raw: &str,
+) -> i32 {
+    if !jobs::controls(shell) {
+        return run_here_without(args, assigns, unset);
     }
+    let place = sys::Place::Foreground(None);
+    match spawn_external(args, assigns, unset, place) {
+        Ok(run) => {
+            let command = if raw.is_empty() {
+                args.join(" ")
+            } else {
+                raw.to_string()
+            };
+            match jobs::foreground(shell, vec![Member::new(run.child)], &command) {
+                Ok(statuses) => after_program(statuses[0]),
+                Err(stopped) => stopped,
+            }
+        }
+        Err(e) => cannot_start(&args[0], &e),
+    }
+}
+
+/// Run a program in the shell's own process group.
+fn run_here(args: &[String], assigns: &[(String, String)]) -> i32 {
+    run_here_without(args, assigns, &[])
+}
+
+fn run_here_without(args: &[String], assigns: &[(String, String)], unset: &[String]) -> i32 {
+    match spawn_external(args, assigns, unset, sys::Place::Here) {
+        Ok(run) => after_program(finish_running(run)),
+        Err(e) => cannot_start(&args[0], &e),
+    }
+}
+
+fn after_program(status: i32) -> i32 {
+    // 128 + SIGPIPE
+    if status == 141 {
+        ioctx::child_hit_closed_pipe();
+    }
+    status
+}
+
+fn cannot_start(bin: &str, e: &io::Error) -> i32 {
+    errln!("{} {bin}: {e}", paint("intentshell:", RED));
+    126
 }
 
 fn exec_background(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
@@ -1233,7 +1289,7 @@ fn exec_background(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
         return 1;
     }
     let mut started = None;
-    let status = with_redirects(&redirs, || match spawn_external(&args, &assigns, &[], true) {
+    let status = with_redirects(&redirs, || match spawn_external(&args, &assigns, &[], sys::Place::Background) {
         Ok(run) => {
             started = Some(run.child);
             0
@@ -1246,18 +1302,57 @@ fn exec_background(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
     if let Some(child) = started {
         let pid = child.id();
         shell.last_background = Some(pid);
-        let id = shell.next_job_id;
-        shell.job_children.insert(id, child);
-        shell.next_job_id += 1;
+        let id = jobs::add(shell, vec![Member::new(child)], &cmd.raw, false);
         outln!("[{id}] {pid}  {}", cmd.raw);
-        shell.jobs.push(Job {
-            id,
-            pid,
-            command: cmd.raw.clone(),
-            running: true,
-        });
     }
     status
+}
+
+/// `... &`. A single program is started as it is; a builtin, function,
+/// pipeline, list or block runs in a copy of the shell.
+fn run_in_background(shell: &mut Shell, stmt: &Statement) -> i32 {
+    let mut raw = String::new();
+    if let StmtKind::List(list) = &stmt.kind {
+        if let ([Command::Simple(cmd)], true, false) = (
+            list.first.commands.as_slice(),
+            list.rest.is_empty(),
+            list.first.negated,
+        ) {
+            let name = cmd.words.first().and_then(|w| w.as_literal());
+            let shells_own = name.as_deref().is_some_and(|n| {
+                shell.functions.contains_key(n) || shell.aliases.contains_key(n)
+            });
+            // Windows cannot copy the shell, so builtins there are looked up
+            // as programs.
+            let in_shell = shells_own || (!cfg!(windows) && name.as_deref().map_or(true, is_builtin));
+            if !in_shell {
+                return exec_background(shell, cmd);
+            }
+        }
+        let parts: Vec<String> = std::iter::once(&list.first)
+            .chain(list.rest.iter().map(|(_, p)| p))
+            .flat_map(|p| p.commands.iter().map(command_text))
+            .collect();
+        raw = parts.join(" … ");
+    }
+    if raw.is_empty() {
+        raw = "(block)".to_string();
+    }
+    let collected = matches!(ioctx::out_dest(), Dest::Buffer(_));
+    if cfg!(windows) || collected {
+        return exec_kind(shell, &stmt.kind);
+    }
+    match jobs::fork(shell, &raw, |shell| exec_kind(shell, &stmt.kind)) {
+        Ok(_) => 0,
+        Err(e) => cannot_start(&raw, &e),
+    }
+}
+
+fn command_text(command: &Command) -> String {
+    match command {
+        Command::Simple(cmd) => cmd.raw.clone(),
+        Command::Block { raw, .. } => raw.clone(),
+    }
 }
 
 /// One stage of a pipeline, expanded and ready to run.
@@ -1411,6 +1506,9 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[Command]) -> i32 {
         }
     }
 
+    // Programs only: they make one job, led by the first.
+    let control = jobs::controls(shell) && stages.iter().all(Stage::is_external);
+    let mut leader = None;
     let mut running: Vec<(usize, Running)> = Vec::new();
     let mut statuses = vec![0; total];
     for (i, stage) in stages.iter().enumerate() {
@@ -1438,8 +1536,14 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[Command]) -> i32 {
         );
         let mut started = None;
         statuses[i] = with_redirects(&stage.redirs, || {
-            match spawn_external(args, assigns, unset, false) {
+            let place = if control {
+                sys::Place::Foreground(leader)
+            } else {
+                sys::Place::Here
+            };
+            match spawn_external(args, assigns, unset, place) {
                 Ok(run) => {
+                    leader.get_or_insert(run.child.id());
                     started = Some(run);
                     0
                 }
@@ -1485,8 +1589,24 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[Command]) -> i32 {
         }
     }
 
-    for (i, run) in running {
-        statuses[i] = finish_running(run);
+    if control && !running.is_empty() {
+        let (stages_run, members): (Vec<usize>, Vec<Member>) = running
+            .into_iter()
+            .map(|(i, run)| (i, Member::new(run.child)))
+            .unzip();
+        let command: Vec<&str> = stages.iter().map(|s| s.raw).collect();
+        match jobs::foreground(shell, members, &command.join(" | ")) {
+            Ok(ended) => {
+                for (i, status) in stages_run.into_iter().zip(ended) {
+                    statuses[i] = status;
+                }
+            }
+            Err(stopped) => return stopped,
+        }
+    } else {
+        for (i, run) in running {
+            statuses[i] = finish_running(run);
+        }
     }
     if shell.pipefail {
         return statuses.iter().rev().copied().find(|s| *s != 0).unwrap_or(0);

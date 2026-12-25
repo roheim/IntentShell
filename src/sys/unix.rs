@@ -8,8 +8,8 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
 
 use libc::c_int;
-use std::process::{Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::process::{Command, ExitStatus, Stdio, Child};
+use std::sync::atomic::{AtomicBool, Ordering, AtomicI32};
 
 // ---- pipes and standard streams ---------------------------------------------
 
@@ -153,21 +153,202 @@ pub fn restore_sigint_in_child(command: &mut Command) {
     }
 }
 
-/// Start a background job in a process group of its own, so that Ctrl-C and
-/// Ctrl-\\ at the terminal reach only the foreground.
-pub fn separate_job(command: &mut Command) {
-    command.process_group(0);
-    // Nothing resumes a stopped job but `fg`, which only waits, so keep Ctrl-Z
-    // from stopping one.
+// ---- job control ------------------------------------------------------------
+
+/// The terminal (a copy of standard input, so redirections do not hide it)
+/// while job control is on, else -1.
+static TERMINAL: AtomicI32 = AtomicI32::new(-1);
+
+const STOP_SIGNALS: [c_int; 3] = [libc::SIGTSTP, libc::SIGTTIN, libc::SIGTTOU];
+
+/// The exit status of a job stopped with Ctrl+Z.
+pub const STOPPED_STATUS: i32 = 128 + libc::SIGTSTP;
+
+/// Turn job control on for an interactive shell that owns its terminal. The
+/// shell itself then ignores Ctrl+Z.
+pub fn start_job_control() {
+    // SAFETY: plain calls on the standard input descriptor.
     unsafe {
-        command.pre_exec(|| {
-            libc::signal(libc::SIGTSTP, libc::SIG_IGN);
+        if libc::isatty(libc::STDIN_FILENO) != 1
+            || libc::tcgetpgrp(libc::STDIN_FILENO) != libc::getpgrp()
+        {
+            return;
+        }
+        let terminal = libc::fcntl(libc::STDIN_FILENO, libc::F_DUPFD_CLOEXEC, 10);
+        if terminal < 0 {
+            return;
+        }
+        for signal in STOP_SIGNALS {
+            libc::signal(signal, libc::SIG_IGN);
+        }
+        TERMINAL.store(terminal, Ordering::Relaxed);
+    }
+}
+
+pub fn job_control() -> bool {
+    TERMINAL.load(Ordering::Relaxed) >= 0
+}
+
+/// Where a program that is about to start belongs.
+#[derive(Debug, Clone, Copy)]
+pub enum Place {
+    /// With the shell, or with the copy of it that starts the program.
+    Here,
+    /// A process group of its own, so that Ctrl-C and Ctrl-\\ at the terminal
+    /// reach only the foreground.
+    Background,
+    /// The terminal's foreground group: the one given, or a new one.
+    Foreground(Option<u32>),
+}
+
+pub fn place(command: &mut Command, place: Place) {
+    let terminal = TERMINAL.load(Ordering::Relaxed);
+    let (group, foreground) = match place {
+        Place::Here => return,
+        Place::Background => (0, false),
+        Place::Foreground(group) => (group.unwrap_or(0), true),
+    };
+    command.process_group(group as libc::pid_t);
+    if terminal < 0 {
+        return;
+    }
+    // SAFETY: only async-signal-safe calls between fork and exec.
+    unsafe {
+        command.pre_exec(move || {
+            // Before the program can read it; SIGTTOU is still ignored.
+            if foreground {
+                libc::tcsetpgrp(terminal, libc::getpgrp());
+            }
+            for signal in STOP_SIGNALS {
+                libc::signal(signal, libc::SIG_DFL);
+            }
             Ok(())
         });
     }
 }
 
-/// The terminal, lent to a job; taken back on drop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Waited {
+    Running,
+    Stopped,
+    Exited(i32),
+}
+
+/// Has the process ended or stopped? With `block`, wait until it has.
+pub fn wait_member(pid: u32, _child: Option<&mut Child>, block: bool) -> Waited {
+    let flags = libc::WUNTRACED | if block { 0 } else { libc::WNOHANG };
+    let mut status: c_int = 0;
+    loop {
+        // SAFETY: waitpid writes the status it is given.
+        let got = unsafe { libc::waitpid(pid as libc::pid_t, &mut status, flags) };
+        if got == 0 {
+            return Waited::Running;
+        }
+        if got > 0 {
+            break;
+        }
+        if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return Waited::Exited(127);
+        }
+    }
+    if libc::WIFSTOPPED(status) {
+        Waited::Stopped
+    } else {
+        Waited::Exited(exit_status_code(ExitStatus::from_raw(status)))
+    }
+}
+
+pub fn continue_group(group: u32) {
+    // SAFETY: a plain signal to a process group of ours.
+    unsafe {
+        libc::kill(-(group as libc::pid_t), libc::SIGCONT);
+    }
+}
+
+/// How a program has set up the terminal.
+#[derive(Clone, Copy)]
+pub struct TerminalModes(libc::termios);
+
+/// Make the job's group the foreground, set up as it left the terminal.
+pub fn give_terminal_to(group: u32, modes: Option<&TerminalModes>) {
+    let terminal = TERMINAL.load(Ordering::Relaxed);
+    if terminal < 0 {
+        return;
+    }
+    if let Some(modes) = modes {
+        // SAFETY: modes came from tcgetattr.
+        unsafe { libc::tcsetattr(terminal, libc::TCSADRAIN, &modes.0) };
+    }
+    give_terminal(terminal, group as libc::pid_t);
+}
+
+/// Make the shell the foreground again and return how the terminal was. With
+/// `repair`, put back the modes it had before the job got it.
+pub fn take_terminal(repair: bool) -> Option<TerminalModes> {
+    static SAVED: std::sync::Mutex<Option<libc::termios>> = std::sync::Mutex::new(None);
+    let terminal = TERMINAL.load(Ordering::Relaxed);
+    if terminal < 0 {
+        return None;
+    }
+    // SAFETY: getpgrp cannot fail; the termios calls fill or read one struct.
+    unsafe {
+        give_terminal(terminal, libc::getpgrp());
+        let mut now: libc::termios = std::mem::zeroed();
+        let read = libc::tcgetattr(terminal, &mut now) == 0;
+        let mut saved = SAVED.lock().unwrap_or_else(|e| e.into_inner());
+        match (*saved, repair) {
+            (Some(good), true) => {
+                libc::tcsetattr(terminal, libc::TCSADRAIN, &good);
+            }
+            _ if read => *saved = Some(now),
+            _ => {}
+        }
+        read.then_some(TerminalModes(now))
+    }
+}
+
+/// Copy the shell to run a background job: `None` in the copy, the process id
+/// in the shell. The copy has a process group of its own.
+pub fn fork_job(control: bool) -> io::Result<Option<u32>> {
+    // SAFETY: the shell has no other threads that hold locks between commands;
+    // the C library looks after its own.
+    let pid = unsafe { libc::fork() };
+    if pid < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: plain calls; both sides set the group to avoid a race.
+    unsafe {
+        if pid > 0 {
+            libc::setpgid(pid, pid);
+            return Ok(Some(pid as u32));
+        }
+        libc::setpgid(0, 0);
+        libc::signal(libc::SIGINT, libc::SIG_DFL);
+        if control {
+            // Its programs belong to its group, and stop with it.
+            for signal in STOP_SIGNALS {
+                libc::signal(signal, libc::SIG_DFL);
+            }
+        } else {
+            let null = libc::open(c"/dev/null".as_ptr(), libc::O_RDONLY);
+            if null >= 0 {
+                libc::dup2(null, libc::STDIN_FILENO);
+                libc::close(null);
+            }
+        }
+        TERMINAL.store(-1, Ordering::Relaxed);
+    }
+    Ok(None)
+}
+
+/// End a forked copy of the shell without running anything else.
+pub fn exit_now(code: i32) -> ! {
+    // SAFETY: ends the process.
+    unsafe { libc::_exit(code) }
+}
+
+/// The terminal, lent to a job; taken back on drop. For a script whose `fg`
+/// runs at a terminal.
 pub struct TerminalLoan;
 
 /// Make the job led by `pid` the terminal's foreground, if the shell is that
@@ -175,15 +356,15 @@ pub struct TerminalLoan;
 pub fn lend_terminal(pid: u32) -> Option<TerminalLoan> {
     // SAFETY: plain calls on the standard input descriptor.
     let owned = unsafe { libc::tcgetpgrp(libc::STDIN_FILENO) == libc::getpgrp() };
-    (owned && give_terminal(pid as libc::pid_t)).then_some(TerminalLoan)
+    (owned && give_terminal(libc::STDIN_FILENO, pid as libc::pid_t)).then_some(TerminalLoan)
 }
 
-fn give_terminal(group: libc::pid_t) -> bool {
+fn give_terminal(terminal: c_int, group: libc::pid_t) -> bool {
     // A process outside the foreground group gets SIGTTOU for this call.
     // SAFETY: the previous disposition is put back right after.
     unsafe {
         let old = libc::signal(libc::SIGTTOU, libc::SIG_IGN);
-        let ok = libc::tcsetpgrp(libc::STDIN_FILENO, group) == 0;
+        let ok = libc::tcsetpgrp(terminal, group) == 0;
         libc::signal(libc::SIGTTOU, old);
         ok
     }
@@ -192,7 +373,7 @@ fn give_terminal(group: libc::pid_t) -> bool {
 impl Drop for TerminalLoan {
     fn drop(&mut self) {
         // SAFETY: getpgrp cannot fail.
-        give_terminal(unsafe { libc::getpgrp() });
+        give_terminal(libc::STDIN_FILENO, unsafe { libc::getpgrp() });
     }
 }
 
