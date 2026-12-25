@@ -1294,7 +1294,8 @@ pub fn needs_continuation(input: &str) -> bool {
             ) {
                 return true;
             }
-            for st in &tokens {
+            for (i, st) in tokens.iter().enumerate() {
+                let next = |n: usize| tokens.get(i + n).map(|t| &t.token);
                 match &st.token {
                     Token::Semi | Token::Newline | Token::AndAnd | Token::OrOr | Token::Pipe => {
                         at_stmt_start = true;
@@ -1320,10 +1321,11 @@ pub fn needs_continuation(input: &str) -> bool {
                             } else if s == "esac" && cases.pop().is_some() {
                                 depth -= isize::from(depth > 0);
                             } else if at_stmt_start
-                                && matches!(
+                                && (matches!(
                                     s.as_str(),
                                     "if" | "for" | "while" | "until" | "fn" | "match" | "try" | "{"
-                                )
+                                ) || (s == "select"
+                                    && crate::parser::select_starts(next(1), next(2))))
                             {
                                 depth += 1;
                                 at_stmt_start = matches!(s.as_str(), "try" | "{");

@@ -52,12 +52,7 @@ const MISTAKES: &[(&str, usize, usize, &str)] = &[
     // Habits from other shells.
     ("x=(a b)", 1, 3, "brackets, not parentheses"),
     ("cat <<EOF\nhi", 1, 5, "not closed"),
-    (
-        "fn f()\n  declare x\nend",
-        2,
-        3,
-        "'declare' is not supported",
-    ),
+    ("fn f()\n  shopt x\nend", 2, 3, "'shopt' is not supported"),
     ("echo ${HOME@Z}", 1, 6, "unsupported expansion"),
     ("case x in x) echo", 1, 1, "never closed with 'esac'"),
     ("x = 5", 1, 1, "run as a command"),
@@ -168,6 +163,9 @@ fn correct_scripts_pass() {
         "echo $SOME_SETTING",
         "if test -z \"$maybe\" then echo unset end",
         "alias hey='echo hi'; hey you",
+        "select x in a b; do echo $x $REPLY; break; done",
+        "declare -i n=3; let 'm = n + 1'; ls | mapfile -t rows; echo $n $m ${#rows}",
+        "set -aE; set -o allexport; set -o",
         "for ((i = 0; i < 3; i++)) do ((i == 1)) && echo $i $LINENO end",
         "x=v1; [[ $x =~ ^v([0-9])$ ]] && echo ${BASH_REMATCH[1]} $((x > 1.5))",
         "n=HOME; echo ${!n} ${n@Q} ${n^^[a-z]} ~+; test -v n && [ ! -v n ]",

@@ -152,8 +152,20 @@ pub fn umask(shell: &mut Shell, args: &[String]) -> i32 {
     }
 }
 
-/// The events `trap` knows, by name.
-pub const TRAPS: &[&str] = &["EXIT", "HUP", "INT", "TERM"];
+/// The signals that `trap` can catch.
+pub const SIGNALS: &[&str] = &[
+    "HUP", "INT", "QUIT", "USR1", "USR2", "PIPE", "ALRM", "TERM", "CHLD", "CONT", "TSTP", "TTIN",
+    "TTOU", "WINCH",
+];
+
+/// Its other events: the end of the shell, a command that failed, and before
+/// every command.
+const EVENTS: &[&str] = &["EXIT", "ERR", "DEBUG"];
+
+/// Every event that `trap` knows, by name.
+fn trap_events() -> impl Iterator<Item = &'static str> {
+    EVENTS.iter().chain(SIGNALS).copied()
+}
 
 /// `trap COMMAND EVENT...`, `trap - EVENT...` and `trap` to list them.
 pub fn trap(shell: &mut Shell, args: &[String]) -> i32 {
@@ -162,13 +174,29 @@ pub fn trap(shell: &mut Shell, args: &[String]) -> i32 {
         _ => args,
     };
     let Some((action, events)) = args.split_first() else {
-        for name in TRAPS {
-            if let Some(command) = shell.traps.get(*name) {
+        for name in trap_events() {
+            if let Some(command) = shell.traps.get(name) {
                 outln!("trap -- '{}' {name}", command.replace('\'', "'\\''"));
             }
         }
         return 0;
     };
+    if action == "-l" {
+        for name in SIGNALS {
+            if let Some(number) = sys::signal_number(name) {
+                outln!("{number:2}  SIG{name}");
+            }
+        }
+        return 0;
+    }
+    if action == "-p" {
+        for name in trap_events().filter(|n| events.is_empty() || events.iter().any(|e| e == n)) {
+            if let Some(command) = shell.traps.get(name) {
+                outln!("trap -- '{}' {name}", command.replace('\'', "'\\''"));
+            }
+        }
+        return 0;
+    }
     if events.is_empty() {
         errln!("intentshell: trap: usage: trap COMMAND EVENT...");
         return 2;
@@ -179,21 +207,24 @@ pub fn trap(shell: &mut Shell, args: &[String]) -> i32 {
         let upper = upper.strip_prefix("SIG").unwrap_or(&upper);
         let name = match upper {
             "0" => "EXIT",
-            "1" => "HUP",
-            "2" => "INT",
-            "15" => "TERM",
+            number if number.bytes().all(|b| b.is_ascii_digit()) => SIGNALS
+                .iter()
+                .find(|s| number.parse().ok() == sys::signal_number(s))
+                .copied()
+                .unwrap_or(number),
             other => other,
         };
-        let Some(name) = TRAPS.iter().find(|t| **t == name) else {
+        let Some(name) = trap_events().find(|t| *t == name) else {
+            let known: Vec<_> = trap_events().collect();
             errln!(
                 "intentshell: trap: '{event}' is not one of {}",
-                TRAPS.join(" ")
+                known.join(" ")
             );
             status = 1;
             continue;
         };
         if action == "-" {
-            shell.traps.remove(*name);
+            shell.traps.remove(name);
         } else {
             shell.traps.insert(name.to_string(), action.clone());
         }
@@ -210,18 +241,18 @@ pub fn watch_signals(shell: &Shell) -> bool {
     // A script with an EXIT trap runs it when a signal ends it, too.
     let cleanup = shell.traps.contains_key("EXIT") && !shell.config.interactive;
     let mut ok = true;
-    for name in &TRAPS[1..] {
+    for name in SIGNALS {
         ok &= match shell.traps.get(*name) {
             Some(command) if command.is_empty() => sys::ignore_signal(name),
             Some(_) => sys::catch_signal(name),
-            None if cleanup => sys::catch_signal(name),
+            None if cleanup && matches!(*name, "HUP" | "INT" | "TERM") => sys::catch_signal(name),
             None => {
                 sys::release_signal(name);
                 true
             }
         };
     }
-    ok || shell.traps.keys().all(|k| k == "EXIT")
+    ok || shell.traps.keys().all(|k| EVENTS.contains(&k.as_str()))
 }
 
 /// Where `getopts` is within the current argument.

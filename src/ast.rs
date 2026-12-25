@@ -20,9 +20,11 @@ pub enum StmtKind {
         elif_branches: Vec<(List, Vec<Statement>)>,
         else_body: Option<Vec<Statement>>,
     },
+    /// `for`, or with `menu` the `select` that asks which item to take.
     For {
         var: String,
         items: Vec<Word>,
+        menu: bool,
         body: Vec<Statement>,
     },
     While {
@@ -102,6 +104,18 @@ impl CondExpr {
 pub struct MatchArm {
     pub patterns: Vec<Word>,
     pub body: Vec<Statement>,
+    pub then: ArmEnd,
+}
+
+/// What happens after the commands of an arm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArmEnd {
+    /// `;;`: nothing more.
+    Done,
+    /// `;&`: the commands of the next arm run too.
+    FallThrough,
+    /// `;;&`: the patterns after it are tried as well.
+    TestNext,
 }
 
 #[derive(Debug, Clone, PartialEq)]

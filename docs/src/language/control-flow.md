@@ -69,7 +69,8 @@ case $file in
 esac
 ```
 
-The first pattern that fits wins. `;&` and `;;&` are not supported. Inside
+The first pattern that fits wins. After `;&` instead of `;;` the commands of the
+next pattern run too, and after `;;&` the patterns below are tried as well. Inside
 `$( )`, write the pattern as `(a)`.
 
 ## [[ ... ]]
@@ -110,8 +111,8 @@ end
 The words after `in` are expanded, including globs and command substitutions,
 and the body runs once for each result with the variable set to it. The
 variable keeps its last value after the loop. `done` is accepted in place of
-`end`. `for a in "$@"` visits each argument. A `for` without `in` is a parse
-error, except for [`for ((i = 0; i < 3; i++))`](arithmetic.md#commands). Because there is no word splitting, `for w in $text` iterates once. To
+`end`. `for a in "$@"` visits each argument. Without `in`, it goes
+through the arguments. There is also [`for ((i = 0; i < 3; i++))`](arithmetic.md#commands). Because there is no word splitting, `for w in $text` iterates once. To
 loop over lines, put them in a [list](expansion.md#lists) or read them with
 `while read`:
 
@@ -255,6 +256,21 @@ tab completion.
 
 `exit [n]` ends the shell, script or `ish -c` with status `n`, or with the
 status of the previous command if `n` is omitted.
+
+## select
+
+`select` shows a numbered menu on standard error, reads a number and runs its
+body with the item in the variable and the line in `REPLY`. It asks again until
+`break` or the end of the input. `PS3` is the prompt, and an empty line shows
+the menu again.
+
+```ish
+select host in web1 web2 db1 do
+  if test -z "$host" then continue end
+  ssh $host uptime
+  break
+end
+```
 
 ## A longer example
 

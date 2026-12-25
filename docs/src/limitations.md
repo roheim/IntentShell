@@ -15,7 +15,7 @@ tell a deliberate design choice from a gap.
 | Word splitting | unquoted `$var` splits on whitespace | never; a variable is always one word (`$@` is one per argument, quoted or not, and a list one per item) |
 | Subshells | a separate process | `( ... )` and `$(...)` run in the shell, which puts its state back afterwards; `$$` is the same inside |
 | Pipelines | each stage in a subshell | builtins, functions and blocks run in the shell itself, so the last stage can set variables |
-| Function variables | global unless declared `local` | every change inside a function is discarded on return |
+| Function variables | global unless declared `local` | every change inside a function is discarded on return, except with `declare -g` |
 | `then` / `do` | required | optional |
 | `test` | many options | the ones listed in [Builtin commands](builtins.md#tests-and-io) |
 | Natural language | none | a line that is not a command may be planned as an [intent](intent.md) |
@@ -30,6 +30,8 @@ would, so check for them when you port a script.
 |---|---|---|
 | `read line` | backslashes are kept, as with `read -r` | |
 | `IFS=:` | only `read` and `"$*"` use it; `$var` is not split | `read -a`, or the [string operators](language/expansion.md#string-operators) |
+| `cd`, `pwd` | always use the real path of a directory, as with `-P` | |
+| `declare -f` | prints only the names of functions | |
 | `${NAME@Q}` | always writes single quotes | |
 
 ## Not supported
@@ -37,18 +39,15 @@ would, so check for them when you port a script.
 These produce an error or "command not found", or are treated as plain text.
 `ish check` finds most of them in a script:
 
-- `;&` and `;;&` in `case`, and redirections after the body of `name() { ... }`
 - parameter expansion other than the listed
   [string operators](language/expansion.md#string-operators), such as
   `${!PREFIX*}`
 - in a regular expression after `=~`: back-references (`\1`) and `\w`, `\d`, `\b`
 - redirection of file descriptors other than 0, 1 and 2 (`3>`, `exec 3<file`),
   `>|` and `<>`
-- `set` options other than `-e`, `-f`, `-u`, `-x` and `-o pipefail`
-- the builtins `declare`, `let`, `select`, `mapfile`, `pushd`,
-  `popd`, `suspend`, `times` and `hash`
-- `cd -P`, `export -p` and `-n`, and `wait -n`
-- `trap` for signals other than `HUP`, `INT` and `TERM`, and `ERR` or `DEBUG`
+- `set` options that `set -o` does not list, such as `-m` and `-v`
+- `declare -A` (lists with names as keys) and `-n` (references)
+- `trap` for `RETURN`
 - reading `/etc/profile` or `~/.profile` (see [Configuration](configuration.md))
 
 ## Job control and platforms

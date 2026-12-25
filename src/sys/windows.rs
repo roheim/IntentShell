@@ -437,6 +437,25 @@ pub fn ignore_signal(_name: &str) -> bool {
 
 pub fn release_signal(_name: &str) {}
 
+pub fn signal_number(_name: &str) -> Option<i32> {
+    None
+}
+
+pub fn signal_waiting() -> Option<&'static str> {
+    None
+}
+
+pub fn suspend(_force: bool) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "not supported on Windows",
+    ))
+}
+
+pub fn own_times() -> (f64, f64) {
+    (0.0, 0.0)
+}
+
 pub fn take_signal() -> Option<(&'static str, i32)> {
     None
 }

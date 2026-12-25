@@ -712,10 +712,11 @@ is written as in
 and works as
 .B match
 does.
+After
 .B ;&
-and
+the commands of the next pattern run too, and after
 .B ;;&
-are not supported.
+the patterns below are tried as well.
 .SS [[ ... ]]
 .BI [[ " expression " ]]
 tests strings, numbers and files with the tests of
@@ -753,8 +754,29 @@ The variable keeps its last value after the loop.
 .B done
 may be used instead of
 .BR end .
-There is no form without
-.BR in .
+Without
+.B in
+it goes through the arguments.
+.SS select
+.RS
+.nf
+select \fIname\fR in \fIword ...\fR do
+  \fIlist\fR
+end
+.fi
+.RE
+.PP
+Shows a numbered menu, reads a number and runs the
+.I list
+with the chosen item in
+.I name
+and the line in
+.BR REPLY ,
+until
+.B break
+or the end of the input.
+.B PS3
+is the prompt.
 .SS while
 .RS
 .nf
@@ -904,9 +926,7 @@ Blocks end with
 .IP \(bu 3
 No word splitting: use quoting for glob safety, not for spaces.
 .IP \(bu 3
-No
-.B declare
-or parameter-expansion operators other than those listed above.
+No parameter-expansion operators other than those listed above.
 .IP \(bu 3
 .B IFS
 is used only by

@@ -1,5 +1,5 @@
 use crate::ast::{
-    Command, CondExpr, List, ListOp, MatchArm, Pipeline, Redirect, RedirectKind, Script,
+    ArmEnd, Command, CondExpr, List, ListOp, MatchArm, Pipeline, Redirect, RedirectKind, Script,
     SimpleCommand, Statement, StmtKind, Word, WordPart,
 };
 use crate::lexer::{tokenize_at, SpannedToken, Token};
@@ -110,18 +110,30 @@ impl<'a> Parser<'a> {
 
     fn skip_separators(&mut self) {
         while matches!(self.peek(), Some(Token::Newline | Token::Semi))
-            && !(self.in_case && self.at_double_semi())
+            && !(self.in_case && self.arm_end().is_some())
         {
             self.pos += 1;
         }
     }
 
-    /// Is the parser at `;;`?
-    fn at_double_semi(&self) -> bool {
-        matches!(
-            self.tokens.get(self.pos..self.pos + 2),
-            Some([a, b]) if a.token == Token::Semi && b.token == Token::Semi && a.end == b.start
-        )
+    /// The `;;`, `;&` or `;;&` at the parser, and how many tokens it is.
+    fn arm_end(&self) -> Option<(ArmEnd, usize)> {
+        let is = |i: usize, token: Token| {
+            let at = self.pos + i;
+            self.tokens.get(at).is_some_and(|t| t.token == token)
+                && (i == 0 || self.tokens[at - 1].end == self.tokens[at].start)
+        };
+        if !is(0, Token::Semi) {
+            None
+        } else if is(1, Token::Amp) {
+            Some((ArmEnd::FallThrough, 2))
+        } else if !is(1, Token::Semi) {
+            None
+        } else if is(2, Token::Amp) {
+            Some((ArmEnd::TestNext, 3))
+        } else {
+            Some((ArmEnd::Done, 2))
+        }
     }
 
     fn parse_statements(
@@ -145,7 +157,7 @@ impl<'a> Parser<'a> {
         let mut stmts = Vec::new();
         loop {
             self.skip_separators();
-            if self.pos >= self.tokens.len() || (self.in_case && self.at_double_semi()) {
+            if self.pos >= self.tokens.len() || (self.in_case && self.arm_end().is_some()) {
                 break;
             }
             if let Some(kw) = self.peek_word() {
@@ -157,6 +169,8 @@ impl<'a> Parser<'a> {
                 break;
             }
             let stmt = self.parse_statement()?;
+            // `&` separates too.
+            let separated = stmt.background;
             stmts.push(stmt);
             // Require separator or stop keyword after statement
             match self.peek() {
@@ -167,7 +181,7 @@ impl<'a> Parser<'a> {
                     // Already consumed in parse_statement
                 }
                 None => break,
-                Some(Token::LParen) => {
+                Some(Token::LParen) if !separated => {
                     return Err(ParseError {
                         message: "unexpected '('".to_string(),
                         at: self.offset(),
@@ -351,9 +365,17 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// Is `select` the loop here, and not a program of that name?
+    fn at_select(&self) -> bool {
+        let next = |i: usize| self.tokens.get(self.pos + i).map(|t| &t.token);
+        select_starts(next(1), next(2))
+    }
+
     fn parse_for(&mut self) -> Result<StmtKind, ParseError> {
         let opener = self.offset();
-        self.next_tok(); // consume 'for'
+        let menu = self.peek_word().as_deref() == Some("select");
+        let word = if menu { "select" } else { "for" };
+        self.next_tok(); // consume 'for' or 'select'
         if matches!(self.peek(), Some(Token::Arith(_))) {
             return self.parse_for_arithmetic(opener);
         }
@@ -372,20 +394,28 @@ impl<'a> Parser<'a> {
                 });
             }
         };
-        if self.peek_word().as_deref() != Some("in") {
+        let mut items = Vec::new();
+        if self.peek_word().as_deref() == Some("in") {
+            self.next_tok(); // consume 'in'
+            while let Some(Token::Word(w)) = self.peek().cloned() {
+                if w.is_plain_literal() && w.as_literal().as_deref() == Some("do") {
+                    break;
+                }
+                self.next_tok();
+                items.push(w);
+            }
+        } else if matches!(self.peek(), Some(Token::Newline | Token::Semi))
+            || self.peek_word().as_deref() == Some("do")
+        {
+            // Without `in` it goes through the arguments.
+            items.push(Word {
+                parts: vec![WordPart::Var("@".to_string())],
+            });
+        } else {
             return Err(ParseError {
-                message: "expected 'in' in 'for' loop".to_string(),
+                message: format!("expected 'in' in '{word}' loop"),
                 at: self.offset(),
             });
-        }
-        self.next_tok(); // consume 'in'
-        let mut items = Vec::new();
-        while let Some(Token::Word(w)) = self.peek().cloned() {
-            if w.is_plain_literal() && w.as_literal().as_deref() == Some("do") {
-                break;
-            }
-            self.next_tok();
-            items.push(w);
         }
         self.skip_separators();
         if self.peek_word().as_deref() == Some("do") {
@@ -398,12 +428,17 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 return Err(ParseError {
-                    message: "expected 'end' (or 'done') to close 'for'".to_string(),
+                    message: format!("expected 'end' (or 'done') to close '{word}'"),
                     at: opener,
                 });
             }
         }
-        Ok(StmtKind::For { var, items, body })
+        Ok(StmtKind::For {
+            var,
+            items,
+            menu,
+            body,
+        })
     }
 
     fn parse_while(&mut self) -> Result<StmtKind, ParseError> {
@@ -539,14 +574,35 @@ impl<'a> Parser<'a> {
         } else {
             return error("expected '{' after 'NAME()'", start);
         };
-        // They would be done now, and `sh` does them at each call.
-        let at = self.offset();
-        if self.parse_redirect()?.is_some() {
-            return error(
-                "a redirection after a function body is not supported; redirect inside it",
-                at,
-            );
+        // Redirections after the body are done at each call.
+        let from = self.offset();
+        let mut redirects = Vec::new();
+        while let Some(r) = self.parse_redirect()? {
+            redirects.push(r);
         }
+        let body = if redirects.is_empty() {
+            body
+        } else {
+            let raw = self.source.get(start..from).unwrap_or("").to_string();
+            let block = Command::Block {
+                kind: Box::new(StmtKind::Group(body)),
+                redirects,
+                start,
+                raw,
+            };
+            vec![Statement {
+                kind: StmtKind::List(List {
+                    first: Pipeline {
+                        negated: false,
+                        timed: false,
+                        commands: vec![block],
+                    },
+                    rest: Vec::new(),
+                }),
+                background: false,
+                start,
+            }]
+        };
         Ok(StmtKind::FnDef {
             name,
             params: Vec::new(),
@@ -601,13 +657,14 @@ impl<'a> Parser<'a> {
                 }
             }
             let body = self.parse_statements(&["esac"])?;
-            arms.push(MatchArm { patterns, body });
-            if self.at_double_semi() {
-                self.pos += 2;
-                // `;;&` goes on to test the next pattern.
-                if matches!(self.peek(), Some(Token::Amp)) {
-                    return error("';;&' is not supported", self.offset());
-                }
+            let end = self.arm_end();
+            arms.push(MatchArm {
+                patterns,
+                body,
+                then: end.map_or(ArmEnd::Done, |(then, _)| then),
+            });
+            if let Some((_, tokens)) = end {
+                self.pos += tokens;
             } else if self.peek().is_none() {
                 return error("expected 'esac' to close 'case'", opener);
             } else if self.peek_word().as_deref() != Some("esac") {
@@ -763,6 +820,7 @@ impl<'a> Parser<'a> {
                 arms.push(MatchArm {
                     patterns: split_patterns(&words),
                     body,
+                    then: ArmEnd::Done,
                 });
                 continue;
             }
@@ -923,6 +981,7 @@ impl<'a> Parser<'a> {
             Some("{") => self.parse_group()?,
             Some("if") => self.parse_if()?,
             Some("for") => self.parse_for()?,
+            Some("select") if self.at_select() => self.parse_for()?,
             Some("while" | "until") => self.parse_while()?,
             Some("match") => self.parse_match()?,
             Some("case") => self.parse_case()?,
@@ -1098,6 +1157,17 @@ impl<'a> Parser<'a> {
             raw,
         })
     }
+}
+
+/// Do these tokens after `select` make it a loop?
+pub(crate) fn select_starts(name: Option<&Token>, next: Option<&Token>) -> bool {
+    let literal = |t: Option<&Token>| match t {
+        Some(Token::Word(w)) if w.is_plain_literal() => w.as_literal(),
+        _ => None,
+    };
+    literal(name).is_some_and(|n| is_valid_ident(&n))
+        && (matches!(next, Some(Token::Semi | Token::Newline))
+            || matches!(literal(next).as_deref(), Some("in" | "do")))
 }
 
 /// Split the word lists of a `match` arm at unquoted commas.

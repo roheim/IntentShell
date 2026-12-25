@@ -77,6 +77,19 @@ pub enum LoopSignal {
     Continue,
 }
 
+/// Options of `set` that are off unless a script asks for them.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Options {
+    /// `set -a`: every variable that is set is exported.
+    pub allexport: bool,
+    /// `set -n`: read commands without running them.
+    pub noexec: bool,
+    /// `set -E`: functions, `( )` and `$( )` run the ERR trap too.
+    pub errtrace: bool,
+    /// `set -T`: the same for the DEBUG trap.
+    pub functrace: bool,
+}
+
 pub struct Shell {
     pub vars: HashMap<String, String>,
     /// Items of the variables that hold a list. `vars` has the same names with
@@ -101,6 +114,19 @@ pub struct Shell {
     pub pipefail: bool,
     /// `set -f`: patterns are not matched with file names.
     pub noglob: bool,
+    /// `$$`, which a copy of the shell in the background keeps.
+    pid: u32,
+    /// The other options of `set`.
+    pub options: Options,
+    /// Letters of `declare -i`, `-l` and `-u` by variable name.
+    pub attributes: HashMap<String, String>,
+    /// Variables that `declare -g` keeps when a function returns.
+    pub globals: HashSet<String>,
+    /// The directories of `pushd`, without the current one.
+    pub dir_stack: Vec<PathBuf>,
+    /// A trap is running, and the text of the command that set it off.
+    pub in_trap: bool,
+    pub trap_command: String,
     /// The line of the command that is running, for `$LINENO`.
     pub line: usize,
     /// Process substitutions of the commands now running.
@@ -207,6 +233,13 @@ impl Shell {
             xtrace: false,
             pipefail: false,
             noglob: false,
+            pid: std::process::id(),
+            options: Options::default(),
+            attributes: HashMap::new(),
+            globals: HashSet::new(),
+            dir_stack: Vec::new(),
+            in_trap: false,
+            trap_command: String::new(),
             line: 0,
             procsubs: Vec::new(),
             orphans: Vec::new(),
@@ -297,7 +330,7 @@ impl Shell {
     pub fn get_var(&self, name: &str) -> Option<String> {
         match name {
             "?" => Some(self.last_status.to_string()),
-            "$" => Some(std::process::id().to_string()),
+            "$" => Some(self.pid.to_string()),
             "#" => Some(self.positional_args.len().to_string()),
             "@" => Some(self.positional_args.join(" ")),
             // `"$*"` joins with the first character of a set `IFS`.
@@ -344,9 +377,13 @@ impl Shell {
                     (self.nounset, 'u'),
                     (self.xtrace, 'x'),
                     (self.noglob, 'f'),
+                    (self.options.allexport, 'a'),
+                    (self.options.errtrace, 'E'),
+                    (self.options.functrace, 'T'),
                 ];
                 Some(flags.iter().filter(|f| f.0).map(|f| f.1).collect())
             }
+            "BASH_COMMAND" if self.in_trap => Some(self.trap_command.clone()),
             "LINENO" => Some(self.line.to_string()),
             "SECONDS" => Some(self.started.elapsed().as_secs().to_string()),
             "UID" => crate::sys::process_owner().map(|id| id.to_string()),
@@ -376,7 +413,7 @@ impl Shell {
         if self.is_protected(name) {
             return;
         }
-        self.set_var(name, &items.join(" "));
+        self.store(name, items.join(" "));
         self.lists.insert(name.to_string(), items);
     }
 
@@ -396,11 +433,45 @@ impl Shell {
         if self.is_protected(name) {
             return;
         }
+        let value = self.converted(name, value);
+        self.store(name, value);
+    }
+
+    fn store(&mut self, name: &str, value: String) {
         self.lists.remove(name);
-        self.vars.insert(name.to_string(), value.to_string());
-        if env::var_os(name).is_some() {
-            env::set_var(name, value);
+        let export =
+            self.options.allexport && crate::parser::is_valid_ident(name) && !value.contains('\0');
+        if export || env::var_os(name).is_some() {
+            env::set_var(name, &value);
         }
+        self.vars.insert(name.to_string(), value);
+    }
+
+    /// `value` as `declare -i`, `-l` or `-u` want it for this variable.
+    fn converted(&mut self, name: &str, value: &str) -> String {
+        let mut value = value.to_string();
+        for c in self
+            .attributes
+            .get(name)
+            .cloned()
+            .unwrap_or_default()
+            .chars()
+        {
+            value = match c {
+                'u' => value.to_uppercase(),
+                'l' => value.to_lowercase(),
+                _ if value.trim().is_empty() => "0".to_string(),
+                _ => match crate::arith::eval(self, &value) {
+                    Ok(n) => n.to_string(),
+                    Err(e) => {
+                        errln!("intentshell: {name}: {e}");
+                        self.expand_failed = true;
+                        value
+                    }
+                },
+            };
+        }
+        value
     }
 
     pub fn export_var(&mut self, name: &str, value: Option<&str>) {
@@ -410,12 +481,20 @@ impl Shell {
         let val = match value {
             Some(v) => {
                 self.lists.remove(name);
-                v.to_string()
+                self.converted(name, v)
             }
             None => self.vars.get(name).cloned().unwrap_or_default(),
         };
         self.vars.insert(name.to_string(), val.clone());
         env::set_var(name, val);
+    }
+
+    /// Programs no longer get the variable; the shell keeps it.
+    pub fn unexport_var(&mut self, name: &str) {
+        if let Ok(value) = env::var(name) {
+            self.vars.entry(name.to_string()).or_insert(value);
+        }
+        env::remove_var(name);
     }
 
     pub fn unset_var(&mut self, name: &str) {
@@ -424,6 +503,7 @@ impl Shell {
         }
         self.vars.remove(name);
         self.lists.remove(name);
+        self.attributes.remove(name);
         env::remove_var(name);
     }
 

@@ -1,6 +1,6 @@
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::ansi::{
     paint, BOLD, BRIGHT_CYAN, BRIGHT_GREEN, BRIGHT_MAGENTA, CYAN, DIM, GREEN, RED, YELLOW,
@@ -16,6 +16,17 @@ use crate::table::{age_seconds, format_bytes, format_relative_time, Table};
 const BUILTINS: &[&str] = &[
     "disown",
     "ulimit",
+    "declare",
+    "typeset",
+    "let",
+    "mapfile",
+    "readarray",
+    "pushd",
+    "popd",
+    "dirs",
+    "times",
+    "hash",
+    "suspend",
     ":",
     "cd",
     "conn",
@@ -128,6 +139,15 @@ pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
         "eval" => crate::shellcmds::eval(shell, args),
         "disown" => crate::shellcmds::disown(shell, args),
         "ulimit" => crate::shellcmds::ulimit(shell, args),
+        "declare" | "typeset" => crate::morecmds::declare(shell, args),
+        "let" => crate::morecmds::let_(shell, args),
+        "mapfile" | "readarray" => crate::morecmds::mapfile(shell, args),
+        "pushd" => crate::morecmds::pushd(shell, args),
+        "popd" => crate::morecmds::popd(shell, args),
+        "dirs" => crate::morecmds::dirs(shell, args),
+        "times" => crate::morecmds::times(),
+        "hash" => crate::morecmds::hash(shell, args),
+        "suspend" => crate::morecmds::suspend(args),
         "command" => crate::shellcmds::command(shell, args),
         // Running a command through these is handled by the evaluator.
         "builtin" | "exec" => 0,
@@ -201,6 +221,18 @@ pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
 }
 
 fn cmd_cd(shell: &mut Shell, args: &[String]) -> i32 {
+    // The shell always knows a directory by its real path, as with `-P`.
+    let mut args = args;
+    while let [option, rest @ ..] = args {
+        match option.as_str() {
+            "-P" | "-L" => args = rest,
+            "--" => {
+                args = rest;
+                break;
+            }
+            _ => break,
+        }
+    }
     let target = if let Some(arg) = args.first() {
         if arg == "-" {
             let previous = shell.prev_dir.clone();
@@ -221,8 +253,13 @@ fn cmd_cd(shell: &mut Shell, args: &[String]) -> i32 {
         sys::home_dir().unwrap_or_else(sys::root_dir)
     };
 
+    i32::from(!change_directory(shell, "cd", &target))
+}
+
+/// Go to `target` for the builtin `cmd`, or say why not.
+pub(crate) fn change_directory(shell: &mut Shell, cmd: &str, target: &Path) -> bool {
     let current = shell.cwd();
-    match env::set_current_dir(&target) {
+    match env::set_current_dir(target) {
         Ok(()) => {
             shell.prev_dir = Some(current.clone());
             env::set_var("OLDPWD", &current);
@@ -231,11 +268,11 @@ fn cmd_cd(shell: &mut Shell, args: &[String]) -> i32 {
                 shell.cwd().display().to_string(),
             ];
             crate::hooks::run(shell, "chdir", &hook_args);
-            0
+            true
         }
         Err(e) => {
-            errln!("intentshell: cd: {}: {e}", target.display());
-            1
+            errln!("intentshell: {cmd}: {}: {e}", target.display());
+            false
         }
     }
 }
@@ -352,7 +389,34 @@ fn unescape(s: &str) -> String {
     out
 }
 
+/// `export [-n] [NAME[=VALUE]...]`, `export -p` to list them as commands.
 fn cmd_export(shell: &mut Shell, args: &[String]) -> i32 {
+    if args == ["-p"] {
+        for (k, v) in env::vars().filter(|(k, _)| crate::parser::is_valid_ident(k)) {
+            outln!("export {k}='{}'", v.replace('\'', "'\\''"));
+        }
+        return 0;
+    }
+    if let Some(("-n", names)) = args.split_first().map(|(a, rest)| (a.as_str(), rest)) {
+        for a in names {
+            let (name, value) = match a.split_once('=') {
+                Some((k, v)) => (k, Some(v)),
+                None => (a.as_str(), None),
+            };
+            if !crate::parser::is_valid_ident(name) {
+                return bad_name("export", a);
+            }
+            shell.unexport_var(name);
+            if let Some(value) = value {
+                shell.set_var(name, value);
+            }
+        }
+        return 0;
+    }
+    let args = match args.first() {
+        Some(a) if a == "--" => &args[1..],
+        _ => args,
+    };
     if args.is_empty() {
         for (k, v) in env::vars() {
             outln!("{k}={v}");
@@ -422,6 +486,14 @@ fn cmd_set(shell: &mut Shell, args: &[String]) -> i32 {
                 'u' => "nounset",
                 'x' => "xtrace",
                 'f' => "noglob",
+                'a' => "allexport",
+                'n' => "noexec",
+                'E' => "errtrace",
+                'T' => "functrace",
+                'o' if args.get(i).is_none() => {
+                    print_options(shell, on);
+                    continue;
+                }
                 'o' => {
                     i += 1;
                     args.get(i - 1).map_or("", String::as_str)
@@ -434,6 +506,11 @@ fn cmd_set(shell: &mut Shell, args: &[String]) -> i32 {
                 "xtrace" => shell.xtrace = on,
                 "pipefail" => shell.pipefail = on,
                 "noglob" => shell.noglob = on,
+                "allexport" => shell.options.allexport = on,
+                // At the prompt there would be no way back.
+                "noexec" => shell.options.noexec = on && !shell.config.interactive,
+                "errtrace" => shell.options.errtrace = on,
+                "functrace" => shell.options.functrace = on,
                 _ => return bad_option(name),
             }
         }
@@ -441,10 +518,30 @@ fn cmd_set(shell: &mut Shell, args: &[String]) -> i32 {
     0
 }
 
+/// `set -o` for people, `set +o` as commands.
+fn print_options(shell: &Shell, table: bool) {
+    let o = &shell.options;
+    for (name, on) in [
+        ("allexport", o.allexport),
+        ("errexit", shell.errexit),
+        ("errtrace", o.errtrace),
+        ("functrace", o.functrace),
+        ("noexec", o.noexec),
+        ("noglob", shell.noglob),
+        ("nounset", shell.nounset),
+        ("pipefail", shell.pipefail),
+        ("xtrace", shell.xtrace),
+    ] {
+        if table {
+            outln!("{name:<15} {}", if on { "on" } else { "off" });
+        } else {
+            outln!("set {}o {name}", if on { '-' } else { '+' });
+        }
+    }
+}
+
 fn bad_option(option: &str) -> i32 {
-    errln!(
-        "intentshell: set: unsupported option '{option}' (it has -e, -f, -u, -x and -o pipefail)"
-    );
+    errln!("intentshell: set: unsupported option '{option}' (set -o lists them)");
     2
 }
 
@@ -589,8 +686,28 @@ fn cmd_wait(shell: &mut Shell, args: &[String]) -> i32 {
         sys::watch_interrupt();
     }
     let mut status = 0;
-    if args.is_empty() {
-        while shell.jobs.iter().any(|j| !j.stopped) && !(watching && sys::interrupted()) {
+    // A signal that has a trap ends the wait, and then the trap runs.
+    let trapped = || sys::signal_waiting().filter(|s| *s != "CHLD");
+    let mut args = args;
+    if args.first().is_some_and(|a| a == "-n") {
+        args = &[];
+        status = loop {
+            if !shell.job_statuses.is_empty() {
+                break shell.job_statuses.remove(0).1;
+            }
+            if !shell.jobs.iter().any(|j| !j.stopped) {
+                break 127;
+            }
+            if trapped().is_some() || (watching && sys::interrupted()) {
+                break 0;
+            }
+            pause(shell);
+        };
+    } else if args.is_empty() {
+        while trapped().is_none()
+            && shell.jobs.iter().any(|j| !j.stopped)
+            && !(watching && sys::interrupted())
+        {
             pause(shell);
         }
         shell.job_statuses.clear();
@@ -600,9 +717,14 @@ fn cmd_wait(shell: &mut Shell, args: &[String]) -> i32 {
             Some(n) => n.parse() == Ok(j.id),
             None => a.parse() == Ok(j.pid),
         };
-        while shell.jobs.iter().any(|j| named(j) && !j.stopped) && !(watching && sys::interrupted())
+        while trapped().is_none()
+            && shell.jobs.iter().any(|j| named(j) && !j.stopped)
+            && !(watching && sys::interrupted())
         {
             pause(shell);
+        }
+        if trapped().is_some() {
+            break;
         }
         status = match shell.job_statuses.iter().position(|(j, _)| named(j)) {
             Some(i) => shell.job_statuses.remove(i).1,
@@ -615,6 +737,9 @@ fn cmd_wait(shell: &mut Shell, args: &[String]) -> i32 {
                 }
             }
         };
+    }
+    if let Some(number) = trapped().and_then(sys::signal_number) {
+        status = 128 + number;
     }
     if watching {
         if sys::interrupted() {

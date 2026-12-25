@@ -516,7 +516,18 @@ pub fn set_resource_limit(flag: char, soft: u64, hard: u64) -> io::Result<()> {
 const TRAPPED: &[(&str, c_int)] = &[
     ("HUP", libc::SIGHUP),
     ("INT", libc::SIGINT),
+    ("QUIT", libc::SIGQUIT),
+    ("USR1", libc::SIGUSR1),
+    ("USR2", libc::SIGUSR2),
+    ("PIPE", libc::SIGPIPE),
+    ("ALRM", libc::SIGALRM),
     ("TERM", libc::SIGTERM),
+    ("CHLD", libc::SIGCHLD),
+    ("CONT", libc::SIGCONT),
+    ("TSTP", libc::SIGTSTP),
+    ("TTIN", libc::SIGTTIN),
+    ("TTOU", libc::SIGTTOU),
+    ("WINCH", libc::SIGWINCH),
 ];
 
 /// One bit per caught signal that has arrived.
@@ -567,6 +578,36 @@ pub fn release_signal(name: &str) {
     }
 }
 
+pub fn signal_number(name: &str) -> Option<i32> {
+    TRAPPED.iter().find(|(n, _)| *n == name).map(|(_, s)| *s)
+}
+
+/// The name of a caught signal that has arrived, which stays for `take_signal`.
+pub fn signal_waiting() -> Option<&'static str> {
+    let pending = PENDING.load(Ordering::Relaxed);
+    TRAPPED
+        .iter()
+        .find(|(_, signal)| pending & (1 << (signal & 31)) != 0)
+        .map(|(name, _)| *name)
+}
+
+/// Stop this process until another one continues it.
+pub fn suspend(force: bool) -> io::Result<()> {
+    // SAFETY: plain calls about this process.
+    unsafe {
+        // The first process of a terminal has nobody to continue it.
+        if !force && libc::getsid(0) == libc::getpid() {
+            return Err(io::Error::other(
+                "this is a login shell, which nothing would continue",
+            ));
+        }
+        if libc::kill(libc::getpid(), libc::SIGSTOP) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
 /// A caught signal that has arrived: its name and number.
 pub fn take_signal() -> Option<(&'static str, i32)> {
     if PENDING.load(Ordering::Relaxed) == 0 {
@@ -585,10 +626,24 @@ pub fn replace_process(mut command: Command) -> io::Result<()> {
 
 /// CPU seconds `(user, system)` used by children that have ended.
 pub fn children_times() -> (f64, f64) {
+    cpu_times(true)
+}
+
+/// CPU seconds `(user, system)` used by this process.
+pub fn own_times() -> (f64, f64) {
+    cpu_times(false)
+}
+
+fn cpu_times(children: bool) -> (f64, f64) {
     // SAFETY: getrusage fills the struct it is given.
     unsafe {
         let mut usage: libc::rusage = std::mem::zeroed();
-        if libc::getrusage(libc::RUSAGE_CHILDREN, &mut usage) != 0 {
+        let whose = if children {
+            libc::RUSAGE_CHILDREN
+        } else {
+            libc::RUSAGE_SELF
+        };
+        if libc::getrusage(whose, &mut usage) != 0 {
             return (0.0, 0.0);
         }
         let seconds = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1e6;
