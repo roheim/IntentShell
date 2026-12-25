@@ -1,7 +1,7 @@
 # Differences from POSIX sh
 
 `ish` looks like `sh` and `bash` for everyday command lines, but it is a
-different, smaller language. This page lists what differs, so that you can
+different language. This page lists what differs, so that you can
 tell a deliberate design choice from a gap.
 
 ## Deliberate differences
@@ -33,16 +33,39 @@ would, so check for them when you port a script.
 |---|---|---|
 | `read line` | backslashes are kept, as with `read -r` | `set -o sh` |
 | `IFS=:` | only `read` and `"$*"` use it; `$var` is not split | `set -o sh`, `read -a`, or the [string operators](language/expansion.md#string-operators) |
+| `unset 'a[1]'` | the items after it move up | |
+| `a=([5]=x)` | the items before it exist and are empty | `declare -A a` |
+| `return 300`, `return -1` | `$?` is 300 and -1, not 44 and 255 | a status from 0 to 255 |
+| `${PIPESTATUS[0]}`, `$FUNCNAME`, `$BASH_SOURCE`, `$BASH_VERSION`, `$BASHPID`, `$EUID`, `$EPOCHSECONDS`, `$HOSTNAME`, `$OSTYPE`, `$-` | not set by the shell, so empty unless the environment has them | `set -o pipefail`; `id -u`, `date +%s`, `hostname`, `uname` |
+| `$OPTIND` before the first `getopts` | empty, not 1 | `OPTIND=1` |
+| `echo -e '\x41'`, `printf '\101'` | only `\n`, `\t`, `\r`, `\\` and `\0` are escapes | `echo $'\x41'` |
+| `echo -E text` | prints `-E` too | `echo text` |
+| `$"text"` | a `$` and then the text | `"text"` |
+| `read -p PROMPT` | prints the prompt also when the input is not a terminal | |
+| `time { ...; }` | does not print the times | `time ( ... )` |
+| `type -t NAME`, `type -a`, `type -P` | takes the option for a name; the status is 1 | `command -v NAME` |
 
 ## Not supported
 
 These produce an error or "command not found", or are treated as plain text.
 `ish check` finds most of them in a script:
 
+- the options `-t`, `-s`, `-n`, `-N`, `-d`, `-i` and `-e` of `read`, and options written
+  together, as in `read -ra`: write `read -a`
+- `function name { ... }`: write `name() { ... }` or `fn name() ... end`
+- `for x in a b; { ... }` with braces
 - parameter expansion other than the listed
   [string operators](language/expansion.md#string-operators), such as
-  `${NAME@A}`
-- `set` options that `set -o` does not list, such as `-h` and `-k`
+  `${NAME@A}`, `${NAME@E}` and `${NAME@a}`
+- extended patterns such as `@(a|b)` and `!(a)`, and `shopt`
+- numbers in another base, `$((16#ff))`: `0x` and a leading `0` work
+- `%q`, `%g` and `%(...)T` in `printf`
+- the tests `-t`, `-o OPTION`, `-O`, `-G`, `-N`, `-g`, `-u`, `-k`, `-b` and `-c`, and `<` and `>`
+  in `test` and `[` (`[[ a < b ]]` works)
+- `exec -a NAME`, `command -p`, and letters in `umask`, as in `umask -S` and
+  `umask u=rwx`
+- `coproc`, `caller`, `enable`, `complete`, `compgen`, `bind`, `fc` and `logout`
+- `set` options that `set -o` does not list, such as `-h`, `-k` and `-o vi`
 - reading `/etc/profile` and `~/.profile` at login, unless you
   [ask for it](language/sh-mode.md#the-profile-files-of-the-system)
 
