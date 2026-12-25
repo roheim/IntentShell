@@ -24,8 +24,11 @@ pub fn isolated<T>(shell: &mut Shell, f: impl FnOnce(&mut Shell) -> T) -> T {
         _ => false,
     });
     shell.subshell_depth += 1;
+    // `exec >file` in here lasts only as long.
+    let scope = crate::ioctx::Scope::push(None, None, None);
     let out = f(shell);
     crate::exec::run_exit_trap(shell, shell.last_status);
+    drop(scope);
     shell.subshell_depth -= 1;
     saved.restore(shell);
     out

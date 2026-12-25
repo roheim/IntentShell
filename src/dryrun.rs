@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::ansi::{paint, BOLD, BRIGHT_CYAN, CYAN, DIM, GRAY, GREEN, RED, YELLOW};
-use crate::ast::{Command, RedirectKind, StmtKind};
+use crate::ast::{Command, FdOp, RedirectKind, StmtKind};
 use crate::expand::{expand_word_single, expand_words};
 use crate::parser::parse_script;
 use crate::risk::assess_command;
@@ -124,7 +124,7 @@ fn preview_pipeline(shell: &mut Shell, pipe: &crate::ast::Pipeline, out: &mut St
         for (kind, target) in redirs {
             let p = Path::new(&target);
             match kind {
-                RedirectKind::StdoutTrunc | RedirectKind::BothTrunc | RedirectKind::StderrTrunc => {
+                kind if kind.overwrites() => {
                     if let Ok(m) = fs::metadata(p) {
                         out.push_str(&format!(
                             "  {} Would overwrite {} (currently {})\n",
@@ -140,16 +140,14 @@ fn preview_pipeline(shell: &mut Shell, pipe: &crate::ast::Pipeline, out: &mut St
                         ));
                     }
                 }
-                RedirectKind::StdoutAppend
-                | RedirectKind::BothAppend
-                | RedirectKind::StderrAppend => {
+                kind if kind.appends() => {
                     out.push_str(&format!(
                         "  {} Would append to {}\n",
                         paint("+", GREEN),
                         paint(&target, BOLD)
                     ));
                 }
-                RedirectKind::Stdin => {
+                RedirectKind::Stdin | RedirectKind::Fd(_, FdOp::Read) => {
                     let status = if p.exists() { "exists" } else { "MISSING!" };
                     out.push_str(&format!(
                         "  {} Would read stdin from {} ({status})\n",
@@ -157,7 +155,9 @@ fn preview_pipeline(shell: &mut Shell, pipe: &crate::ast::Pipeline, out: &mut St
                         target
                     ));
                 }
-                RedirectKind::HereDoc | RedirectKind::HereString => {
+                RedirectKind::HereDoc
+                | RedirectKind::HereString
+                | RedirectKind::Fd(_, FdOp::Here) => {
                     out.push_str(&format!(
                         "  {} Would read stdin from text in the command\n",
                         paint("<", CYAN)
@@ -175,6 +175,15 @@ fn preview_pipeline(shell: &mut Shell, pipe: &crate::ast::Pipeline, out: &mut St
                         paint("→", CYAN)
                     ));
                 }
+                RedirectKind::Fd(fd, _) => {
+                    out.push_str(&format!(
+                        "  {} Would point descriptor {fd} at {}\n",
+                        paint("→", CYAN),
+                        target.trim_start_matches('&')
+                    ));
+                }
+                // Seen above.
+                _ => {}
             }
         }
     }

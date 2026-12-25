@@ -178,29 +178,44 @@ fn print(shell: &Shell, names: &[&String], wanted: &str) -> i32 {
     status
 }
 
-/// `mapfile [-t] [-n COUNT] [-s SKIP] [NAME]`, also called `readarray`: the
+/// `mapfile [-t] [-n COUNT] [-s SKIP] [-u FD] [NAME]`, also called `readarray`: the
 /// lines of standard input as a list.
 pub fn mapfile(shell: &mut Shell, args: &[String]) -> i32 {
     let (mut trim, mut count, mut skip) = (false, 0usize, 0usize);
+    let mut from = None;
     let mut name = "MAPFILE";
     let mut args = args.iter();
     while let Some(a) = args.next() {
         match a.as_str() {
             "-t" => trim = true,
-            "-n" | "-s" => {
+            "-n" | "-s" | "-u" => {
                 let Some(n) = args.next().and_then(|n| n.parse().ok()) else {
                     return usage("mapfile", &format!("{a} needs a number"));
                 };
-                *(if a == "-n" { &mut count } else { &mut skip }) = n;
+                match a.as_str() {
+                    "-n" => count = n,
+                    "-s" => skip = n,
+                    _ => from = Some(n),
+                }
             }
             option if option.starts_with('-') => {
-                let what = format!("unsupported option '{option}' (it has -t, -n and -s)");
+                let what = format!("unsupported option '{option}' (it has -t, -n, -s and -u)");
                 return usage("mapfile", &what);
             }
             other if is_valid_ident(other) => name = other,
             other => return usage("mapfile", &format!("'{other}' is not a name")),
         }
     }
+    let _scope = match from
+        .map(|fd| crate::ioctx::reading_from(fd as u32))
+        .transpose()
+    {
+        Ok(scope) => scope,
+        Err(e) => {
+            errln!("intentshell: mapfile: {e}");
+            return 1;
+        }
+    };
     let mut lines = Vec::new();
     loop {
         if count > 0 && lines.len() == count {

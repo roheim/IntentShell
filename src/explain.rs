@@ -190,12 +190,7 @@ fn explain_stage(stage: &str, out: &mut String) {
             i += 2;
             continue;
         }
-        let merged = match a.as_str() {
-            "2>&1" => Some("merge stderr into stdout"),
-            ">&2" | "1>&2" => Some("send stdout to stderr"),
-            _ => None,
-        };
-        if let Some(desc) = merged {
+        if let Some(desc) = describe_other_redirect(a) {
             out.push_str(&format!("      {} → {desc}\n", paint(a, YELLOW)));
             i += 1;
             continue;
@@ -218,6 +213,35 @@ fn explain_stage(stage: &str, out: &mut String) {
         }
         i += 1;
     }
+}
+
+/// Redirections beyond the common ones: `>|`, `<>`, `2>&1`, `3>`, `3>&-`.
+fn describe_other_redirect(word: &str) -> Option<String> {
+    let digits = word.len() - word.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let (number, op) = word.split_at(digits);
+    let fd = match (number, op.starts_with('<')) {
+        ("" | "0", true) => "stdin".to_string(),
+        ("" | "1", false) => "stdout".to_string(),
+        ("2", _) => "stderr".to_string(),
+        (n, _) => format!("descriptor {n}"),
+    };
+    Some(match (word, op) {
+        ("2>&1", _) => "merge stderr into stdout".to_string(),
+        (_, ">|") => format!("overwrite file with {fd}, also with set -C"),
+        (_, "<>") => format!("open file for reading and writing as {fd}"),
+        (_, ">") => format!("overwrite file with {fd}"),
+        (_, ">>") => format!("append {fd} to file"),
+        (_, "<") => format!("open file for reading as {fd}"),
+        (_, ">&-" | "<&-") => format!("close {fd}"),
+        (_, ">&1") => format!("send {fd} to stdout"),
+        (_, ">&2") => format!("send {fd} to stderr"),
+        _ => match op.strip_prefix(">&").or(op.strip_prefix("<&")) {
+            Some(n) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
+                format!("make {fd} the same as descriptor {n}")
+            }
+            _ => return None,
+        },
+    })
 }
 
 fn describe_binary(bin: &str, args: &[String]) -> &'static str {
@@ -443,6 +467,8 @@ fn split_pipeline_stages(cmd: &str) -> Vec<(String, String)> {
         match bytes[i] {
             b'\'' if !in_double => in_single = !in_single,
             b'"' if !in_single => in_double = !in_double,
+            // `>|` writes to a file.
+            b'|' if !in_single && !in_double && i > 0 && bytes[i - 1] == b'>' => {}
             b'|' if !in_single && !in_double => {
                 let seg = cmd[start..i].trim().to_string();
                 if !seg.is_empty() {

@@ -79,6 +79,9 @@ test('redirections, and comparisons in where', () => {
   assert.deepEqual(texts('a > b 2>> c 2>&1 &> d < e >&2', 'keyword.operator.redirect'), [
     '>', '2>>', '2>&1', '&>', '<', '>&2',
   ]);
+  assert.deepEqual(texts('exec 3> a 4<> b 3>&- >| c 1>&3 <&4', 'keyword.operator.redirect'), [
+    '3>', '4<>', '3>&-', '>|', '1>&3', '<&4',
+  ]);
   const where = 'files | where size >= 10 and name < "b c" > out';
   assert.deepEqual(texts(where, 'keyword.operator.comparison'), ['>=', '<']);
   assert.deepEqual(texts(where, 'keyword.operator.redirect'), ['>']);

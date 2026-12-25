@@ -487,6 +487,7 @@ fn cmd_set(shell: &mut Shell, args: &[String]) -> i32 {
                 'x' => "xtrace",
                 'f' => "noglob",
                 'a' => "allexport",
+                'C' => "noclobber",
                 'n' => "noexec",
                 'E' => "errtrace",
                 'T' => "functrace",
@@ -507,6 +508,7 @@ fn cmd_set(shell: &mut Shell, args: &[String]) -> i32 {
                 "pipefail" => shell.pipefail = on,
                 "noglob" => shell.noglob = on,
                 "allexport" => shell.options.allexport = on,
+                "noclobber" => shell.options.noclobber = on,
                 // At the prompt there would be no way back.
                 "noexec" => shell.options.noexec = on && !shell.config.interactive,
                 "errtrace" => shell.options.errtrace = on,
@@ -526,6 +528,7 @@ fn print_options(shell: &Shell, table: bool) {
         ("errexit", shell.errexit),
         ("errtrace", o.errtrace),
         ("functrace", o.functrace),
+        ("noclobber", o.noclobber),
         ("noexec", o.noexec),
         ("noglob", shell.noglob),
         ("nounset", shell.nounset),
@@ -757,10 +760,11 @@ fn pause(shell: &mut Shell) {
     }
 }
 
-/// `read [-r] [-p PROMPT] [-a NAME] [NAME...]`
+/// `read [-r] [-p PROMPT] [-u FD] [-a NAME] [NAME...]`
 fn cmd_read(shell: &mut Shell, args: &[String]) -> i32 {
     let mut prompt = None;
     let mut list = None;
+    let mut from = None;
     let mut names = Vec::new();
     let mut args = args.iter();
     while let Some(a) = args.next() {
@@ -769,11 +773,20 @@ fn cmd_read(shell: &mut Shell, args: &[String]) -> i32 {
             "-r" => {}
             "-p" => prompt = args.next(),
             "-a" => list = args.next(),
+            "-u" => match args.next().and_then(|n| n.parse().ok()) {
+                Some(fd) => from = Some(fd),
+                None => {
+                    errln!("intentshell: read: -u needs a descriptor");
+                    return 2;
+                }
+            },
             "--" => {
                 names.extend(args.by_ref());
             }
             option if option.starts_with('-') && option.len() > 1 => {
-                errln!("intentshell: read: unsupported option '{option}' (it has -r, -p and -a)");
+                errln!(
+                    "intentshell: read: unsupported option '{option}' (it has -r, -p, -a and -u)"
+                );
                 return 2;
             }
             _ => names.push(a),
@@ -792,6 +805,13 @@ fn cmd_read(shell: &mut Shell, args: &[String]) -> i32 {
         out!("{p}");
         crate::ioctx::flush();
     }
+    let _scope = match from.map(crate::ioctx::reading_from).transpose() {
+        Ok(scope) => scope,
+        Err(e) => {
+            errln!("intentshell: read: {e}");
+            return 1;
+        }
+    };
     let mut line = String::new();
     let status = match crate::ioctx::read_line(&mut line) {
         Ok(0) | Err(_) => 1,

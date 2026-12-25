@@ -195,10 +195,10 @@ Object.assign(repository, {
     patterns: [
       {
         name: 'keyword.operator.redirect.ish',
-        match: `(?:${WORD_START}1)?>&2${WORD_END}|${WORD_START}2>&1`,
+        match: `(?:${WORD_START}[0-9]{1,2})?[<>]&(?:[0-9]{1,2}|-)${WORD_END}`,
       },
       {
-        begin: `(${WORD_START}2>>?|&>>?|>>?|<)[ \\t]*`,
+        begin: `((?:${WORD_START}[0-9]{1,2})?(?:>>|>\\||<>|>|<)|&>>?)[ \\t]*`,
         beginCaptures: caps({ 1: 'keyword.operator.redirect.ish' }),
         end: `(?=[${DELIM}])`,
         patterns: include('word'),

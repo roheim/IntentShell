@@ -421,6 +421,34 @@ pub fn lend_terminal(_pid: u32) -> Option<TerminalLoan> {
     None
 }
 
+/// A file that swallows what is written and has nothing to read.
+pub fn null_file() -> io::Result<File> {
+    fs::OpenOptions::new().read(true).write(true).open("NUL")
+}
+
+/// The process's own standard input (0), output (1) or error (2).
+pub fn standard_file(fd: u32) -> io::Result<File> {
+    let handle = match fd {
+        0 => io::stdin().as_handle().try_clone_to_owned()?,
+        1 => io::stdout().as_handle().try_clone_to_owned()?,
+        _ => io::stderr().as_handle().try_clone_to_owned()?,
+    };
+    Ok(File::from(handle))
+}
+
+pub fn inherited(_fd: u32) -> Option<File> {
+    None
+}
+
+/// Programs on Windows have no descriptors by number, so only the shell's own
+/// commands see those from 3 on.
+pub fn pass_descriptors(
+    _command: &mut Command,
+    _descriptors: Vec<(u32, Option<File>)>,
+) -> io::Result<()> {
+    Ok(())
+}
+
 /// Windows has no file mode mask.
 pub fn umask(_mode: Option<u32>) -> Option<u32> {
     None

@@ -1,3 +1,4 @@
+use crate::ast::FdOp;
 use crate::ast::{ParamOp, Word, WordPart};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -24,6 +25,9 @@ pub enum Token {
     HereString,
     /// `((...))`: the text between the parentheses.
     Arith(String), // <<<
+    /// Any other redirection, as `3>`, `2>|` or `<>`; for `Here` the token of
+    /// the here-document or `<<<` follows.
+    Fd(u32, FdOp),
 }
 
 #[derive(Debug, Clone)]
@@ -43,7 +47,7 @@ pub enum LexError {
     UnclosedList,
     BadList(char),
     BadExpansion(String),
-    /// A redirection of a descriptor other than 0, 1 and 2, such as `3>`.
+    /// A redirection of a descriptor above 99.
     BadDescriptor(String),
     UnclosedHereDoc(String),
     UnclosedBackquote,
@@ -64,10 +68,9 @@ impl std::fmt::Display for LexError {
                 write!(f, "here-document is not closed by a line with '{word}'")
             }
             LexError::UnclosedBackquote => write!(f, "unclosed backquote"),
-            LexError::BadDescriptor(raw) => write!(
-                f,
-                "'{raw}' is not supported: only descriptors 0, 1 and 2 can be redirected"
-            ),
+            LexError::BadDescriptor(raw) => {
+                write!(f, "'{raw}' is not supported: descriptors go from 0 to 99")
+            }
         }
     }
 }
@@ -243,6 +246,15 @@ pub fn tokenize_at(input: &str) -> Result<Vec<SpannedToken>, (LexError, usize)> 
             }
             continue;
         }
+        if let Some((token, width)) = lex_fd(&chars, i).map_err(|e| (e, start))? {
+            i += width;
+            tokens.push(SpannedToken {
+                token,
+                start,
+                end: byte_offsets[i],
+            });
+            continue;
+        }
         // `>&2`, also written `1>&2`
         let dup = if c == '1' { i + 1 } else { i };
         if peek(&chars, dup) == Some('>')
@@ -258,35 +270,24 @@ pub fn tokenize_at(input: &str) -> Result<Vec<SpannedToken>, (LexError, usize)> 
             });
             continue;
         }
-        // A number right before `<` or `>` names a descriptor.
-        if c.is_ascii_digit() {
-            let mut j = i;
-            while peek(&chars, j).is_some_and(|d| d.is_ascii_digit()) {
-                j += 1;
-            }
-            if let Some(op @ ('<' | '>')) = peek(&chars, j) {
-                let number: String = chars[i..j].iter().collect();
-                match (number.as_str(), op) {
-                    // `1>` is `>` and `0<` is `<`.
-                    ("1", '>') | ("0", '<') => {
-                        i = j;
-                        let (token, width) = match (op, peek(&chars, j + 1)) {
-                            ('<', _) => (Token::Lt, 1),
-                            (_, Some('>')) => (Token::GtGt, 2),
-                            _ => (Token::Gt, 1),
-                        };
-                        i += width;
-                        tokens.push(SpannedToken {
-                            token,
-                            start,
-                            end: byte_offsets[i],
-                        });
-                        continue;
-                    }
-                    ("2", '>') => {}
-                    _ => return Err((LexError::BadDescriptor(format!("{number}{op}")), start)),
-                }
-            }
+        // `1>` is `>` and `0<` is `<`.
+        if matches!(
+            (c, peek(&chars, i + 1)),
+            ('1', Some('>')) | ('0', Some('<'))
+        ) {
+            i += 1;
+            let (token, width) = match (chars[i], peek(&chars, i + 1)) {
+                ('<', _) => (Token::Lt, 1),
+                (_, Some('>')) => (Token::GtGt, 2),
+                _ => (Token::Gt, 1),
+            };
+            i += width;
+            tokens.push(SpannedToken {
+                token,
+                start,
+                end: byte_offsets[i],
+            });
+            continue;
         }
         if c == '>' && !at_process_substitution(&chars, i) {
             if peek(&chars, i + 1) == Some('>') {
@@ -400,6 +401,60 @@ pub fn tokenize_at(input: &str) -> Result<Vec<SpannedToken>, (LexError, usize)> 
         ));
     }
     Ok(tokens)
+}
+
+/// A redirection that has no token of its own, and its width.
+fn lex_fd(chars: &[char], i: usize) -> Result<Option<(Token, usize)>, LexError> {
+    let mut j = i;
+    while peek(chars, j).is_some_and(|d| d.is_ascii_digit()) {
+        j += 1;
+    }
+    let Some(op @ ('<' | '>')) = peek(chars, j) else {
+        return Ok(None);
+    };
+    // `<(` and `>(` start a process substitution.
+    if peek(chars, j + 1) == Some('(') {
+        return Ok(None);
+    }
+    let number: String = chars[i..j].iter().collect();
+    let fd = match number.as_str() {
+        "" => u32::from(op == '>'),
+        n => match n.parse() {
+            Ok(fd) if fd < 100 => fd,
+            _ => return Err(LexError::BadDescriptor(format!("{n}{op}"))),
+        },
+    };
+    let (what, width) = match (op, peek(chars, j + 1)) {
+        ('>', Some('>')) => (FdOp::Append, 2),
+        ('>', Some('|')) => (FdOp::Clobber, 2),
+        ('<', Some('>')) => (FdOp::ReadWrite, 2),
+        ('<', Some('<')) => (FdOp::Here, 0),
+        (_, Some('&')) => {
+            let to = peek(chars, j + 2);
+            let end = peek(chars, j + 3).map_or(true, is_delimiter);
+            // `2>&1` and `>&2` have tokens of their own.
+            if op == '>' && end && matches!((fd, to), (2, Some('1')) | (1, Some('2'))) {
+                return Ok(None);
+            }
+            // `>&FILE` is an old way to write `&>FILE`.
+            if !to.is_some_and(|c| c.is_ascii_digit() || c == '-' || c == '$') {
+                return Ok((op == '>' && number.is_empty()).then_some((Token::AmpGt, 2)));
+            }
+            (FdOp::Dup, 2)
+        }
+        ('>', _) => (FdOp::Write, 1),
+        _ => (FdOp::Read, 1),
+    };
+    let common = match what {
+        FdOp::Read | FdOp::Here => fd == 0,
+        FdOp::Write | FdOp::Append => fd == 1 || fd == 2,
+        _ => false,
+    };
+    // `0<<` still needs its number taken away.
+    if common && !(what == FdOp::Here && j > i) {
+        return Ok(None);
+    }
+    Ok(Some((Token::Fd(fd, what), j - i + width)))
 }
 
 /// `<<WORD` or `<<-WORD`, waiting for its lines.
