@@ -323,3 +323,134 @@ fn finish_getopts(shell: &mut Shell, index: usize, used: usize) {
     shell.getopts = Getopts { index, used };
     shell.set_var("OPTIND", &index.to_string());
 }
+
+/// `disown [-a|-h] [%N ...]`: forget jobs, by default the latest.
+pub fn disown(shell: &mut Shell, args: &[String]) -> i32 {
+    let all = args.iter().any(|a| a == "-a");
+    let mut ids = Vec::new();
+    for a in args.iter().filter(|a| *a != "-a" && *a != "-h") {
+        let job = match a.strip_prefix('%') {
+            Some(n) => shell.jobs.iter().find(|j| n.parse() == Ok(j.id)),
+            None => shell.jobs.iter().find(|j| a.parse() == Ok(j.pid)),
+        };
+        let Some(job) = job else {
+            errln!("intentshell: disown: {a}: no such job");
+            return 1;
+        };
+        ids.push(job.id);
+    }
+    if all {
+        ids = shell.jobs.iter().map(|j| j.id).collect();
+    } else if ids.is_empty() {
+        let Some(job) = shell.jobs.last() else {
+            errln!("intentshell: disown: no jobs");
+            return 1;
+        };
+        ids.push(job.id);
+    }
+    for id in ids {
+        crate::jobs::disown(shell, id);
+    }
+    0
+}
+
+/// The resources of `ulimit`: its option, the bytes or things that one unit
+/// of its number stands for, and what it limits.
+const LIMITS: &[(char, u64, &str)] = &[
+    ('c', 1024, "core file size (kbytes)"),
+    ('d', 1024, "data size (kbytes)"),
+    ('f', 1024, "file size (kbytes)"),
+    ('l', 1024, "locked memory (kbytes)"),
+    ('m', 1024, "resident memory (kbytes)"),
+    ('n', 1, "open files"),
+    ('s', 1024, "stack size (kbytes)"),
+    ('t', 1, "cpu time (seconds)"),
+    ('u', 1, "processes"),
+    ('v', 1024, "virtual memory (kbytes)"),
+];
+
+/// `ulimit [-S|-H] [-a | -RESOURCE] [LIMIT]`
+pub fn ulimit(shell: &mut Shell, args: &[String]) -> i32 {
+    let (mut soft, mut hard, mut all, mut flag) = (false, false, false, 'f');
+    let mut value = None;
+    for a in args {
+        let Some(options) = a.strip_prefix('-') else {
+            value = Some(a.as_str());
+            continue;
+        };
+        for c in options.chars() {
+            match c {
+                'S' => soft = true,
+                'H' => hard = true,
+                'a' => all = true,
+                _ if LIMITS.iter().any(|l| l.0 == c) => flag = c,
+                _ => {
+                    errln!("intentshell: ulimit: unsupported option '-{c}'");
+                    return 2;
+                }
+            }
+        }
+    }
+    let shown = |(now, most): (u64, u64), unit: u64| match if hard && !soft { most } else { now } {
+        u64::MAX => "unlimited".to_string(),
+        v => (v / unit).to_string(),
+    };
+    let unavailable = || {
+        errln!("intentshell: ulimit: resource limits are not available here");
+        1
+    };
+    if all {
+        for &(c, unit, what) in LIMITS {
+            let Some(limit) = crate::sys::resource_limit(c) else {
+                return unavailable();
+            };
+            outln!("-{c}  {what:<26} {}", shown(limit, unit));
+        }
+        return 0;
+    }
+    let unit = LIMITS.iter().find(|l| l.0 == flag).map_or(1, |l| l.1);
+    let Some((now, most)) = crate::sys::resource_limit(flag) else {
+        return unavailable();
+    };
+    let Some(value) = value else {
+        outln!("{}", shown((now, most), unit));
+        return 0;
+    };
+    let new = match value {
+        "unlimited" => u64::MAX,
+        "hard" => most,
+        "soft" => now,
+        n => match n.parse::<u64>().ok().and_then(|n| n.checked_mul(unit)) {
+            Some(n) => n,
+            None => {
+                errln!("intentshell: ulimit: '{value}' is not a limit");
+                return 2;
+            }
+        },
+    };
+    // Without -S or -H both are set. A hard limit cannot be raised again, so
+    // inside `( )` it is left as it is.
+    let inside = shell.subshell_depth > 0;
+    if inside && hard && !soft {
+        errln!("intentshell: ulimit: a hard limit cannot be set inside ( )");
+        return 1;
+    }
+    let new_soft = if soft || !hard { new } else { now };
+    let new_hard = if (hard || !soft) && !inside {
+        new
+    } else {
+        most
+    };
+    match crate::sys::set_resource_limit(flag, new_soft, new_hard) {
+        Ok(()) => {
+            if inside {
+                shell.changed_limits.push((flag, now));
+            }
+            0
+        }
+        Err(e) => {
+            errln!("intentshell: ulimit: {e}");
+            1
+        }
+    }
+}

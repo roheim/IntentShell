@@ -34,7 +34,7 @@ pub fn expand_word_with_glob(shell: &mut Shell, word: &Word) -> Vec<String> {
 fn expand_braced(shell: &mut Shell, word: &Word) -> Vec<String> {
     let mut out = Vec::new();
     for f in expand_fields(shell, &word.parts) {
-        let matches = if f.glob {
+        let matches = if f.glob && !shell.noglob {
             expand_glob(&f.pattern)
         } else {
             Vec::new()
@@ -201,6 +201,16 @@ fn expand_part(shell: &mut Shell, part: &WordPart) -> Value {
             },
         ),
         WordPart::Arith(expr) => Value::Text(expand_arith(shell, expr).to_string()),
+        WordPart::ProcSubst { reads, command } => {
+            match crate::procsub::start(shell, command, *reads) {
+                Ok(path) => Value::Text(path),
+                Err(e) => {
+                    errln!("intentshell: process substitution: {e}");
+                    shell.expand_failed = true;
+                    Value::Text(String::new())
+                }
+            }
+        }
         WordPart::CmdSubst(cmd) => {
             let captured = command_output(shell, cmd);
             Value::Text(captured.trim_end_matches(&['\n', '\r'][..]).to_string())

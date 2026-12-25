@@ -34,6 +34,7 @@ pub mod native;
 pub mod parser;
 pub mod pattern;
 pub mod printf;
+pub mod procsub;
 pub mod rc;
 pub mod risk;
 pub mod scrub;

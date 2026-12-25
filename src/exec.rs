@@ -129,10 +129,13 @@ fn expansion_failed(shell: &mut Shell) -> bool {
 }
 
 pub fn exec_statement(shell: &mut Shell, stmt: &Statement) -> i32 {
-    if stmt.background {
-        return run_in_background(shell, stmt);
-    }
-    exec_kind(shell, &stmt.kind)
+    crate::jobs::reap(shell);
+    closing_substitutions(shell, |shell| {
+        if stmt.background {
+            return run_in_background(shell, stmt);
+        }
+        exec_kind(shell, &stmt.kind)
+    })
 }
 
 fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
@@ -436,6 +439,10 @@ fn exec_list(shell: &mut Shell, list: &List) -> i32 {
 }
 
 fn exec_pipeline(shell: &mut Shell, pipe: &Pipeline) -> i32 {
+    closing_substitutions(shell, |shell| exec_stages(shell, pipe))
+}
+
+fn exec_stages(shell: &mut Shell, pipe: &Pipeline) -> i32 {
     let started = pipe
         .timed
         .then(|| (std::time::Instant::now(), sys::children_times()));
@@ -572,6 +579,49 @@ fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
     run_command(shell, &args, &assigns, &redirs, &cmd.raw)
 }
 
+/// Run `f` with the variables of `assigns` set, then put them back.
+fn with_assigns(
+    shell: &mut Shell,
+    assigns: &[(String, String)],
+    f: impl FnOnce(&mut Shell) -> i32,
+) -> i32 {
+    let before: Vec<_> = assigns
+        .iter()
+        .map(|(name, value)| {
+            let old = (
+                shell.vars.get(name).cloned(),
+                shell.lists.get(name).cloned(),
+                std::env::var_os(name),
+            );
+            shell.set_var(name, value);
+            (name, old)
+        })
+        .collect();
+    let status = f(shell);
+    for (name, (var, list, environment)) in before.into_iter().rev() {
+        match var {
+            Some(v) => shell.vars.insert(name.clone(), v),
+            None => shell.vars.remove(name),
+        };
+        match list {
+            Some(l) => shell.lists.insert(name.clone(), l),
+            None => shell.lists.remove(name),
+        };
+        if let Some(value) = environment {
+            std::env::set_var(name, value);
+        }
+    }
+    status
+}
+
+/// Run `f`, then close the process substitutions it opened.
+fn closing_substitutions(shell: &mut Shell, f: impl FnOnce(&mut Shell) -> i32) -> i32 {
+    let mark = shell.procsubs.len();
+    let status = f(shell);
+    crate::procsub::release(shell, mark);
+    status
+}
+
 fn shown(value: &Value) -> String {
     match value {
         Value::Text(s) => s.clone(),
@@ -677,7 +727,14 @@ fn run_command(
     let piped_file = redirs.iter().any(|(k, _)| feeds_stdin(*k));
     if is_builtin_call(args) || (piped_file && is_builtin(bin)) {
         shell.expand_failed = false;
-        let status = with_redirects(redirs, || run_builtin(shell, bin, &args[1..]));
+        // `IFS=: read a b`: these see what is assigned in front of them.
+        let status = if matches!(bin.as_str(), "read" | "eval" | "source" | ".") {
+            with_assigns(shell, assigns, |shell| {
+                with_redirects(redirs, || run_builtin(shell, bin, &args[1..]))
+            })
+        } else {
+            with_redirects(redirs, || run_builtin(shell, bin, &args[1..]))
+        };
         // It tried to change a readonly variable.
         return if expansion_failed(shell) { 1 } else { status };
     }
@@ -1110,6 +1167,8 @@ fn written_files(redirs: &[Redir]) -> Vec<String> {
             )
         })
         .map(|(_, target)| target.clone())
+        // A pipe of `>(command)` is not a file to save.
+        .filter(|target| !target.starts_with("/dev/fd/"))
         .collect()
 }
 

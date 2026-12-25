@@ -101,6 +101,9 @@ End the script when a command fails, or go on as usual; see
 .BR ish\-language (7).
 Other options are an error.
 .TP
+.BR "set \-f"
+Leave patterns as they are instead of matching file names.
+.TP
 .BR "set \-u" ", " "set \-x" ", " "set \-o pipefail"
 Make an unset variable an error, print each command before it runs, and fail a
 pipeline when any stage fails.
@@ -198,6 +201,27 @@ Give a variable a value inside a function.
 .BR readonly " [\fINAME\fR[=\fIvalue\fR]...]"
 Protect variables; a later change ends the script.
 With no arguments, list them.
+.TP
+.BR ulimit " [" \-S | \-H "] [" \-a "|\-\fIresource\fR] [\fIlimit\fR]"
+Show or set a resource limit:
+.BR \-c ", " \-d ", " \-f
+(the default),
+.BR \-l ", " \-m ", " \-s " and " \-v
+in kbytes,
+.B \-n
+open files,
+.B \-t
+seconds and
+.B \-u
+processes.
+Without
+.B \-S
+or
+.B \-H
+both limits are set; inside
+.B ( )
+only the soft one, which is put back afterwards.
+Not on Windows.
 .TP
 .BR umask " [\fIMODE\fR]"
 Show or set the octal mask for the permissions of new files.
@@ -335,11 +359,18 @@ puts the words into the list
 .IR name .
 .B \-p
 prints a prompt first.
+A set
+.B IFS
+gives the separating characters instead.
 Backslashes are always kept, so
 .B \-r
 changes nothing.
 Returns 1 at end of file.
 .SH JOB CONTROL
+.TP
+.BR disown " [" \-a "] [%" \fIid\fR " ...]"
+Forget jobs, by default the latest.
+They go on running.
 .TP
 .B jobs
 List jobs, running or stopped.

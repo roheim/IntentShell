@@ -29,7 +29,7 @@ would, so check for them when you port a script.
 | You write | What `ish` does | Instead |
 |---|---|---|
 | `read line` | backslashes are kept, as with `read -r` | |
-| `IFS=:` | `IFS` has no effect | `cut`, or the [string operators](language/expansion.md#string-operators) |
+| `IFS=:` | only `read` uses it; `$var` and `"$*"` are not affected | `read -a`, or the [string operators](language/expansion.md#string-operators) |
 | `$LINENO` | is empty | |
 
 ## Not supported
@@ -37,7 +37,7 @@ would, so check for them when you port a script.
 These produce an error or "command not found", or are treated as plain text.
 `ish check` finds most of them in a script:
 
-- `((...))`, `~user`, process substitution
+- `((...))`, `~user`
 - `=~` in `[[ ... ]]` (there are no regular expressions), `;&` and `;;&` in
   `case`, and redirections after the body of `name() { ... }`
 - parameter expansion other than the listed
@@ -46,9 +46,9 @@ These produce an error or "command not found", or are treated as plain text.
 - decimal numbers in `$((...))`
 - redirection of file descriptors other than 0, 1 and 2 (`3>`, `exec 3<file`),
   `>|` and `<>`
-- `set` options other than `-e`, `-u`, `-x` and `-o pipefail`
-- the builtins `declare`, `let`, `select`, `mapfile`, `ulimit`, `pushd`,
-  `popd`, `disown`, `suspend`, `times` and `hash`
+- `set` options other than `-e`, `-f`, `-u`, `-x` and `-o pipefail`
+- the builtins `declare`, `let`, `select`, `mapfile`, `pushd`,
+  `popd`, `suspend`, `times` and `hash`
 - `cd -P`, `export -p` and `-n`, `wait -n` and `test -v`
 - `trap` for signals other than `HUP`, `INT` and `TERM`, and `ERR` or `DEBUG`
 - reading `/etc/profile` or `~/.profile` (see [Configuration](configuration.md))
@@ -60,7 +60,8 @@ These produce an error or "command not found", or are treated as plain text.
 - On Windows there is no job control. Only a single program runs in the
   background, and everything else runs in the foreground.
 - On Windows `trap` has only `EXIT`, `umask` is not available, `exec` runs the
-  program and then ends the shell, and `time` reports no CPU time. The
+  program and then ends the shell, `time` reports no CPU time, and there
+  is no `ulimit` or process substitution. The
   [`kernel`](builtins.md#kernel) settings are not available either.
 
 ## Behavior that surprises people

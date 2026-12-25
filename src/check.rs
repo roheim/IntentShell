@@ -1024,11 +1024,11 @@ impl<'a> Walker<'a> {
                 return;
             }
             if let Some(flags) = t.strip_prefix(['-', '+']) {
-                if let Some(bad) = flags.chars().find(|c| !"euxo".contains(*c)) {
+                if let Some(bad) = flags.chars().find(|c| !"efuxo".contains(*c)) {
                     self.warn(
                         at,
                         format!("'set' has no option -{bad}"),
-                        "it has -e, -u, -x and -o pipefail",
+                        "it has -e, -f, -u, -x and -o pipefail",
                     );
                     return;
                 }
@@ -1337,8 +1337,13 @@ impl<'a> Walker<'a> {
                         }
                     }
                 }
-                WordPart::CmdSubst(cmd) => {
-                    let start = match self.find(at, &format!("$({cmd})")) {
+                WordPart::CmdSubst(cmd) | WordPart::ProcSubst { command: cmd, .. } => {
+                    let open = match p {
+                        WordPart::ProcSubst { reads: true, .. } => '>',
+                        WordPart::ProcSubst { .. } => '<',
+                        _ => '$',
+                    };
+                    let start = match self.find(at, &format!("{open}({cmd})")) {
                         Some(start) => start + 2,
                         None => match self.find(at, &format!("`{cmd}`")) {
                             Some(start) => start + 1,
@@ -1837,7 +1842,10 @@ fn is_one_word(w: &Word) -> bool {
     let is_args = |p: &WordPart| matches!(p, WordPart::Var(n) if n == "@");
     w.parts.iter().all(|p| match p {
         WordPart::Literal(s) => !s.contains(['*', '?', '[']) || w.parts.len() == 1 && s == "[",
-        WordPart::SingleQuoted(_) | WordPart::CmdSubst(_) | WordPart::Arith(_) => true,
+        WordPart::SingleQuoted(_)
+        | WordPart::CmdSubst(_)
+        | WordPart::ProcSubst { .. }
+        | WordPart::Arith(_) => true,
         WordPart::DoubleQuoted(inner) => !inner.iter().any(is_args),
         WordPart::Var(n) => !is_valid_ident(n) && !is_args(p),
         WordPart::Param { .. } | WordPart::List(_) => false,
@@ -1948,7 +1956,7 @@ fn foreign_word(c: &Call) -> Option<(String, String)> {
         "function" => unsupported("write fn NAME(a, b) ... end"),
         "declare" | "typeset" => unsupported("use local in a function, or NAME=value"),
         "let" => unsupported("write n=$((n + 1))"),
-        "ulimit" | "shopt" | "setopt" | "mapfile" | "readarray" | "select" | "pushd" | "popd" => {
+        "shopt" | "setopt" | "mapfile" | "readarray" | "select" | "pushd" | "popd" => {
             unsupported("")
         }
         _ => None,

@@ -693,3 +693,76 @@ fn the_new_syntax_is_rated() {
         assert_ne!(assess_command(line).level, RiskLevel::Safe, "{line}");
     }
 }
+
+// ---- smaller gaps -----------------------------------------------------------
+
+#[test]
+fn read_splits_at_ifs() {
+    assert_eq!(
+        stdout("IFS=: read a b <<< x:y:z; echo \"$a|$b|${IFS:-unset}\""),
+        "x|y:z|unset\n"
+    );
+    assert_eq!(
+        stdout("IFS=,; read a b c <<< ' 1,,3,'; printf '<%s>' \"$a\" \"$b\" \"$c\""),
+        "< 1><><3>"
+    );
+    assert_eq!(
+        stdout("IFS=': ' read -a l <<< ' a : b  c '; echo ${#l} ${l[1]}"),
+        "3 b\n"
+    );
+    assert_eq!(
+        stdout("IFS= read line <<< '  kept  '; echo \"[$line]\""),
+        "[  kept  ]\n"
+    );
+    assert_eq!(stdout("x=1 eval 'echo $x'; echo ${x:-gone}"), "1\ngone\n");
+}
+
+#[test]
+fn set_f_leaves_patterns_alone() {
+    let d = dir();
+    std::fs::write(d.join("a.txt"), "").unwrap();
+    let (out, _, _) = run_in(
+        &d,
+        "set -f; echo *.txt; (set +f; echo *.txt); echo $-; set +f; echo *.txt",
+    );
+    assert_eq!(out, "*.txt\na.txt\nf\na.txt\n");
+}
+
+#[test]
+#[cfg(unix)]
+fn ulimit_and_disown() {
+    let before = stdout("ulimit -n");
+    assert_eq!(
+        stdout("(ulimit -n 64; sh -c 'ulimit -n'); ulimit -n"),
+        format!("64\n{before}")
+    );
+    assert_eq!(run("(ulimit -H -n 64)").2, 1);
+    assert_eq!(run("ulimit -z").2, 2);
+    assert!(stdout("ulimit -a").contains("open files"));
+    assert_eq!(
+        stdout("sleep 1 & disown; jobs; echo done").lines().last(),
+        Some("done")
+    );
+    assert_eq!(run("disown").2, 1);
+}
+
+#[test]
+#[cfg(unix)]
+fn process_substitution_reaches_a_command_by_name() {
+    let d = dir();
+    let (out, err, status) = run_in(
+        &d,
+        "cat <(echo one) <(echo two)\n\
+         while read l do echo got $l end < <(printf 'a\\nb\\n')\n\
+         echo hi > >(tr h H > made)\n\
+         cat made\n\
+         x=in; cat <(echo $x; x=changed); echo $x\n\
+         f() { cat $1; }; f <(echo via)\n\
+         head -n1 <(while true do echo y end)",
+    );
+    assert_eq!(
+        (out.as_str(), status),
+        ("one\ntwo\ngot a\ngot b\nHi\nin\nin\nvia\ny\n", 0),
+        "{err}"
+    );
+}

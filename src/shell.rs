@@ -99,6 +99,14 @@ pub struct Shell {
     pub xtrace: bool,
     /// `set -o pipefail`: a pipeline fails if any stage does.
     pub pipefail: bool,
+    /// `set -f`: patterns are not matched with file names.
+    pub noglob: bool,
+    /// Process substitutions of the commands now running.
+    pub procsubs: Vec<crate::procsub::ProcSub>,
+    /// Processes to collect when they end, which no job stands for.
+    pub orphans: Vec<crate::jobs::Member>,
+    /// Soft resource limits as they were, to put back after `( )`.
+    pub changed_limits: Vec<(char, u64)>,
     /// Expanding the current command went wrong, so it must not run.
     pub expand_failed: bool,
     /// That was `${x:?}` or `set -u`, which also end a script.
@@ -196,6 +204,10 @@ impl Shell {
             nounset: false,
             xtrace: false,
             pipefail: false,
+            noglob: false,
+            procsubs: Vec::new(),
+            orphans: Vec::new(),
+            changed_limits: Vec::new(),
             expand_failed: false,
             expand_fatal: false,
             readonly: HashSet::new(),
@@ -320,6 +332,7 @@ impl Shell {
                     (self.config.interactive, 'i'),
                     (self.nounset, 'u'),
                     (self.xtrace, 'x'),
+                    (self.noglob, 'f'),
                 ];
                 Some(flags.iter().filter(|f| f.0).map(|f| f.1).collect())
             }
