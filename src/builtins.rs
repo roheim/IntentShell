@@ -14,6 +14,7 @@ use crate::sys;
 use crate::table::{age_seconds, format_bytes, format_relative_time, Table};
 
 const BUILTINS: &[&str] = &[
+    ":",
     "cd",
     "conn",
     "pwd",
@@ -114,7 +115,7 @@ pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
             shell.should_exit = Some(code);
             code
         }
-        "true" => 0,
+        "true" | ":" => 0,
         "false" => 1,
         "test" | "[" => cmd_test(name, args),
         "jobs" => cmd_jobs(shell),
@@ -354,7 +355,8 @@ fn cmd_export(shell: &mut Shell, args: &[String]) -> i32 {
     }
     for a in args {
         if let Some((k, v)) = a.split_once('=') {
-            shell.export_var(k, Some(v));
+            let (k, v) = shell.appending(k, v);
+            shell.export_var(k, Some(&v));
         } else if crate::parser::is_valid_ident(a) {
             shell.export_var(a, None);
         } else {
@@ -397,7 +399,8 @@ fn cmd_set(shell: &mut Shell, args: &[String]) -> i32 {
             break;
         }
         if let Some((k, v)) = a.split_once('=') {
-            shell.set_var(k, v);
+            let (k, v) = shell.appending(k, v);
+            shell.set_var(k, &v);
             continue;
         }
         let on = a.starts_with('-');

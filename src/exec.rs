@@ -6,7 +6,8 @@ use std::thread::{self, JoinHandle};
 
 use crate::ansi::{paint, DIM, MAGENTA, RED, YELLOW};
 use crate::ast::{
-    Command, List, ListOp, Pipeline, Redirect, RedirectKind, SimpleCommand, Statement, StmtKind,
+    Command, CondExpr, List, ListOp, Pipeline, Redirect, RedirectKind, SimpleCommand, Statement,
+    StmtKind,
 };
 use crate::builtins::{is_builtin, run_builtin};
 use crate::expand::{expand_pattern, expand_value, expand_word_single, expand_words, Value};
@@ -257,6 +258,20 @@ fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
                 None => failed,
             }
         }
+        StmtKind::Cond(expr) => {
+            let result = eval_cond(shell, expr);
+            if expansion_failed(shell) {
+                return 1;
+            }
+            match result {
+                Ok(true) => 0,
+                Ok(false) => 1,
+                Err(e) => {
+                    errln!("intentshell: [[: {e}");
+                    2
+                }
+            }
+        }
         StmtKind::Return(val) => {
             let code = val
                 .as_ref()
@@ -279,6 +294,36 @@ fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
             0
         }
     }
+}
+
+/// The expression of `[[ ... ]]`. Words are not split or matched with files,
+/// and the right side of `==` and `!=` is a pattern.
+fn eval_cond(shell: &mut Shell, expr: &CondExpr) -> Result<bool, String> {
+    Ok(match expr {
+        CondExpr::Or(a, b) => eval_cond(shell, a)? || eval_cond(shell, b)?,
+        CondExpr::And(a, b) => eval_cond(shell, a)? && eval_cond(shell, b)?,
+        CondExpr::Not(a) => !eval_cond(shell, a)?,
+        CondExpr::Word(w) => !expand_word_single(shell, w).is_empty(),
+        CondExpr::Unary(op, w) => {
+            let value = expand_word_single(shell, w);
+            crate::test_expr::eval(&[op.clone(), value])?
+        }
+        CondExpr::Binary(a, op, b) => {
+            let a = expand_word_single(shell, a);
+            match op.as_str() {
+                "=" | "==" | "!=" => {
+                    let pattern = expand_pattern(shell, b);
+                    Pattern::new(&pattern).matches(&a) != (op == "!=")
+                }
+                "<" => a < expand_word_single(shell, b),
+                ">" => a > expand_word_single(shell, b),
+                _ => {
+                    let b = expand_word_single(shell, b);
+                    crate::test_expr::eval(&[a, op.clone(), b])?
+                }
+            }
+        }
+    })
 }
 
 /// `( ... )`: what it changes in the shell is undone at the end, and `exit` or
@@ -379,7 +424,7 @@ fn exec_list(shell: &mut Shell, list: &List) -> i32 {
         // A block has already dealt with the failures inside it. A subshell
         // has only ended itself.
         let block = matches!(pipe.commands.as_slice(), [Command::Block { kind, .. }]
-            if !matches!(**kind, StmtKind::Subshell(_)));
+            if !matches!(**kind, StmtKind::Subshell(_) | StmtKind::Cond(_)));
         if status != 0 && !tested && !block {
             command_failed(shell, status);
         }
@@ -439,8 +484,42 @@ fn exec_redirected_block(shell: &mut Shell, kind: &StmtKind, redirs: &[Redir], r
 fn expand_assignments(shell: &mut Shell, cmd: &SimpleCommand) -> Vec<(String, String)> {
     cmd.assignments
         .iter()
-        .map(|(k, v)| (k.clone(), expand_word_single(shell, v)))
+        .map(|(k, v)| {
+            let value = expand_word_single(shell, v);
+            match k.strip_suffix('+') {
+                Some(name) => (
+                    name.to_string(),
+                    shell.get_var(name).unwrap_or_default() + &value,
+                ),
+                None => (k.clone(), value),
+            }
+        })
         .collect()
+}
+
+/// `name+=value`: text is added to the end of text, items to a list.
+fn appended(shell: &Shell, name: &str, value: Value) -> Value {
+    let old = match shell.get_list(name) {
+        Some(items) => Value::List(items.to_vec()),
+        None => Value::Text(shell.get_var(name).unwrap_or_default()),
+    };
+    match (old, value) {
+        (Value::Text(old), Value::Text(new)) => Value::Text(old + &new),
+        (Value::List(mut old), Value::List(new)) => {
+            old.extend(new);
+            Value::List(old)
+        }
+        (Value::List(mut old), Value::Text(new)) => {
+            old.push(new);
+            Value::List(old)
+        }
+        (Value::Text(old), Value::List(mut new)) => {
+            if !old.is_empty() {
+                new.insert(0, old);
+            }
+            Value::List(new)
+        }
+    }
 }
 
 fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
@@ -462,6 +541,10 @@ fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
             if shell.xtrace {
                 trace(&[format!("{k}={}", quote_if_needed(&shown(&value)))]);
             }
+            let (k, value) = match k.strip_suffix('+') {
+                Some(name) => (name, appended(shell, name, value)),
+                None => (k.as_str(), value),
+            };
             match value {
                 Value::Text(s) => shell.set_var(k, &s),
                 Value::List(items) => shell.set_list(k, items),

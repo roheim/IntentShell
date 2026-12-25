@@ -76,8 +76,8 @@ something other than what is written. A **warning** is probably not what you
 meant, or depends on the machine. Among other things it finds:
 
 - syntax errors, with the place where an unclosed block starts
-- forms from other shells that `ish` does not have, such as `[[ ]]`, `case`,
-  `local`, backquotes and here-documents
+- forms from other shells that `ish` does not have, such as `((...))`, `declare`,
+  `select` and `3>`
 - tests that are always true or always false, such as `test $x=1`, `[ $a > $b ]`
   and `test -r file`
 - text used like a list, and lists written with commas

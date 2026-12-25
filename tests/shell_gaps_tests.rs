@@ -579,3 +579,113 @@ fn an_escaped_quote_does_not_hide_a_command_from_the_rating() {
         assert_ne!(assess_command(line).level, RiskLevel::Safe, "{line}");
     }
 }
+
+// ---- common sh syntax -------------------------------------------------------
+
+#[test]
+fn case_runs_the_first_pattern_that_fits() {
+    let pick = "pick() {\n case $1 in\n  a|b) echo ab ;;\n  (*.txt) echo text\n    echo file ;;\n  '*') echo star ;;\n  *) echo other\n esac\n}\n";
+    for (arg, out) in [
+        ("b", "ab\n"),
+        ("x.txt", "text\nfile\n"),
+        ("'*'", "star\n"),
+        ("zz", "other\n"),
+    ] {
+        assert_eq!(stdout(&format!("{pick}pick {arg}")), out, "{arg}");
+    }
+    assert_eq!(run("case x in y) echo no;; esac").2, 0);
+    assert_eq!(stdout("case x in x) ;; esac; echo ok"), "ok\n");
+    assert_eq!(
+        stdout("for x in 1 2; do case $x in 1) if true; then echo one; fi;; *) break;; esac; done; echo end;; echo ok"),
+        "one\nend\nok\n"
+    );
+    assert_eq!(stdout("echo $(case q in (q) echo yes;; esac)"), "yes\n");
+}
+
+#[test]
+fn functions_can_be_written_as_in_sh() {
+    assert_eq!(stdout("f() { echo \"$1-$#\"; }; f a b"), "a-2\n");
+    assert_eq!(stdout("f ()\n{\n  return 3\n}\nf; echo $?"), "3\n");
+    assert_eq!(stdout("x=1; f() ( x=2; echo $x ); f; echo $x"), "2\n1\n");
+    assert_eq!(stdout("f() { echo b; echo a; }; f | sort"), "a\nb\n");
+    assert!(intentshell::parser::parse_script("f() { echo; } > log").is_err());
+    assert!(intentshell::parser::parse_script("f() echo").is_err());
+}
+
+#[test]
+fn double_brackets_test_without_splitting() {
+    let yes = [
+        "x='a b'; [[ $x == 'a b' ]]",
+        "x=; [[ -z $x && ! -n $x ]]",
+        "[[ file.txt == *.txt ]]",
+        "[[ abc != 'a*' ]]",
+        "[[ abc < abd && 10 -gt 9 ]]",
+        "[[ -d . || -f nope ]]",
+        "[[ ( a == b || c == c ) &&\n d ]]",
+        "p='a*'; [[ 'a*' == $p ]]",
+        "[[ -n -z ]]",
+    ];
+    for line in yes {
+        assert_eq!(run(line).2, 0, "{line}");
+    }
+    assert_eq!(run("[[ a == b ]]").2, 1);
+    assert_eq!(run("[[ x -eq 1 ]]").2, 2);
+    assert_eq!(
+        stdout("if [[ -e nope ]]; then echo y; else echo n; fi"),
+        "n\n"
+    );
+    assert_eq!(stdout("set -e; [[ a == b ]]; echo reached"), "");
+    assert!(intentshell::parser::parse_script("[[ a =~ b ]]").is_err());
+    assert!(intentshell::parser::parse_script("[[ a").is_err());
+}
+
+#[test]
+fn colon_does_nothing_and_plus_equals_appends() {
+    assert_eq!(stdout(": ${x:=set}; echo $x $?"), "set 0\n");
+    assert_eq!(stdout("x=a; x+=b; y+=c; echo $x $y"), "ab c\n");
+    assert_eq!(stdout("set -u; z+=1; echo $z"), "1\n");
+    assert_eq!(
+        stdout("l=[a]; l+=[b c]; l+=d; printf '<%s>' $l"),
+        "<a><b><c><d>"
+    );
+    assert_eq!(
+        stdout("x=a; export x+=b; echo $x; sh -c 'echo $x'"),
+        "ab\nab\n"
+    );
+    assert_eq!(stdout("x=1; x+=2 sh -c 'echo $x'; echo $x"), "12\n1\n");
+    assert_eq!(stdout("f() { local v=a; v+=b; echo $v; }; f"), "ab\n");
+}
+
+#[test]
+fn unfinished_blocks_ask_for_more_lines() {
+    use intentshell::lexer::needs_continuation;
+    for open in [
+        "case $x in",
+        "case x in\n a) echo ;;",
+        "f()",
+        "f() {",
+        "(case x in a) b;; esac",
+    ] {
+        assert!(needs_continuation(open), "{open}");
+    }
+    for done in [
+        "case x in a) b;; esac",
+        "(case x in (a) b;; esac)",
+        "f() { :; }",
+    ] {
+        assert!(!needs_continuation(done), "{done}");
+    }
+}
+
+#[test]
+fn the_new_syntax_is_rated() {
+    use intentshell::risk::{assess_command, RiskLevel};
+    for line in [
+        "case $x in *) rm -r build ;; esac",
+        "case $x in a) rm -r build ;; esac",
+        "clean() { rm -r build; }",
+        "[[ -d build ]] && rm -r build",
+    ] {
+        assert_ne!(assess_command(line).level, RiskLevel::Safe, "{line}");
+    }
+}

@@ -1,6 +1,6 @@
 use crate::ast::{
-    Command, List, ListOp, MatchArm, Pipeline, Redirect, RedirectKind, Script, SimpleCommand,
-    Statement, StmtKind, Word, WordPart,
+    Command, CondExpr, List, ListOp, MatchArm, Pipeline, Redirect, RedirectKind, Script,
+    SimpleCommand, Statement, StmtKind, Word, WordPart,
 };
 use crate::lexer::{tokenize_at, SpannedToken, Token};
 
@@ -56,6 +56,7 @@ pub fn parse_script_to(input: &str) -> Result<(Script, usize), ParseError> {
         source: input,
         pos: 0,
         block_stops: Vec::new(),
+        in_case: false,
     };
     let statements = parser.parse_statements(&[])?;
     let end = parser.offset();
@@ -67,6 +68,8 @@ struct Parser<'a> {
     source: &'a str,
     pos: usize,
     block_stops: Vec<&'static str>,
+    /// In the arm of a `case`, which `;;` ends.
+    in_case: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -103,9 +106,19 @@ impl<'a> Parser<'a> {
     }
 
     fn skip_separators(&mut self) {
-        while matches!(self.peek(), Some(Token::Newline | Token::Semi)) {
+        while matches!(self.peek(), Some(Token::Newline | Token::Semi))
+            && !(self.in_case && self.at_double_semi())
+        {
             self.pos += 1;
         }
+    }
+
+    /// Is the parser at `;;`?
+    fn at_double_semi(&self) -> bool {
+        matches!(
+            self.tokens.get(self.pos..self.pos + 2),
+            Some([a, b]) if a.token == Token::Semi && b.token == Token::Semi && a.end == b.start
+        )
     }
 
     fn parse_statements(
@@ -124,10 +137,12 @@ impl<'a> Parser<'a> {
     ) -> Result<Vec<Statement>, ParseError> {
         let saved_stops = self.block_stops.clone();
         self.block_stops = stop_keywords.to_vec();
+        // A block inside an arm of `case` has its own separators.
+        let in_case = std::mem::replace(&mut self.in_case, stop_keywords == ["esac"]);
         let mut stmts = Vec::new();
         loop {
             self.skip_separators();
-            if self.pos >= self.tokens.len() {
+            if self.pos >= self.tokens.len() || (self.in_case && self.at_double_semi()) {
                 break;
             }
             if let Some(kw) = self.peek_word() {
@@ -166,6 +181,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.block_stops = saved_stops;
+        self.in_case = in_case;
         Ok(stmts)
     }
 
@@ -173,6 +189,8 @@ impl<'a> Parser<'a> {
         let start = self.offset();
         let kind = if self.peek_word().as_deref() == Some("fn") {
             self.parse_fn()?
+        } else if self.at_sh_function() {
+            self.parse_sh_function()?
         } else {
             let mut list = self.parse_list()?;
             // A block on its own is a plain statement.
@@ -182,7 +200,10 @@ impl<'a> Parser<'a> {
                 // A subshell stays a list, so that its failure is noticed.
                 Some(Command::Block {
                     kind, redirects, ..
-                }) if lone && redirects.is_empty() && !matches!(*kind, StmtKind::Subshell(_)) => {
+                }) if lone
+                    && redirects.is_empty()
+                    && !matches!(*kind, StmtKind::Subshell(_) | StmtKind::Cond(_)) =>
+                {
                     *kind
                 }
                 Some(last) => {
@@ -435,6 +456,248 @@ impl<'a> Parser<'a> {
         Ok(StmtKind::FnDef { name, params, body })
     }
 
+    /// Is the parser at `name ()`?
+    fn at_sh_function(&self) -> bool {
+        let is_name = |s: &str| {
+            !s.is_empty()
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "_-.:".contains(c))
+        };
+        let tokens = self.tokens.get(self.pos..self.pos + 3);
+        matches!(tokens, Some([_, open, close])
+            if open.token == Token::LParen && close.token == Token::RParen)
+            && self.peek_word().is_some_and(|w| is_name(&w))
+    }
+
+    /// `name() { ...; }` or `name() ( ... )`.
+    fn parse_sh_function(&mut self) -> Result<StmtKind, ParseError> {
+        let start = self.offset();
+        let name = self.peek_word().unwrap_or_default();
+        self.pos += 3;
+        while matches!(self.peek(), Some(Token::Newline)) {
+            self.pos += 1;
+        }
+        let error = |message: &str, at| {
+            Err(ParseError {
+                message: message.to_string(),
+                at,
+            })
+        };
+        let body = if self.peek_word().as_deref() == Some("{") {
+            match self.parse_group()? {
+                StmtKind::Group(body) => body,
+                _ => unreachable!("parse_group returns a group"),
+            }
+        } else if matches!(self.peek(), Some(Token::LParen)) {
+            let at = self.offset();
+            let kind = self.parse_subshell()?;
+            vec![Statement {
+                kind,
+                background: false,
+                start: at,
+            }]
+        } else {
+            return error("expected '{' after 'NAME()'", start);
+        };
+        // They would be done now, and `sh` does them at each call.
+        let at = self.offset();
+        if self.parse_redirect()?.is_some() {
+            return error(
+                "a redirection after a function body is not supported; redirect inside it",
+                at,
+            );
+        }
+        Ok(StmtKind::FnDef {
+            name,
+            params: Vec::new(),
+            body,
+        })
+    }
+
+    /// `case WORD in PATTERN|PATTERN) ... ;; esac`, which runs as `match`.
+    fn parse_case(&mut self) -> Result<StmtKind, ParseError> {
+        let opener = self.offset();
+        let error = |message: &str, at| {
+            Err(ParseError {
+                message: message.to_string(),
+                at,
+            })
+        };
+        self.next_tok(); // consume 'case'
+        let subject = match self.next_tok().map(|t| t.token) {
+            Some(Token::Word(w)) => w,
+            _ => return error("expected a word after 'case'", opener),
+        };
+        while matches!(self.peek(), Some(Token::Newline)) {
+            self.pos += 1;
+        }
+        if self.peek_word().as_deref() != Some("in") {
+            return error("expected 'in' after 'case WORD'", self.offset());
+        }
+        self.pos += 1;
+        let mut arms = Vec::new();
+        loop {
+            self.skip_separators();
+            match self.peek_word().as_deref() {
+                Some("esac") => break,
+                None if self.peek().is_none() => {
+                    return error("expected 'esac' to close 'case'", opener)
+                }
+                _ => {}
+            }
+            if matches!(self.peek(), Some(Token::LParen)) {
+                self.pos += 1;
+            }
+            let mut patterns = Vec::new();
+            loop {
+                match self.next_tok().map(|t| t.token) {
+                    Some(Token::Word(w)) => patterns.push(w),
+                    _ => return error("expected a pattern in 'case'", self.offset()),
+                }
+                match self.next_tok().map(|t| t.token) {
+                    Some(Token::Pipe) => {}
+                    Some(Token::RParen) => break,
+                    _ => return error("expected ')' after the pattern in 'case'", self.offset()),
+                }
+            }
+            let body = self.parse_statements(&["esac"])?;
+            arms.push(MatchArm { patterns, body });
+            if self.at_double_semi() {
+                self.pos += 2;
+                // `;;&` goes on to test the next pattern.
+                if matches!(self.peek(), Some(Token::Amp)) {
+                    return error("';;&' is not supported", self.offset());
+                }
+            } else if self.peek().is_none() {
+                return error("expected 'esac' to close 'case'", opener);
+            } else if self.peek_word().as_deref() != Some("esac") {
+                return error("expected ';;' or 'esac' in 'case'", self.offset());
+            }
+        }
+        self.pos += 1; // consume 'esac'
+        Ok(StmtKind::Match {
+            subject,
+            arms,
+            else_body: None,
+        })
+    }
+
+    /// `[[ EXPRESSION ]]`.
+    fn parse_cond(&mut self) -> Result<StmtKind, ParseError> {
+        let opener = self.offset();
+        self.next_tok(); // consume '[['
+        let expr = self.cond_or()?;
+        self.skip_newlines();
+        if self.peek_word().as_deref() != Some("]]") {
+            return Err(ParseError {
+                message: "expected ']]' to close '[['".to_string(),
+                at: opener,
+            });
+        }
+        self.pos += 1;
+        Ok(StmtKind::Cond(Box::new(expr)))
+    }
+
+    fn skip_newlines(&mut self) {
+        while matches!(self.peek(), Some(Token::Newline)) {
+            self.pos += 1;
+        }
+    }
+
+    fn cond_or(&mut self) -> Result<CondExpr, ParseError> {
+        let mut expr = self.cond_and()?;
+        loop {
+            self.skip_newlines();
+            if !matches!(self.peek(), Some(Token::OrOr)) {
+                return Ok(expr);
+            }
+            self.pos += 1;
+            expr = CondExpr::Or(Box::new(expr), Box::new(self.cond_and()?));
+        }
+    }
+
+    fn cond_and(&mut self) -> Result<CondExpr, ParseError> {
+        let mut expr = self.cond_term()?;
+        loop {
+            self.skip_newlines();
+            if !matches!(self.peek(), Some(Token::AndAnd)) {
+                return Ok(expr);
+            }
+            self.pos += 1;
+            expr = CondExpr::And(Box::new(expr), Box::new(self.cond_term()?));
+        }
+    }
+
+    fn cond_term(&mut self) -> Result<CondExpr, ParseError> {
+        self.skip_newlines();
+        if self.peek_word().as_deref() == Some("!") {
+            self.pos += 1;
+            return Ok(CondExpr::Not(Box::new(self.cond_term()?)));
+        }
+        if matches!(self.peek(), Some(Token::LParen)) {
+            self.pos += 1;
+            let expr = self.cond_or()?;
+            self.skip_newlines();
+            if !matches!(self.peek(), Some(Token::RParen)) {
+                return self.cond_error("expected ')' in '[['");
+            }
+            self.pos += 1;
+            return Ok(expr);
+        }
+        let first = self.cond_word()?;
+        let op = match self.peek() {
+            Some(Token::Lt) => Some("<".to_string()),
+            Some(Token::Gt) => Some(">".to_string()),
+            _ => self.peek_word().filter(|w| {
+                w == "==" || w == "=~" || crate::test_expr::BINARY.contains(&w.as_str())
+            }),
+        };
+        if let Some(op) = op {
+            if op == "=~" {
+                return self.cond_error(
+                    "'=~' is not supported (there are no regular expressions); \
+                     use == with a pattern",
+                );
+            }
+            self.pos += 1;
+            let second = self.cond_word()?;
+            return Ok(CondExpr::Binary(first, op, second));
+        }
+        let unary = first
+            .is_plain_literal()
+            .then(|| first.as_literal())
+            .flatten()
+            .filter(|s| s.len() == 2 && s.starts_with('-'));
+        match unary {
+            Some(op) if matches!(self.peek(), Some(Token::Word(_))) && !self.at_cond_end() => {
+                Ok(CondExpr::Unary(op, self.cond_word()?))
+            }
+            _ => Ok(CondExpr::Word(first)),
+        }
+    }
+
+    fn at_cond_end(&self) -> bool {
+        self.peek_word().as_deref() == Some("]]")
+    }
+
+    fn cond_word(&mut self) -> Result<Word, ParseError> {
+        match self.peek() {
+            Some(Token::Word(w)) if !self.at_cond_end() => {
+                let w = w.clone();
+                self.pos += 1;
+                Ok(w)
+            }
+            _ => self.cond_error("expected a word in '[['"),
+        }
+    }
+
+    fn cond_error<T>(&self, message: &str) -> Result<T, ParseError> {
+        Err(ParseError {
+            message: message.to_string(),
+            at: self.offset(),
+        })
+    }
+
     fn parse_match(&mut self) -> Result<StmtKind, ParseError> {
         let opener = self.offset();
         self.next_tok(); // consume 'match'
@@ -622,6 +885,8 @@ impl<'a> Parser<'a> {
             Some("for") => self.parse_for()?,
             Some("while" | "until") => self.parse_while()?,
             Some("match") => self.parse_match()?,
+            Some("case") => self.parse_case()?,
+            Some("[[") => self.parse_cond()?,
             Some("try") => self.parse_try()?,
             Some("return") => self.parse_return()?,
             Some("break") => {
@@ -824,7 +1089,7 @@ pub(crate) fn try_split_assignment(word: &Word) -> Option<(String, Word)> {
     if let WordPart::Literal(s) = first {
         let eq_pos = s.find('=')?;
         let name = &s[..eq_pos];
-        if !is_valid_ident(name) {
+        if !is_valid_ident(name.strip_suffix('+').unwrap_or(name)) {
             return None;
         }
         let mut new_parts = Vec::new();

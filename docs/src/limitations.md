@@ -9,9 +9,9 @@ tell a deliberate design choice from a gap.
 | Topic | POSIX `sh` / `bash` | `ish` |
 |---|---|---|
 | Block endings | `fi`, `done`, `esac`, `}` | `end` for `if`, `match`, `for`, `while`, `try` and `fn` (`fi` and `done` are also accepted) |
-| Choosing by pattern | `case $f in *.jpg) ... ;; esac` | [`match`](language/control-flow.md#match): `match $f *.jpg then ... end` |
+| Patterns from variables | `p='*.txt'; [[ $f == $p ]]` matches by the pattern | a variable is always plain text, in `[[`, `case` and `match` |
 | Arrays | `a=(x y)`, `"${a[@]}"` | [lists](language/expansion.md#lists): `a=[x y]`, `$a` |
-| Functions | `name() { ... }` | `fn name(a, b) ... end`, with named parameters |
+| Functions | `name() { ... }` | also `fn name(a, b) ... end`, with named parameters |
 | Word splitting | unquoted `$var` splits on whitespace | never; a variable is always one word (`$@` is one per argument, quoted or not, and a list one per item) |
 | Subshells | a separate process | `( ... )` and `$(...)` run in the shell, which puts its state back afterwards; `$$` is the same inside |
 | Pipelines | each stage in a subshell | builtins, functions and blocks run in the shell itself, so the last stage can set variables |
@@ -37,17 +37,18 @@ would, so check for them when you port a script.
 These produce an error or "command not found", or are treated as plain text.
 `ish check` finds most of them in a script:
 
-- `[[ ... ]]`, `((...))`, `~user`, process substitution
-- the `name() { ... }` form of a function (write `fn name() ... end`)
+- `((...))`, `~user`, process substitution
+- `=~` in `[[ ... ]]` (there are no regular expressions), `;&` and `;;&` in
+  `case`, and redirections after the body of `name() { ... }`
 - parameter expansion other than the listed
   [string operators](language/expansion.md#string-operators): no `${!NAME}` or
   `${NAME@Q}`, and `^^` and `,,` take no pattern
-- `NAME+=text` outside `$((...))`, and decimal numbers inside it
+- decimal numbers in `$((...))`
 - redirection of file descriptors other than 0, 1 and 2 (`3>`, `exec 3<file`),
   `>|` and `<>`
 - `set` options other than `-e`, `-u`, `-x` and `-o pipefail`
-- the builtins `:`, `declare`, `let`, `select`, `mapfile`, `ulimit`, `pushd`,
-  `popd`, `disown`, `suspend`, `times` and `hash` (use `true` for `:`)
+- the builtins `declare`, `let`, `select`, `mapfile`, `ulimit`, `pushd`,
+  `popd`, `disown`, `suspend`, `times` and `hash`
 - `cd -P`, `export -p` and `-n`, `wait -n` and `test -v`
 - `trap` for signals other than `HUP`, `INT` and `TERM`, and `ERR` or `DEBUG`
 - reading `/etc/profile` or `~/.profile` (see [Configuration](configuration.md))

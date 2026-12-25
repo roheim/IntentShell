@@ -89,7 +89,7 @@ For a shorter overview with links to every guide, see [FEATURES.md](FEATURES.md)
   - String operators: `${#name}`, `${file%.txt}`, `${path##*/}`, `${path/old/new}`
   - Lists: `hosts=[web1 web2]`, `for h in $hosts do ... end`, `${hosts[0]}`, `lines=[$(cmd)]`
   - Pipelines (`|`), chains (`&&`, `||`, `;`), redirections (`>`, `>>`, `<`, `2>`, `2>>`, `2>&1`, `>&2`, `&>`, `&>>`), job control (`&`, `Ctrl+Z`, `jobs`, `fg`, `bg`, `wait`)
-  - Control flow: `if ... then ... elif ... else ... end`, `match $f *.jpg, *.png then ... else ... end`, `for x in ... do ... end`, `while ... do ... end`, `fn name(a, b) ... end`, `return`
+  - Control flow: `if ... then ... elif ... else ... end`, `match $f *.jpg, *.png then ... else ... end`, `for x in ... do ... end`, `while ... do ... end`, `fn name(a, b) ... end`, `return`; also `name() { ... }`, `case ... esac`, `[[ ... ]]`, `:` and `x+=text` as in `sh`
   - Error handling: `try ... catch ... end`, and `set -e` for a whole script
   - Functions and blocks work in pipes and redirections: `cat hosts | while read h do ... end`, `report > out.txt`
   - `x=$(cmd)` keeps the status of `cmd`; `"$@"` passes arguments on one by one

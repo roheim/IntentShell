@@ -609,11 +609,23 @@ fn only_reads(line: &str) -> bool {
 fn split_blocks(segments: Vec<&str>) -> Vec<String> {
     let mut out = Vec::new();
     let mut in_block = false;
+    // In a `case`, where `PATTERN)` comes before the command.
+    let mut in_case = false;
     // Subshells not yet closed.
     let mut open = 0;
     for segment in segments {
         let mut command: Vec<String> = Vec::new();
         for mut word in crate::explain::split_words_simple(segment) {
+            // `name() {` and `name () {` come before the command too.
+            if word == "()" || (command.is_empty() && word.ends_with("()")) {
+                command.clear();
+                continue;
+            }
+            if in_case && word.ends_with(')') && !word.contains("$(") {
+                command.push(word.trim_end_matches(')').to_string());
+                out.push(std::mem::take(&mut command).join(" "));
+                continue;
+            }
             // `(rm x)` and `{ rm x; }` run `rm`.
             if command.is_empty() {
                 if word == "{" || word == "}" {
@@ -633,8 +645,9 @@ fn split_blocks(segments: Vec<&str>) -> Vec<String> {
             in_block |= command.is_empty()
                 && matches!(
                     word.as_str(),
-                    "if" | "for" | "while" | "until" | "match" | "try" | "!"
+                    "if" | "for" | "while" | "until" | "match" | "case" | "try" | "!"
                 );
+            in_case |= command.is_empty() && word == "case";
             if in_block
                 && (crate::lexer::opens_body(&word)
                     || matches!(word.as_str(), "end" | "fi" | "done"))

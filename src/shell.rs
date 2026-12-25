@@ -338,6 +338,15 @@ impl Shell {
         self.lists.get(name).map(Vec::as_slice)
     }
 
+    /// For `name+=value` as an argument of `export` and the like: the name
+    /// without the `+`, and the old value with the new one behind it.
+    pub fn appending<'a>(&self, name: &'a str, value: &str) -> (&'a str, String) {
+        match name.strip_suffix('+') {
+            Some(name) => (name, self.get_var(name).unwrap_or_default() + value),
+            None => (name, value.to_string()),
+        }
+    }
+
     pub fn set_list(&mut self, name: &str, items: Vec<String>) {
         if self.is_protected(name) {
             return;
