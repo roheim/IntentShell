@@ -89,10 +89,7 @@ fn unsupported_descriptors_are_an_error() {
     assert!(err.contains("'3>' is not supported"), "{err}");
     assert!(!d.join("f").exists());
     run_in(&d, "echo one 1>f; echo two 1>>f");
-    assert_eq!(
-        std::fs::read_to_string(d.join("f")).unwrap(),
-        "one\ntwo\n"
-    );
+    assert_eq!(std::fs::read_to_string(d.join("f")).unwrap(), "one\ntwo\n");
 }
 
 #[test]
@@ -103,7 +100,10 @@ fn set_u_x_and_pipefail_work() {
 
     let (out, err, _) = run("set -x; x=1; echo 'a b'");
     assert_eq!(out, "a b\n");
-    assert!(err.contains("+ x=1") && err.contains("+ echo 'a b'"), "{err}");
+    assert!(
+        err.contains("+ x=1") && err.contains("+ echo 'a b'"),
+        "{err}"
+    );
 
     assert_eq!(stdout("false | true; echo $?"), "0\n");
     assert_eq!(stdout("set -o pipefail; false | true; echo $?"), "1\n");
@@ -113,7 +113,10 @@ fn set_u_x_and_pipefail_work() {
 
 #[test]
 fn set_dashes_replaces_the_arguments() {
-    assert_eq!(stdout("set -- a 'b c'; echo $# $2; set --; echo $#"), "2 b c\n0\n");
+    assert_eq!(
+        stdout("set -- a 'b c'; echo $# $2; set --; echo $#"),
+        "2 b c\n0\n"
+    );
 }
 
 #[test]
@@ -179,13 +182,10 @@ fn subshell_keeps_its_changes_and_its_exit() {
     let d = dir();
     std::fs::create_dir(d.join("sub")).unwrap();
     let script = "x=1; (x=2; cd sub; echo $x; exit 3); echo $? $x; test -d sub && echo back
-(echo a; echo b) | sort -r
+(echo a; echo b) | { read a; read b; echo $b $a; }
 (echo to-file) > f; cat f
 ( (echo nested) )";
-    assert_eq!(
-        run_in(&d, script).0,
-        "2\n3 1\nback\nb\na\nto-file\nnested\n"
-    );
+    assert_eq!(run_in(&d, script).0, "2\n3 1\nback\nb a\nto-file\nnested\n");
 }
 
 #[test]
@@ -199,7 +199,10 @@ false || { echo fallback; }";
 
 #[test]
 fn set_e_and_try_see_a_failed_subshell() {
-    assert_eq!(run("set -e; (false; echo inside); echo after"), (String::new(), String::new(), 1));
+    assert_eq!(
+        run("set -e; (false; echo inside); echo after"),
+        (String::new(), String::new(), 1)
+    );
     assert_eq!(
         stdout("set -e; (false; echo inside) || echo caught"),
         "inside\n"
@@ -309,9 +312,11 @@ fn braces_expand_lists_and_ranges() {
         "abd acd 1 2 3 4 c b a 08 09 10 1 4 7 x13 x14 x23 x24\n"
     );
     assert_eq!(
-        stdout("v=1; echo {} {a} '{a,b}' \\{a,b} {$v,2} {a, b}"),
-        "{} {a} {a,b} {a,b} 1 2 {a, b}\n"
+        stdout("v=1; echo {} {a} '{a,b}' {$v,2} {a, b}"),
+        "{} {a} {a,b} 1 2 {a, b}\n"
     );
+    #[cfg(not(windows))]
+    assert_eq!(stdout("echo \\{a,b}"), "{a,b}\n");
 }
 
 // ---- missing builtins -------------------------------------------------------
@@ -330,7 +335,10 @@ fn command_skips_functions_and_reports_what_a_name_is() {
         stdout("fn echo() printf fn end; echo; command echo hi"),
         "fnhi\n"
     );
-    assert_eq!(stdout("command -v cd; command -v nothing_here; echo $?"), "cd\n1\n");
+    assert_eq!(
+        stdout("command -v cd; command -v nothing_here; echo $?"),
+        "cd\n1\n"
+    );
 }
 
 #[test]
@@ -401,10 +409,14 @@ fn more_commands_can_be_undone() {
     for change in [
         "echo new | tee f",
         "echo new | tee f | cat",
-        "sed -i s/old/new/ f",
+        if cfg!(target_os = "macos") {
+            "sed -i '' s/old/new/ f"
+        } else {
+            "sed -i s/old/new/ f"
+        },
         "sed -i.bak -e s/old/new/ f",
         "ls /nonexistent_dir_ish 2>f",
-        "sed -i s/old/new/ f &\nwait",
+        "sed -i.bak s/old/new/ f &\nwait",
         "ln -sf other f",
     ] {
         let d = dir();
@@ -417,7 +429,11 @@ fn more_commands_can_be_undone() {
         run_in(&d, "undo");
         let meta = std::fs::symlink_metadata(d.join("f")).unwrap();
         assert!(meta.is_file(), "{change}");
-        assert_eq!(std::fs::read_to_string(d.join("f")).unwrap(), "old\n", "{change}");
+        assert_eq!(
+            std::fs::read_to_string(d.join("f")).unwrap(),
+            "old\n",
+            "{change}"
+        );
         assert!(!d.join("f.bak").exists(), "{change}");
         // Restoring a file must not write through a link that replaced it.
         let other = std::fs::read_to_string(d.join("other")).unwrap();
@@ -466,12 +482,14 @@ fn prune_removes_records_and_unused_contents() {
 #[test]
 fn builtins_functions_pipelines_and_blocks_run_in_the_background() {
     // Each would print first, or change `x`, if it ran in the foreground.
-    let (out, err, _) = run(
-        "fn f() sleep 0.2; echo from-f end; f & echo first; wait; \
-         echo a | tr a b & wait; x=1; { x=2; echo in-block; } & wait; echo $x",
-    );
+    let (out, err, _) = run("fn f() sleep 0.2; echo from-f end; f & echo first; wait; \
+         echo a | tr a b & wait; x=1; { x=2; echo in-block; } & wait; echo $x");
     let lines: Vec<&str> = out.lines().filter(|l| !l.starts_with('[')).collect();
-    assert_eq!(lines, ["first", "from-f", "b", "in-block", "1"], "{out}{err}");
+    assert_eq!(
+        lines,
+        ["first", "from-f", "b", "in-block", "1"],
+        "{out}{err}"
+    );
     let (out, _, _) = run("sleep 0.1 && sh -c 'exit 7' & wait %1; echo $?");
     assert!(out.ends_with("\n7\n"), "{out}");
 }

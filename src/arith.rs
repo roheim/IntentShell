@@ -400,7 +400,11 @@ impl Parser<'_> {
                     let after = self.pos;
                     if self.eat(op, &[]) {
                         // `a--1` is `a - -1`.
-                        if self.chars.get(self.pos).is_some_and(char::is_ascii_alphanumeric) {
+                        if self
+                            .chars
+                            .get(self.pos)
+                            .is_some_and(char::is_ascii_alphanumeric)
+                        {
                             self.pos = after;
                         } else {
                             self.assign(&name, value.wrapping_add(step));

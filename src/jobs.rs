@@ -100,10 +100,15 @@ pub fn add(shell: &mut Shell, members: Vec<Member>, command: &str, stopped: bool
 /// Wait for the job that has the terminal, then take the terminal back. If it
 /// was stopped it goes into the job table and the status is that of Ctrl+Z.
 /// `Ok` is the status of each process.
-pub fn foreground(shell: &mut Shell, mut members: Vec<Member>, command: &str) -> Result<Vec<i32>, i32> {
+pub fn foreground(
+    shell: &mut Shell,
+    mut members: Vec<Member>,
+    command: &str,
+) -> Result<Vec<i32>, i32> {
     let state = poll(&mut members, true);
     // A job that did not end by itself may have left the terminal changed.
-    let damaged = state == State::Stopped || members.iter().any(|m| m.status.is_some_and(|s| s > 128));
+    let damaged =
+        state == State::Stopped || members.iter().any(|m| m.status.is_some_and(|s| s > 128));
     let modes = sys::take_terminal(damaged);
     if state != State::Stopped {
         return Ok(members.iter().map(|m| m.status.unwrap_or(1)).collect());
@@ -159,7 +164,11 @@ pub fn resume_background(shell: &mut Shell, id: usize) {
 }
 
 /// Run `f` in a copy of the shell, as the background job `command`.
-pub fn fork(shell: &mut Shell, command: &str, f: impl FnOnce(&mut Shell) -> i32) -> std::io::Result<u32> {
+pub fn fork(
+    shell: &mut Shell,
+    command: &str,
+    f: impl FnOnce(&mut Shell) -> i32,
+) -> std::io::Result<u32> {
     ioctx::flush();
     let control = controls(shell);
     match sys::fork_job(control)? {

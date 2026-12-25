@@ -557,8 +557,7 @@ fn cmd_wait(shell: &mut Shell, args: &[String]) -> i32 {
             Some(n) => n.parse() == Ok(j.id),
             None => a.parse() == Ok(j.pid),
         };
-        while shell.jobs.iter().any(|j| named(j) && !j.stopped)
-            && !(watching && sys::interrupted())
+        while shell.jobs.iter().any(|j| named(j) && !j.stopped) && !(watching && sys::interrupted())
         {
             pause(shell);
         }

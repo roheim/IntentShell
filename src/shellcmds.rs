@@ -183,7 +183,10 @@ pub fn trap(shell: &mut Shell, args: &[String]) -> i32 {
             other => other,
         };
         let Some(name) = TRAPS.iter().find(|t| **t == name) else {
-            errln!("intentshell: trap: '{event}' is not one of {}", TRAPS.join(" "));
+            errln!(
+                "intentshell: trap: '{event}' is not one of {}",
+                TRAPS.join(" ")
+            );
             status = 1;
             continue;
         };

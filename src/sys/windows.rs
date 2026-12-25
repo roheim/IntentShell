@@ -8,7 +8,7 @@ use std::fs::{self, File, Metadata};
 use std::io;
 use std::os::windows::io::{AsHandle, FromRawHandle, RawHandle};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio, Child};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 type Handle = *mut c_void;
@@ -345,7 +345,7 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 /// Windows has no numeric user id, so `$UID` and `$PPID` stay unset.
-pub fn user_id() -> Option<u32> {
+pub fn process_owner() -> Option<u32> {
     None
 }
 

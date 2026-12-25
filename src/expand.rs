@@ -25,9 +25,7 @@ pub fn expand_word_with_glob(shell: &mut Shell, word: &Word) -> Vec<String> {
     if let Some(words) = crate::brace::expand(word) {
         // `{a,}` gives one word less, as an empty one is dropped.
         let words = words.iter().filter(|w| !w.parts.is_empty());
-        return words
-            .flat_map(|w| expand_braced(shell, w))
-            .collect();
+        return words.flat_map(|w| expand_braced(shell, w)).collect();
     }
     expand_braced(shell, word)
 }
@@ -271,10 +269,7 @@ fn expand_param(shell: &mut Shell, name: &str, op: &ParamOp) -> Value {
     // These operators are how a script asks about a variable that may be unset.
     let may_be_unset = matches!(
         op,
-        ParamOp::Default(_)
-            | ParamOp::Assign(_)
-            | ParamOp::Alternative(_)
-            | ParamOp::Required(_)
+        ParamOp::Default(_) | ParamOp::Assign(_) | ParamOp::Alternative(_) | ParamOp::Required(_)
     );
     let base = match shell.get_list(name) {
         Some(items) => Value::List(items.to_vec()),
