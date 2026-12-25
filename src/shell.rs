@@ -1,6 +1,8 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::env;
 use std::path::PathBuf;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::ast::Statement;
 use crate::history::History;
@@ -90,6 +92,20 @@ pub struct Shell {
     pub fail_signal: Option<i32>,
     /// `set -e`: a failing command ends a script.
     pub errexit: bool,
+    /// `set -u`: expanding a variable that is not set is an error.
+    pub nounset: bool,
+    /// `set -x`: print each command before it runs.
+    pub xtrace: bool,
+    /// `set -o pipefail`: a pipeline fails if any stage does.
+    pub pipefail: bool,
+    /// Expanding the current command went wrong, so it must not run.
+    pub expand_failed: bool,
+    /// Process id of the last background job (`$!`).
+    pub last_background: Option<u32>,
+    /// State of the generator behind `$RANDOM`.
+    random: Cell<u64>,
+    /// When the shell started, for `$SECONDS`.
+    started: Instant,
     /// How many `try` bodies are running.
     pub try_depth: usize,
     /// Above 0 while running something whose failure is being tested, such as
@@ -160,6 +176,13 @@ impl Shell {
             loop_signal: None,
             fail_signal: None,
             errexit: false,
+            nounset: false,
+            xtrace: false,
+            pipefail: false,
+            expand_failed: false,
+            last_background: None,
+            random: Cell::new(random_seed()),
+            started: Instant::now(),
             try_depth: 0,
             unchecked: 0,
             subst_status: None,
@@ -237,6 +260,7 @@ impl Shell {
             "#" => Some(self.positional_args.len().to_string()),
             "@" | "*" => Some(self.positional_args.join(" ")),
             "0" => Some(self.script_name.clone()),
+            "!" => self.last_background.map(|pid| pid.to_string()),
             "PWD" => Some(self.cwd().to_string_lossy().to_string()),
             _ => {
                 if let Ok(idx) = name.parse::<usize>() {
@@ -247,8 +271,27 @@ impl Shell {
                 if let Some(v) = self.vars.get(name) {
                     return Some(v.clone());
                 }
-                env::var(name).ok()
+                env::var(name).ok().or_else(|| self.computed_var(name))
             }
+        }
+    }
+
+    /// Variables that have a value without being set.
+    fn computed_var(&self, name: &str) -> Option<String> {
+        match name {
+            "RANDOM" => {
+                // xorshift64: enough for file names and dice.
+                let mut x = self.random.get();
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                self.random.set(x);
+                Some((x % 32768).to_string())
+            }
+            "SECONDS" => Some(self.started.elapsed().as_secs().to_string()),
+            "UID" => crate::sys::process_owner().map(|id| id.to_string()),
+            "PPID" => crate::sys::parent_id().map(|id| id.to_string()),
+            _ => None,
         }
     }
 
@@ -360,6 +403,14 @@ impl Shell {
         }
         None
     }
+}
+
+/// Never zero, which xorshift would stay at.
+fn random_seed() -> u64 {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64);
+    (nanos ^ (u64::from(std::process::id()) << 32)) | 1
 }
 
 pub fn is_executable(path: &std::path::Path) -> bool {

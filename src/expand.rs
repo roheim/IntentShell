@@ -178,7 +178,7 @@ fn expand_part(shell: &mut Shell, part: &WordPart) -> Value {
         ),
         WordPart::Var(name) => match shell.get_list(name) {
             Some(items) => Value::List(items.to_vec()),
-            None => Value::Text(shell.get_var(name).unwrap_or_default()),
+            None => Value::Text(value_of(shell, name)),
         },
         WordPart::Param { name, op, .. } => expand_param(shell, name, op),
         WordPart::List(_) => expand_value(
@@ -195,13 +195,25 @@ fn expand_part(shell: &mut Shell, part: &WordPart) -> Value {
     }
 }
 
+/// The text of `$name`. Under `set -u` an unset one is an error.
+fn value_of(shell: &mut Shell, name: &str) -> String {
+    shell.get_var(name).unwrap_or_else(|| {
+        if shell.nounset {
+            errln!("intentshell: {name}: unbound variable");
+            shell.expand_failed = true;
+        }
+        String::new()
+    })
+}
+
 fn command_output(shell: &mut Shell, cmd: &str) -> String {
     let (text, status) = crate::exec::capture_command(shell, cmd);
     shell.subst_status = Some(status);
     text
 }
 
-/// Evaluate an arithmetic expression; errors are printed and count as 0.
+/// Evaluate an arithmetic expression. An error is printed, and the command
+/// that needed the value does not run.
 /// Plain names are looked up by the evaluator; `${...}` with an operator and
 /// `$(...)` are expanded first.
 fn expand_arith(shell: &mut Shell, expr: &str) -> i64 {
@@ -225,14 +237,21 @@ fn expand_arith(shell: &mut Shell, expr: &str) -> i64 {
     }
     crate::arith::eval(shell, &text).unwrap_or_else(|e| {
         errln!("intentshell: arithmetic: {e}");
+        shell.expand_failed = true;
         0
     })
 }
 
 fn expand_param(shell: &mut Shell, name: &str, op: &ParamOp) -> Value {
+    // These operators are how a script asks about a variable that may be unset.
+    let may_be_unset = matches!(
+        op,
+        ParamOp::Default(_) | ParamOp::Assign(_) | ParamOp::Alternative(_)
+    );
     let base = match shell.get_list(name) {
         Some(items) => Value::List(items.to_vec()),
-        None => Value::Text(shell.get_var(name).unwrap_or_default()),
+        None if may_be_unset => Value::Text(shell.get_var(name).unwrap_or_default()),
+        None => Value::Text(value_of(shell, name)),
     };
     let empty = match &base {
         Value::Text(s) => s.is_empty(),

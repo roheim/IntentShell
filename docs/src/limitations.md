@@ -17,7 +17,7 @@ tell a deliberate design choice from a gap. Everything here is true of version
 | Pipelines | each stage in a subshell | builtins, functions and blocks run in the shell itself, so the last stage can set variables |
 | Function variables | global unless declared `local` | every change inside a function is discarded on return |
 | `then` / `do` | required | optional |
-| `test` | `-a`, `-o`, `-r`, `-w`, ... | the options listed in [Builtin commands](builtins.md#tests-and-io) |
+| `test` | many options | the ones listed in [Builtin commands](builtins.md#tests-and-io) |
 | Natural language | none | a line that is not a command may be planned as an [intent](intent.md) |
 
 ## Not supported
@@ -36,9 +36,7 @@ script:
 - arithmetic assignment (`+=`, `++`), exponentiation, octal numbers
 - redirection of file descriptors other than 0, 1 and 2 (`3>`)
 - builtins `eval`, `exec`, `local`, `wait`, `trap`, `getopts`, `ulimit`,
-  `umask`, `command`, `builtin` and `readonly`; `set -u` and `-x` are accepted
-  but do nothing
-- `printf` conversions other than `%s`
+  `umask`, `command`, `builtin` and `readonly`
 - running a builtin, function, pipeline or list in the background
 - job suspension and `Ctrl+Z`; `bg` only prints a notice
 - reading `/etc/profile` or `~/.profile` (see [Configuration](configuration.md))

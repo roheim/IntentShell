@@ -24,7 +24,9 @@ syntax highlighting colors as a builtin.
 | `pwd` | Print the working directory. |
 | `export [NAME[=value] ...]` | Export variables to child processes, optionally assigning. With no arguments, print the environment as `NAME=value` lines. |
 | `set NAME=value ...` or `set NAME = value` | Assign shell variables. The spaced form joins the rest of the words with single spaces. With no arguments, list shell variables, sorted. |
-| `set -e`, `set +e` | End the script when a command fails, or go on as usual. See [try and set -e](language/control-flow.md#try-and-set--e). Other option letters are accepted but do nothing. |
+| `set -e`, `set +e` | End the script when a command fails, or go on as usual. See [try and set -e](language/control-flow.md#try-and-set--e). |
+| `set -u`, `set -x`, `set -o pipefail` | `-u` makes an unset variable an error (`${NAME:-}` still works). `-x` prints each command to standard error before it runs. `pipefail` makes a pipeline fail when any stage does. `+` turns an option off, `-o errexit`, `nounset` and `xtrace` are the long names, and they combine as in `set -euo pipefail`. Other options are an error. |
+| `set -- ARG ...` | Replace `$1`, `$2`, ... with `ARG ...` (none: clear them). |
 | `unset NAME ...` | Remove variables from the shell and the environment. |
 | `alias [NAME[=text] ...]` | Define an alias, show one (`alias NAME`), or list all. Aliases replace only the first word. |
 | `unalias NAME ...` | Remove aliases. |
@@ -49,9 +51,13 @@ for `cd ../..`.
 | `-e FILE` | the path exists |
 | `-f FILE` | it is a regular file |
 | `-d FILE` | it is a directory |
-| `-L FILE` | it is a symbolic link |
+| `-L FILE`, `-h FILE` | it is a symbolic link |
+| `-r FILE`, `-w FILE` | it may be read, written |
+| `-p FILE`, `-S FILE` | it is a named pipe, a socket |
 | `-s FILE` | it exists and is not empty |
 | `-x FILE` | any execute permission bit is set |
+| `A -nt B`, `A -ot B` | `A` is newer, older than `B` (a missing file is the oldest) |
+| `A -ef B` | both names are the same file |
 | `-z STRING` | the string is empty |
 | `-n STRING` | the string is not empty |
 | `! STRING` | the string is empty |
@@ -59,8 +65,9 @@ for `cd ../..`.
 | `A -eq B`, `-ne`, `-lt`, `-le`, `-gt`, `-ge` | integer comparison |
 | `! EXPR...` | a longer expression is false |
 
-There is no `-a`, `-o`, `-r`, `-w` or parenthesized grouping. Combine tests with
-`&&` and `||`:
+`-a` (and), `-o` (or) and `\( \)` combine expressions inside one `test`. An
+operator that `test` does not know, or a number that is not one, prints a
+message and gives status 2. Combining tests with `&&` and `||` also works:
 
 ```ish
 if test -f a && test -f b then echo both end
@@ -71,7 +78,7 @@ if test -f a && test -f b then echo both end
 | Command | What it does |
 |---|---|
 | `echo [-n] [-e] ARG ...` | Print the arguments separated by spaces, plus a newline. `-n` omits the newline; `-e` interprets `\n`, `\t`, `\r`, `\\` and `\0`. `-ne` and `-en` work. Options are recognized only before the first other argument. |
-| `printf FORMAT [ARG ...]` | Print `FORMAT` with the same escapes as `echo -e`, replacing each `%s` with the next argument (empty if missing). **Only `%s` is supported**; `%d` is printed literally. No newline is added. |
+| `printf FORMAT [ARG ...]` | Print `FORMAT` with the same escapes as `echo -e`, filling in `%s %b %c %d %i %u %o %x %X %e %f %%` with the usual flags, width and precision (`%-5s`, `%03d`, `%.2f`). The format is used again while arguments are left. A missing argument is empty or 0; a bad number gives status 1. No newline is added. |
 | `read [-p PROMPT] [NAME]` | Read one line from standard input into `NAME` (default `REPLY`). `-p` prints a prompt first. Status 1 at end of file. |
 
 ## Job control

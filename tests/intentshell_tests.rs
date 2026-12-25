@@ -314,7 +314,7 @@ fn arithmetic_expansion() {
 #[test]
 fn arithmetic_division_by_zero_reports_error() {
     let (out, err, _) = run_ish("echo $((1 / 0))");
-    assert_eq!(out.trim(), "0");
+    assert_eq!(out.trim(), "", "the command does not run");
     assert!(err.contains("division by zero"), "stderr: {err}");
 }
 

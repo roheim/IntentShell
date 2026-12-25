@@ -208,6 +208,54 @@ pub fn symlink(target: &str, link: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(target, link)
 }
 
+fn access(path: &Path, mode: c_int) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `path` is a NUL-terminated string that outlives the call.
+    unsafe { libc::access(path.as_ptr(), mode) == 0 }
+}
+
+/// May this process read the file? (`test -r`)
+pub fn can_read(path: &Path) -> bool {
+    access(path, libc::R_OK)
+}
+
+/// May this process write the file? (`test -w`)
+pub fn can_write(path: &Path) -> bool {
+    access(path, libc::W_OK)
+}
+
+pub fn is_fifo(meta: &Metadata) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    meta.file_type().is_fifo()
+}
+
+pub fn is_socket(meta: &Metadata) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    meta.file_type().is_socket()
+}
+
+/// Are these two names for the same file? (`test -ef`)
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
+}
+
+/// The user and parent process ids behind `$UID` and `$PPID`.
+pub fn process_owner() -> Option<u32> {
+    // SAFETY: getuid has no preconditions and cannot fail.
+    Some(unsafe { libc::getuid() })
+}
+
+pub fn parent_id() -> Option<u32> {
+    Some(std::os::unix::process::parent_id())
+}
+
 // ---- paths and environment --------------------------------------------------
 
 /// The user's home directory.

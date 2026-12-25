@@ -256,17 +256,22 @@ fn cmd_echo(args: &[String]) -> i32 {
 }
 
 fn cmd_printf(args: &[String]) -> i32 {
-    if let Some(fmt) = args.first() {
-        let mut out = unescape(fmt);
-        let mut arg_idx = 1;
-        while let Some(pos) = out.find("%s") {
-            let replacement = args.get(arg_idx).map(|s| s.as_str()).unwrap_or("");
-            out.replace_range(pos..pos + 2, replacement);
-            arg_idx += 1;
+    let args = match args.first() {
+        Some(a) if a == "--" => &args[1..],
+        _ => args,
+    };
+    let Some(fmt) = args.first() else {
+        return 0;
+    };
+    let (text, problem) = crate::printf::format(fmt, &args[1..], unescape);
+    out!("{text}");
+    match problem {
+        Some(p) => {
+            errln!("intentshell: printf: {p}");
+            1
         }
-        out!("{out}");
+        None => 0,
     }
-    0
 }
 
 fn unescape(s: &str) -> String {
@@ -336,18 +341,51 @@ fn cmd_set(shell: &mut Shell, args: &[String]) -> i32 {
         shell.set_var(&args[0], &val);
         return 0;
     }
-    for a in args {
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        i += 1;
+        if a == "--" {
+            shell.positional_args = args[i..].to_vec();
+            break;
+        }
         if let Some((k, v)) = a.split_once('=') {
             shell.set_var(k, v);
-        } else if let Some(flags) = a.strip_prefix('-') {
-            shell.errexit |= flags.contains('e') && !flags.starts_with('-');
-        } else if let Some(flags) = a.strip_prefix('+') {
-            shell.errexit &= !flags.contains('e');
-        } else if !crate::parser::is_valid_ident(a) {
-            return bad_name("set", a);
+            continue;
+        }
+        let on = a.starts_with('-');
+        let Some(flags) = a.strip_prefix(['-', '+']) else {
+            if !crate::parser::is_valid_ident(a) {
+                return bad_name("set", a);
+            }
+            continue;
+        };
+        for flag in flags.chars() {
+            let name = match flag {
+                'e' => "errexit",
+                'u' => "nounset",
+                'x' => "xtrace",
+                'o' => {
+                    i += 1;
+                    args.get(i - 1).map_or("", String::as_str)
+                }
+                _ => return bad_option(a),
+            };
+            match name {
+                "errexit" => shell.errexit = on,
+                "nounset" => shell.nounset = on,
+                "xtrace" => shell.xtrace = on,
+                "pipefail" => shell.pipefail = on,
+                _ => return bad_option(name),
+            }
         }
     }
     0
+}
+
+fn bad_option(option: &str) -> i32 {
+    errln!("intentshell: set: unsupported option '{option}' (it has -e, -u, -x and -o pipefail)");
+    2
 }
 
 fn cmd_alias(shell: &mut Shell, args: &[String]) -> i32 {
@@ -420,62 +458,14 @@ fn cmd_test(name: &str, args: &[String]) -> i32 {
             return 2;
         }
     }
-    let ok = eval_test(slice);
-    if ok {
-        0
-    } else {
-        1
-    }
-}
-
-fn eval_test(args: &[String]) -> bool {
-    match args.len() {
-        0 => false,
-        1 => !args[0].is_empty(),
-        2 => match args[0].as_str() {
-            "!" => args[1].is_empty(),
-            "-e" => PathBuf::from(&args[1]).exists(),
-            "-f" => PathBuf::from(&args[1]).is_file(),
-            "-d" => PathBuf::from(&args[1]).is_dir(),
-            "-z" => args[1].is_empty(),
-            "-n" => !args[1].is_empty(),
-            "-s" => fs::metadata(&args[1]).map(|m| m.len() > 0).unwrap_or(false),
-            "-L" => fs::symlink_metadata(&args[1])
-                .map(|m| m.file_type().is_symlink())
-                .unwrap_or(false),
-            "-x" => fs::metadata(&args[1])
-                .map(|m| sys::is_executable(std::path::Path::new(&args[1]), &m))
-                .unwrap_or(false),
-            _ => false,
-        },
-        3 => {
-            let (a, op, b) = (&args[0], args[1].as_str(), &args[2]);
-            match op {
-                "=" | "==" => a == b,
-                "!=" => a != b,
-                "-eq" => parse_num(a) == parse_num(b),
-                "-ne" => parse_num(a) != parse_num(b),
-                "-lt" => parse_num(a) < parse_num(b),
-                "-le" => parse_num(a) <= parse_num(b),
-                "-gt" => parse_num(a) > parse_num(b),
-                "-ge" => parse_num(a) >= parse_num(b),
-                // `! -f FILE`
-                _ if a == "!" => !eval_test(&args[1..]),
-                _ => false,
-            }
-        }
-        _ => {
-            if args[0] == "!" {
-                !eval_test(&args[1..])
-            } else {
-                false
-            }
+    match crate::test_expr::eval(slice) {
+        Ok(true) => 0,
+        Ok(false) => 1,
+        Err(e) => {
+            errln!("intentshell: {name}: {e}");
+            2
         }
     }
-}
-
-fn parse_num(s: &str) -> Option<i64> {
-    s.trim().parse::<i64>().ok()
 }
 
 fn cmd_jobs(shell: &mut Shell) -> i32 {

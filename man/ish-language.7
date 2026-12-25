@@ -184,6 +184,15 @@ Exit status of the last command.
 .B $$
 Process ID of the shell.
 .TP
+.B $!
+Process ID of the last background job.
+.TP
+.BR $RANDOM ", " $SECONDS
+A number from 0 to 32767, and the seconds since the shell started.
+.TP
+.BR $UID ", " $PPID
+The user and parent process IDs (not on Windows).
+.TP
 .B $#
 Number of positional parameters.
 .TP
@@ -397,7 +406,7 @@ Operators, from lowest to highest precedence:
 Comparisons and logical operators yield 1 or 0.
 Division or remainder by zero prints
 .RB \(lq "intentshell: arithmetic: division by zero" \(rq
-and the expression evaluates to 0.
+and the command that needed the value does not run (status 1).
 Any other syntax error is reported the same way.
 .PP
 There are no assignment operators (\c
@@ -776,10 +785,6 @@ and
 Function variables are always local to the call.
 .IP \(bu 3
 Arithmetic has no assignment operators.
-.IP \(bu 3
-.B printf
-understands only
-.BR %s .
 .PP
 These differences make scripts written for
 .BR sh (1)
