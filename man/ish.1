@@ -10,6 +10,7 @@ ish \- intent-aware, snapshot-safe shell for macOS, Linux and Windows
 .RB [ \-\-rcfile
 .IR file ]
 .RB [ \-l ]
+.RB [ \-\-sh ]
 .br
 .B ish \-c
 .I command
@@ -87,16 +88,18 @@ and
 .BR done ,
 functions are declared with
 .BR fn ,
-and there is no word splitting.
+and there is no word splitting without
+.BR \-\-sh .
 See
 .BR ish\-language (7)
 for the exact language.
 .SH OPTIONS
 The startup-file options
 .BR \-\-norc ,
-.B \-\-rcfile
-and
+.BR \-\-rcfile ,
 .B \-\-login
+and
+.B \-\-sh
 may come first, in any order.
 After them only the first argument is examined.
 Anything that is not one of the options below is taken to be the name of a
@@ -116,6 +119,13 @@ scripts and piped input.
 .TP
 .BR \-l ", " \-\-login
 Act as a login shell.
+.TP
+.B \-\-sh
+Follow the rules of
+.BR sh (1)
+for word splitting, patterns in variables and variables of functions, as
+.B "set \-o sh"
+does.
 .TP
 .BR \-v ", " \-\-version
 Print the version, for example

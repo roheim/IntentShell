@@ -80,9 +80,11 @@ pub fn local(shell: &mut Shell, args: &[String]) -> i32 {
         let assignment = a.split_once('=').map(|(k, v)| shell.appending(k, v));
         match assignment.as_ref().map(|(k, v)| (*k, v.as_str())) {
             Some((name, value)) if crate::parser::is_valid_ident(name) => {
+                shell.note_local(name);
                 shell.set_var(name, value)
             }
             None if crate::parser::is_valid_ident(a) => {
+                shell.note_local(a);
                 // Unset inside the function, whatever it was outside.
                 shell.vars.remove(a);
                 shell.lists.remove(a);

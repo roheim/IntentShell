@@ -8,6 +8,8 @@ pub struct Pattern {
     toks: Vec<Tok>,
 }
 
+type CharTest = fn(char) -> bool;
+
 #[derive(Clone)]
 enum Tok {
     Star,
@@ -16,6 +18,8 @@ enum Tok {
     Class {
         negated: bool,
         ranges: Vec<(char, char)>,
+        /// `[:digit:]` and the like.
+        named: Vec<CharTest>,
     },
 }
 
@@ -24,8 +28,13 @@ impl Tok {
         match self {
             Tok::Star | Tok::Any => true,
             Tok::Char(p) => *p == c,
-            Tok::Class { negated, ranges } => {
-                ranges.iter().any(|(lo, hi)| (*lo..=*hi).contains(&c)) != *negated
+            Tok::Class {
+                negated,
+                ranges,
+                named,
+            } => {
+                let listed = ranges.iter().any(|(lo, hi)| (*lo..=*hi).contains(&c));
+                (listed || named.iter().any(|is| is(c))) != *negated
             }
         }
     }
@@ -190,15 +199,40 @@ impl Pattern {
     }
 }
 
+/// The class `[:NAME:]` that `p` starts with, and its length.
+fn parse_named(p: &[(char, bool)]) -> Option<(CharTest, usize)> {
+    if !p.starts_with(&[('[', true), (':', true)]) {
+        return None;
+    }
+    let len = p[2..].iter().position(|(c, _)| *c == ':')?;
+    if p.get(len + 3) != Some(&(']', true)) {
+        return None;
+    }
+    let name: String = p[2..len + 2].iter().map(|(c, _)| c).collect();
+    Some((crate::regex::named_class(&name).ok()?, len + 4))
+}
+
 /// Parse the `[...]` that `p` starts with, or `None` if it is never closed.
 fn parse_class(p: &[(char, bool)]) -> Option<(Tok, usize)> {
     let negated = matches!(p.get(1), Some(('!' | '^', true)));
     let mut i = if negated { 2 } else { 1 };
+    let first = i;
     let mut ranges = Vec::new();
+    let mut named = Vec::new();
     loop {
         let &(lo, _) = p.get(i)?;
-        if p[i] == (']', true) && !ranges.is_empty() {
-            return Some((Tok::Class { negated, ranges }, i + 1));
+        if p[i] == (']', true) && i > first {
+            let class = Tok::Class {
+                negated,
+                ranges,
+                named,
+            };
+            return Some((class, i + 1));
+        }
+        if let Some((is, len)) = parse_named(&p[i..]) {
+            named.push(is);
+            i += len;
+            continue;
         }
         match (p.get(i + 1), p.get(i + 2)) {
             (Some(('-', true)), Some(end)) if *end != (']', true) => {

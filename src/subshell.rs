@@ -39,6 +39,7 @@ struct Saved {
     lists: HashMap<String, Vec<String>>,
     keys: HashMap<String, Vec<String>>,
     refs: HashMap<String, String>,
+    locals: Vec<Option<HashMap<String, crate::shell::SavedVar>>>,
     environment: Vec<(OsString, OsString)>,
     aliases: HashMap<String, String>,
     functions: HashMap<String, crate::shell::FunctionDef>,
@@ -70,6 +71,7 @@ impl Saved {
             lists: shell.lists.clone(),
             keys: shell.keys.clone(),
             refs: shell.refs.clone(),
+            locals: shell.locals.clone(),
             environment: env::vars_os().collect(),
             aliases: shell.aliases.clone(),
             functions: shell.functions.clone(),
@@ -106,6 +108,7 @@ impl Saved {
         shell.lists = self.lists;
         shell.keys = self.keys;
         shell.refs = self.refs;
+        shell.locals = self.locals;
         restore_environment(self.environment);
         shell.aliases = self.aliases;
         shell.functions = self.functions;

@@ -280,6 +280,7 @@ fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
                 name.clone(),
                 crate::shell::FunctionDef {
                     source: source.clone(),
+                    sh: shell.options.sh,
                     params: params.clone(),
                     body: body.clone(),
                 },
@@ -722,7 +723,7 @@ fn expand_assignments(shell: &mut Shell, cmd: &SimpleCommand) -> Vec<(String, St
 /// give them their lists. `None` if the command has no such argument.
 fn declare_lists(shell: &mut Shell, cmd: &SimpleCommand) -> Option<i32> {
     let list_of = |w: &Word| match w.parts.as_slice() {
-        [WordPart::Literal(_), WordPart::List(_) | WordPart::Pairs(_)] => {
+        [WordPart::Literal(_), WordPart::List { .. } | WordPart::Pairs(_)] => {
             crate::parser::try_split_assignment(w)
         }
         _ => None,
@@ -1352,6 +1353,77 @@ fn call_function(
     args: &[String],
     assigns: &[(String, String)],
 ) -> i32 {
+    // A function runs as it was written, whatever its caller uses.
+    let outer_sh = std::mem::replace(&mut shell.options.sh, fdef.sh);
+    let status = if fdef.sh {
+        call_sh_function(shell, fdef, args, assigns)
+    } else {
+        shell.locals.push(None);
+        let status = call_ish_function(shell, fdef, args, assigns);
+        shell.locals.pop();
+        status
+    };
+    shell.options.sh = outer_sh;
+    status
+}
+
+/// A function of `set -o sh`: only its parameters and what it declares with
+/// `local` or `declare` end with it.
+fn call_sh_function(
+    shell: &mut Shell,
+    fdef: &FunctionDef,
+    args: &[String],
+    assigns: &[(String, String)],
+) -> i32 {
+    let saved_pos = std::mem::replace(&mut shell.positional_args, args.to_vec());
+    shell.locals.push(Some(HashMap::new()));
+    for (i, name) in fdef.params.iter().enumerate() {
+        shell.note_local(name);
+        shell.unset_var(name);
+        shell.set_var(name, args.get(i).map_or("", String::as_str));
+    }
+    for (name, value) in assigns {
+        shell.note_local(name);
+        shell.set_var(name, value);
+    }
+    let status = run_function_body(shell, fdef);
+    shell.positional_args = saved_pos;
+    for (name, saved) in shell.locals.pop().flatten().unwrap_or_default() {
+        shell.put_back(&name, saved);
+    }
+    if shell.function_depth == 0 {
+        shell.globals.clear();
+        shell.through_refs.clear();
+    }
+    status
+}
+
+/// The commands of a function, with its `RETURN` trap.
+fn run_function_body(shell: &mut Shell, fdef: &FunctionDef) -> i32 {
+    // The trap around it is for the function around it, unless `set -T`.
+    let outer_trap = match shell.options.functrace {
+        true => None,
+        false => shell.traps.remove("RETURN"),
+    };
+    shell.function_depth += 1;
+    let status = exec_block(shell, &fdef.body);
+    let returned = shell.return_signal.take();
+    run_return_trap(shell);
+    shell.return_signal = returned;
+    shell.function_depth -= 1;
+    if let Some(command) = outer_trap {
+        shell.traps.entry("RETURN".into()).or_insert(command);
+    }
+    shell.loop_signal = None;
+    shell.return_signal.take().unwrap_or(status)
+}
+
+fn call_ish_function(
+    shell: &mut Shell,
+    fdef: &FunctionDef,
+    args: &[String],
+    assigns: &[(String, String)],
+) -> i32 {
     let saved_pos = std::mem::replace(&mut shell.positional_args, args.to_vec());
     let saved_getopts = shell.getopts;
     let saved_vars = shell.vars.clone();
@@ -1371,25 +1443,8 @@ fn call_function(
         shell.refs.remove(&k);
         shell.vars.insert(k, v);
     }
-    // The trap around it is for the function around it, unless `set -T`.
-    let outer_trap = match shell.options.functrace {
-        true => None,
-        false => shell.traps.remove("RETURN"),
-    };
-    shell.function_depth += 1;
-    let mut status = exec_block(shell, &fdef.body);
-    let returned = shell.return_signal.take();
-    run_return_trap(shell);
-    shell.return_signal = returned;
-    shell.function_depth -= 1;
-    if let Some(command) = outer_trap {
-        shell.traps.entry("RETURN".into()).or_insert(command);
-    }
+    let status = run_function_body(shell, fdef);
     shell.getopts = saved_getopts;
-    shell.loop_signal = None;
-    if let Some(ret) = shell.return_signal.take() {
-        status = ret;
-    }
     shell.positional_args = saved_pos;
     let vars = std::mem::replace(&mut shell.vars, saved_vars);
     let lists = std::mem::replace(&mut shell.lists, saved_lists);

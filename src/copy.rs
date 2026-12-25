@@ -17,10 +17,11 @@ pub fn state(shell: &mut Shell) -> String {
     let mut names: Vec<&String> = shell.functions.keys().collect();
     names.sort();
     for name in names {
-        out.push_str(&shell.functions[name].source);
-        out.push('\n');
+        let f = &shell.functions[name];
+        let sign = if f.sh { '-' } else { '+' };
+        out.push_str(&format!("set {sign}o sh\n{}\n", f.source));
     }
-    out.push_str("unalias -a\n");
+    out.push_str("set +o sh\nunalias -a\n");
     for (name, text) in &shell.aliases {
         out.push_str(&format!("alias {}\n", quoted(&format!("{name}={text}"))));
     }
@@ -50,6 +51,7 @@ pub fn state(shell: &mut Shell) -> String {
         ("physical", o.physical),
         ("pipefail", shell.pipefail),
         ("errexit", shell.errexit),
+        ("sh", o.sh),
         ("xtrace", shell.xtrace),
     ] {
         if on {

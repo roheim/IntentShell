@@ -268,7 +268,8 @@ fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-fn named_class(name: &str) -> Result<fn(char) -> bool, String> {
+/// The test for the characters of `[:NAME:]`.
+pub(crate) fn named_class(name: &str) -> Result<fn(char) -> bool, String> {
     Ok(match name {
         "alpha" => |c| c.is_alphabetic(),
         "digit" => |c| c.is_ascii_digit(),

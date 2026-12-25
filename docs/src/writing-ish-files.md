@@ -70,7 +70,7 @@ editor=${EDITOR:-vi}         # a default if unset or empty
 echo "$greeting, $price, $today, $total, $editor"
 ```
 
-A variable is never split into several words, so `$file` stays one argument even
+Unless the script has [`set -o sh`](language/sh-mode.md), a variable is never split into several words, so `$file` stays one argument even
 when the name has spaces.
 
 A few forms take a value apart, which saves calls to `basename` or `sed`:

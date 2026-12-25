@@ -85,6 +85,10 @@ The exceptions are
 which gives one word per argument, and lists, which give one per item.
 Quoting therefore matters for keeping text out of glob expansion, not for
 protecting spaces.
+After
+.B "set \-o sh"
+words are split as in
+.BR sh .
 .SS Reserved words
 .RS
 .nf
@@ -458,6 +462,12 @@ Matches one character from a set or range; a leading
 or
 .B ^
 negates the set.
+A class such as
+.B [[:digit:]]
+or
+.B [[:alpha:]_]
+works as in
+.BR sh .
 .TP
 .B **
 As a path component, matches zero or more directories, so
@@ -1041,7 +1051,17 @@ is all items of an array, not the first.
 .IP \(bu 3
 Function variables are always local to the call.
 .PP
-These differences make scripts written for
+.B "set \-o sh"
+turns on the rules of
+.B sh
+for splitting, patterns that come from variables,
+.BR $a ,
+.B read
+and variables of functions, as does
+.BR "ish \-\-sh" .
+A function keeps the rules it was defined with.
+.PP
+Without it these differences make scripts written for
 .BR sh (1)
 or
 .BR bash (1)

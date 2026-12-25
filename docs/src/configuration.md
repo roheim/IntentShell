@@ -32,13 +32,17 @@ Put aliases, helper functions and other things you only want while
 typing into `~/.ishrc`. Put settings that scripts should also see into
 `config.intentshell`.
 
-Three flags change this. They must come before `-c` or the script name:
+Four flags change this. They must come before `-c` or the script name:
 
 | Flag | Effect |
 |---|---|
 | `--norc` | Read no startup files at all. |
 | `--rcfile FILE` | Run `FILE` in place of `~/.ishrc` and the XDG file. Because you asked for it, it also runs for `-c`, scripts and piped input. |
 | `--login`, `-l` | Act as a login shell (adds `~/.ish_profile` when interactive). |
+| `--sh` | Turn on [`set -o sh`](language/sh-mode.md) after the startup files. |
+
+`/etc/profile` and `~/.profile` are not read. `~/.ish_profile` can
+[source them](language/sh-mode.md#the-profile-files-of-the-system).
 
 The `rc` builtin lists every file that was considered and whether it was loaded
 (`rc --json` for scripts).

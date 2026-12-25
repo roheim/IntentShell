@@ -290,7 +290,7 @@ impl Word {
                     out.push('$');
                     out.push_str(name);
                 }
-                WordPart::Param { .. } | WordPart::List(_) | WordPart::ProcSubst { .. } => {
+                WordPart::Param { .. } | WordPart::List { .. } | WordPart::ProcSubst { .. } => {
                     out.push_str(&p.raw_approx())
                 }
                 WordPart::CmdSubst(cmd) => {
@@ -330,7 +330,11 @@ pub enum WordPart {
     /// `$((expr))` integer arithmetic expansion.
     Arith(String),
     /// `[a b c]` as the value of an assignment.
-    List(Vec<Word>),
+    List {
+        items: Vec<Word>,
+        /// Written `[a b]`. `set -o sh` takes `[a-z]` for text.
+        brackets: bool,
+    },
     /// `([key]=a b)` as the value of an assignment: items, some with their
     /// place.
     Pairs(Vec<(Option<Word>, Word)>),
@@ -413,7 +417,7 @@ impl WordPart {
             }
             WordPart::Var(name) => format!("${name}"),
             WordPart::Param { raw, .. } => raw.clone(),
-            WordPart::List(items) => format!(
+            WordPart::List { items, .. } => format!(
                 "[{}]",
                 items
                     .iter()

@@ -12,6 +12,8 @@ use crate::snapshot::SnapshotStore;
 pub struct FunctionDef {
     /// The definition as it was written, for `declare -f`.
     pub source: String,
+    /// It was defined under `set -o sh` and runs that way.
+    pub sh: bool,
     pub params: Vec<String>,
     pub body: Vec<Statement>,
 }
@@ -98,6 +100,20 @@ pub struct Options {
     pub physical: bool,
     /// `set -v`: print the lines of a script as they are read.
     pub verbose: bool,
+    /// `set -o sh`: variables split into words, hold patterns and are global,
+    /// as in `sh`.
+    pub sh: bool,
+}
+
+/// Everything about one variable, to put it back later.
+#[derive(Debug, Clone)]
+pub struct SavedVar {
+    text: Option<String>,
+    list: Option<Vec<String>>,
+    keys: Option<Vec<String>>,
+    reference: Option<String>,
+    attributes: Option<String>,
+    exported: Option<std::ffi::OsString>,
 }
 
 pub struct Shell {
@@ -112,6 +128,9 @@ pub struct Shell {
     /// Variables that this function set through a reference, which its caller
     /// gets.
     pub through_refs: HashSet<String>,
+    /// For each running function what its `local` variables were outside, or
+    /// `None` if all its variables are local.
+    pub locals: Vec<Option<HashMap<String, SavedVar>>>,
     pub aliases: HashMap<String, String>,
     /// Aliases being run now. Their names mean the command itself, so
     /// `alias ls='ls -l'` works and a circle of aliases ends.
@@ -274,6 +293,7 @@ impl Shell {
             lists: HashMap::new(),
             keys: HashMap::new(),
             refs: HashMap::new(),
+            locals: Vec::new(),
             through_refs: HashSet::new(),
             aliases: HashMap::new(),
             active_aliases: Vec::new(),
@@ -451,12 +471,54 @@ impl Shell {
                 ];
                 Some(flags.iter().filter(|f| f.0).map(|f| f.1).collect())
             }
+            // What `read` uses, so that `old=$IFS` can be put back.
+            "IFS" if self.options.sh => Some(" \t\n".to_string()),
             "BASH_COMMAND" if self.in_trap => Some(self.trap_command.clone()),
             "LINENO" => Some(self.line.to_string()),
             "SECONDS" => Some(self.started.elapsed().as_secs().to_string()),
             "UID" => crate::sys::process_owner().map(|id| id.to_string()),
             "PPID" => crate::sys::parent_id().map(|id| id.to_string()),
             _ => None,
+        }
+    }
+
+    /// From here on `name` belongs to the function that is running.
+    pub fn note_local(&mut self, name: &str) {
+        let Some(Some(frame)) = self.locals.last_mut() else {
+            return;
+        };
+        if frame.contains_key(name) {
+            return;
+        }
+        let saved = SavedVar {
+            text: self.vars.get(name).cloned(),
+            list: self.lists.get(name).cloned(),
+            keys: self.keys.get(name).cloned(),
+            reference: self.refs.remove(name),
+            attributes: self.attributes.remove(name),
+            exported: env::var_os(name),
+        };
+        frame.insert(name.to_string(), saved);
+    }
+
+    /// Give a variable back what `note_local` saved.
+    pub fn put_back(&mut self, name: &str, saved: SavedVar) {
+        fn set<T>(map: &mut HashMap<String, T>, name: &str, value: Option<T>) {
+            match value {
+                Some(v) => map.insert(name.to_string(), v),
+                None => map.remove(name),
+            };
+        }
+        set(&mut self.vars, name, saved.text);
+        set(&mut self.lists, name, saved.list);
+        set(&mut self.keys, name, saved.keys);
+        set(&mut self.refs, name, saved.reference);
+        set(&mut self.attributes, name, saved.attributes);
+        if env::var_os(name) != saved.exported {
+            match saved.exported {
+                Some(v) => env::set_var(name, v),
+                None => env::remove_var(name),
+            }
         }
     }
 

@@ -567,7 +567,10 @@ pub fn load(shell: &mut Shell, spec: &str, auto: bool) -> Result<Loaded, String>
     shell.vars.insert("MODULE_DIR".to_string(), dir);
     shell.vars.insert("MODULE_NAME".to_string(), name.clone());
 
+    // Modules are written for `ish`, whatever the script that loads one uses.
+    let sh = std::mem::replace(&mut shell.options.sh, false);
     let status = crate::exec::eval_script(shell, &text);
+    shell.options.sh = sh;
     shell.return_signal = None;
 
     restore_var(shell, "MODULE_DIR", saved_dir);

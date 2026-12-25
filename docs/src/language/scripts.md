@@ -29,6 +29,7 @@ Other ways to run code:
 |---|---|
 | `ish script.ish args...` | run a file |
 | `ish -c 'commands' [name [args...]]` | run a string; `name` becomes `$0` |
+| `ish --sh script.sh` | run a file with [the rules of `sh`](sh-mode.md) |
 | `echo 'commands' \| ish` | run standard input as a script |
 | `source file` or `. file` | run a file in the **current** shell, so its functions and variables stay |
 
