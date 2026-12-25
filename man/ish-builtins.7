@@ -108,6 +108,16 @@ Leave patterns as they are instead of matching file names.
 Make an unset variable an error, print each command before it runs, and fail a
 pipeline when any stage fails.
 .TP
+.BR "set \-a" ", " "set \-n" ", " "set \-E" ", " "set \-T"
+Export every variable that is set, read a script without running it, and let
+functions and subshells run the
+.B ERR
+and
+.B DEBUG
+traps.
+.B "set \-o"
+lists all options.
+.TP
 .BR "set \-\-" " [\fIarg\fR ...]"
 Replace the positional parameters.
 .TP
@@ -169,6 +179,46 @@ Drop the first
 Returns 1 if there are fewer than
 .IR n .
 .TP
+.BR pushd " [\fIdir\fR|" + "\fIN\fR|" \- "\fIN\fR]"
+.TQ
+.BR popd " [" + "\fIN\fR|" \- "\fIN\fR]"
+.TQ
+.BR dirs " [" \-c "] [" \-l "] [" \-p "] [" \-v ]
+Go to a directory and remember the current one, go back, or show the
+directories remembered.
+.TP
+.BR declare " [\fIoptions\fR] [\fINAME\fR[=\fIvalue\fR]...]"
+.TQ
+.BR typeset " [\fIoptions\fR] [\fINAME\fR[=\fIvalue\fR]...]"
+Set variables with attributes:
+.B \-i
+calculates what is assigned,
+.BR \-l " and " \-u
+change its case,
+.B \-x
+exports,
+.B \-r
+protects,
+.B \-a
+makes a list, and in a function
+.B \-g
+keeps the variable afterwards.
+.B \-p
+shows variables and
+.B \-f
+the names of functions.
+.TP
+.BR let " \fIEXPRESSION\fR..."
+Calculate; returns 1 when the last result is 0.
+.TP
+.BR hash " [" \-t "] [\fINAME\fR...]"
+Return 1 if there is no such command;
+.B \-t
+prints its path.
+.TP
+.B times
+Print the CPU time of the shell and of the programs it ran.
+.TP
 .BR eval " \fIARG\fR..."
 Join the arguments and run them as a script in the current shell.
 .TP
@@ -229,13 +279,16 @@ Show or set the octal mask for the permissions of new files.
 .BR trap " [\fICOMMAND\fR \fIEVENT\fR...]"
 Run
 .I COMMAND
-on
+on an event:
 .BR EXIT ,
-.BR HUP ,
-.B INT
-or
-.BR TERM ;
-a
+a signal
+.RB ( "trap \-l"
+lists them),
+.B ERR
+for a command that fails, or
+.B DEBUG
+before every command.
+A
 .I COMMAND
 of
 .B \-
@@ -368,11 +421,24 @@ Backslashes are always kept, so
 .B \-r
 changes nothing.
 Returns 1 at end of file.
+.TP
+.BR mapfile " [" \-t "] [" \-n " \fIcount\fR] [" \-s " \fIskip\fR] [\fINAME\fR]"
+.TQ
+.BR readarray " [" \-t "] [" \-n " \fIcount\fR] [" \-s " \fIskip\fR] [\fINAME\fR]"
+Read the lines of standard input into the list
+.I NAME
+(default
+.BR MAPFILE );
+.B \-t
+removes the line ends.
 .SH JOB CONTROL
 .TP
 .BR disown " [" \-a "] [%" \fIid\fR " ...]"
 Forget jobs, by default the latest.
 They go on running.
+.TP
+.BR suspend " [" \-f ]
+Stop the shell itself until the shell that started it continues it.
 .TP
 .B jobs
 List jobs, running or stopped.
@@ -384,6 +450,8 @@ resume it if it was stopped, and return its exit status.
 .BR wait " [" %\fIid\fR "|" \fIpid\fR " ...]"
 Wait until the named jobs, or all of them, have ended, and return the status of
 the last one named.
+.B \-n
+waits for whichever job ends next.
 .TP
 .BR bg " [" %\fIid\fR ]
 Let a stopped job go on in the background.

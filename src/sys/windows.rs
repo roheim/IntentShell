@@ -268,6 +268,16 @@ pub fn owned_by_me(_path: &Path) -> bool {
     true
 }
 
+/// What to open for the target of a redirection. Scripts write `/dev/null`,
+/// which is called `NUL` here.
+pub fn device_path(target: &str) -> &str {
+    if target == "/dev/null" {
+        "NUL"
+    } else {
+        target
+    }
+}
+
 pub fn user_name() -> String {
     std::env::var("USERNAME").unwrap_or_else(|_| "unknown".to_string())
 }
@@ -436,6 +446,25 @@ pub fn ignore_signal(_name: &str) -> bool {
 }
 
 pub fn release_signal(_name: &str) {}
+
+pub fn signal_number(_name: &str) -> Option<i32> {
+    None
+}
+
+pub fn signal_waiting() -> Option<&'static str> {
+    None
+}
+
+pub fn suspend(_force: bool) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "not supported on Windows",
+    ))
+}
+
+pub fn own_times() -> (f64, f64) {
+    (0.0, 0.0)
+}
 
 pub fn take_signal() -> Option<(&'static str, i32)> {
     None

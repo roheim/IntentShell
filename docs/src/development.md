@@ -45,6 +45,7 @@ history, the snapshot store, hooks and info providers.
 | `src/lib.rs` | the `intentshell` library crate; tests link against it |
 | `lexer.rs`, `parser.rs`, `ast.rs` | tokens, syntax tree, multi-line continuation |
 | `expand.rs`, `arith.rs` | expansion and arithmetic |
+| `shellcmds.rs`, `morecmds.rs` | the builtins of `sh`, and those that `bash` adds |
 | `regex.rs` | the regular expressions of `=~` |
 | `pattern.rs` | the `*`, `?`, `[...]` patterns of globs, `match` and `${x%pat}` |
 | `exec.rs` | the evaluator: pipelines, lists, redirections, jobs, auto snapshots, intent routing |

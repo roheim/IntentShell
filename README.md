@@ -95,6 +95,7 @@ For a shorter overview with links to every guide, see [FEATURES.md](FEATURES.md)
   - Functions and blocks work in pipes and redirections: `cat hosts | while read h do ... end`, `report > out.txt`
   - `x=$(cmd)` keeps the status of `cmd`; `"$@"` passes arguments on one by one
   - Arithmetic: `$((x + 1))` supports `+ - * / %`, comparisons, `&& ||`, bit ops, shifts, `?:`, parentheses, hex literals and decimal numbers (`1.5`); `((n > 3))` is a condition and `for ((i=0; i<3; i++))` a loop
+  - From `bash`: `declare`, `let`, `mapfile`, `select`, `pushd`, `popd`, `times`, `suspend`, `wait -n`, `trap` for all signals, `ERR` and `DEBUG`
   - Regular expressions: `[[ $tag =~ ^v([0-9]+) ]]`, with the matches in `BASH_REMATCH`
   - How to write `.ish` scripts: [docs/src/writing-ish-files.md](docs/src/writing-ish-files.md)
   - Syntax colors for `.ish` files in VS Code: [docs/src/editors.md](docs/src/editors.md)

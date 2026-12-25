@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{self, IsTerminal, Read, Write};
 use std::process::{Command as Process, Stdio};
@@ -6,8 +7,8 @@ use std::thread::{self, JoinHandle};
 
 use crate::ansi::{paint, DIM, MAGENTA, RED, YELLOW};
 use crate::ast::{
-    Command, CondExpr, List, ListOp, Pipeline, Redirect, RedirectKind, SimpleCommand, Statement,
-    StmtKind,
+    ArmEnd, Command, CondExpr, List, ListOp, Pipeline, Redirect, RedirectKind, SimpleCommand,
+    Statement, StmtKind,
 };
 use crate::builtins::{is_builtin, run_builtin};
 use crate::expand::{
@@ -111,7 +112,14 @@ fn command_failed(shell: &mut Shell, status: i32) {
     }
     if shell.try_depth > 0 {
         shell.fail_signal = Some(status);
-    } else if shell.errexit && !shell.config.interactive {
+        return;
+    }
+    shell.last_status = status;
+    run_event_trap(shell, "ERR", shell.options.errtrace);
+    if shell.should_exit.is_some() {
+        return;
+    }
+    if shell.errexit && !shell.config.interactive {
         shell.should_exit = Some(status);
     }
 }
@@ -133,6 +141,9 @@ fn expansion_failed(shell: &mut Shell) -> bool {
 
 pub fn exec_statement(shell: &mut Shell, stmt: &Statement) -> i32 {
     crate::jobs::reap(shell);
+    if shell.options.noexec {
+        return 0;
+    }
     closing_substitutions(shell, |shell| {
         if stmt.background {
             return run_in_background(shell, stmt);
@@ -172,10 +183,18 @@ fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
             }
             0
         }
-        StmtKind::For { var, items, body } => {
+        StmtKind::For {
+            var,
+            items,
+            menu,
+            body,
+        } => {
             let expanded = expand_words(shell, items);
             if expansion_failed(shell) {
                 return 1;
+            }
+            if *menu {
+                return exec_select(shell, var, &expanded, body);
             }
             let mut status = 0;
             for item in expanded {
@@ -235,17 +254,30 @@ fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
             if expansion_failed(shell) {
                 return 1;
             }
+            let mut status = None;
+            // The arm before this one ended with `;&`.
+            let mut falls = false;
             for arm in arms {
-                for pattern in &arm.patterns {
-                    let pattern = expand_pattern(shell, pattern);
-                    if Pattern::new(&pattern).matches(&text) {
-                        return exec_block(shell, &arm.body);
-                    }
+                let fits = falls
+                    || arm.patterns.iter().any(|pattern| {
+                        let pattern = expand_pattern(shell, pattern);
+                        Pattern::new(&pattern).matches(&text)
+                    });
+                if !fits {
+                    continue;
                 }
+                let done = exec_block(shell, &arm.body);
+                status = Some(done);
+                falls = arm.then == ArmEnd::FallThrough;
+                if arm.then == ArmEnd::Done || shell.unwinding() || shell.loop_signal.is_some() {
+                    return done;
+                }
+                shell.last_status = done;
             }
-            match else_body {
-                Some(body) => exec_block(shell, body),
-                None => 0,
+            match (status, else_body) {
+                (Some(status), _) => status,
+                (None, Some(body)) => exec_block(shell, body),
+                (None, None) => 0,
             }
         }
         StmtKind::Try { body, catch_body } => {
@@ -380,6 +412,50 @@ fn exec_for_arithmetic(
     status
 }
 
+/// `select NAME in ITEMS`: show the items as a menu, read a number and run the
+/// body with the item in NAME and the line in `REPLY`, until `break` or the
+/// end of the input.
+fn exec_select(shell: &mut Shell, var: &str, items: &[String], body: &[Statement]) -> i32 {
+    if items.is_empty() {
+        return 0;
+    }
+    let mut status = 0;
+    let mut show = true;
+    while !shell.unwinding() {
+        if show {
+            for (i, item) in items.iter().enumerate() {
+                errln!("{}) {item}", i + 1);
+            }
+        }
+        let prompt = shell.get_var("PS3").unwrap_or_else(|| "#? ".to_string());
+        err!("{prompt}");
+        ioctx::flush();
+        let mut line = String::new();
+        if !matches!(ioctx::read_line(&mut line), Ok(n) if n > 0) {
+            errln!();
+            return 1;
+        }
+        let line = line.trim();
+        // An empty line asks for the menu again.
+        show = line.is_empty();
+        if show {
+            continue;
+        }
+        let chosen = line.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
+        let item = chosen.and_then(|n| items.get(n));
+        shell.set_var("REPLY", line);
+        shell.set_var(var, item.map_or("", String::as_str));
+        if expansion_failed(shell) {
+            return 1;
+        }
+        status = exec_block(shell, body);
+        if loop_should_break(shell) {
+            break;
+        }
+    }
+    status
+}
+
 /// `( ... )`: what it changes in the shell is undone at the end, and `exit` or
 /// `return` end it alone.
 fn exec_subshell(shell: &mut Shell, body: &[Statement]) -> i32 {
@@ -415,10 +491,24 @@ pub fn run_pending_traps(shell: &mut Shell) {
     }
 }
 
+/// Run the trap of `ERR` or `DEBUG`, in a function only if it `reaches` there.
+fn run_event_trap(shell: &mut Shell, event: &str, reaches: bool) {
+    if shell.in_trap || (shell.function_depth > 0 && !reaches) {
+        return;
+    }
+    if let Some(command) = shell.traps.get(event).cloned() {
+        let subst = shell.subst_status.take();
+        run_trap(shell, &command);
+        shell.subst_status = subst;
+    }
+}
+
 fn run_trap(shell: &mut Shell, command: &str) {
     let status = shell.last_status;
     let outer = std::mem::replace(&mut shell.unchecked, 0);
+    let nested = std::mem::replace(&mut shell.in_trap, true);
     eval_script(shell, command);
+    shell.in_trap = nested;
     shell.unchecked = outer;
     shell.last_status = status;
 }
@@ -581,7 +671,17 @@ fn appended(shell: &Shell, name: &str, value: Value) -> Value {
 }
 
 fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
-    shell.line = cmd.line;
+    // In a trap `$LINENO` is where the shell was.
+    if !shell.in_trap {
+        shell.line = cmd.line;
+        if !shell.traps.is_empty() {
+            shell.trap_command.clone_from(&cmd.raw);
+            run_event_trap(shell, "DEBUG", shell.options.functrace);
+            if shell.unwinding() {
+                return shell.last_status;
+            }
+        }
+    }
     shell.subst_status = None;
     shell.expand_failed = false;
     let args = expand_words(shell, &cmd.words);
@@ -780,7 +880,10 @@ fn run_command(
     if is_builtin_call(args) || (piped_file && is_builtin(bin)) {
         shell.expand_failed = false;
         // `IFS=: read a b`: these see what is assigned in front of them.
-        let status = if matches!(bin.as_str(), "read" | "eval" | "source" | ".") {
+        let status = if matches!(
+            bin.as_str(),
+            "read" | "eval" | "source" | "." | "mapfile" | "readarray" | "let"
+        ) {
             with_assigns(shell, assigns, |shell| {
                 with_redirects(redirs, || run_builtin(shell, bin, &args[1..]))
             })
@@ -950,6 +1053,7 @@ fn call_function(
     let saved_getopts = shell.getopts;
     let saved_vars = shell.vars.clone();
     let saved_lists = shell.lists.clone();
+    let saved_attributes = shell.attributes.clone();
     let params = fdef
         .params
         .iter()
@@ -968,9 +1072,26 @@ fn call_function(
         status = ret;
     }
     shell.positional_args = saved_pos;
-    shell.vars = saved_vars;
-    shell.lists = saved_lists;
+    let vars = std::mem::replace(&mut shell.vars, saved_vars);
+    let lists = std::mem::replace(&mut shell.lists, saved_lists);
+    let attributes = std::mem::replace(&mut shell.attributes, saved_attributes);
+    // What `declare -g` named stays as the function left it.
+    for name in &shell.globals {
+        carry(name, &vars, &mut shell.vars);
+        carry(name, &lists, &mut shell.lists);
+        carry(name, &attributes, &mut shell.attributes);
+    }
+    if shell.function_depth == 0 {
+        shell.globals.clear();
+    }
     status
+}
+
+fn carry<T: Clone>(name: &str, from: &HashMap<String, T>, to: &mut HashMap<String, T>) {
+    match from.get(name) {
+        Some(value) => to.insert(name.to_string(), value.clone()),
+        None => to.remove(name),
+    };
 }
 
 /// A command provided by a native module runs as `BIN COMMAND ARGS...` with
@@ -1220,15 +1341,16 @@ fn written_files(redirs: &[Redir]) -> Vec<String> {
         })
         .map(|(_, target)| target.clone())
         // A pipe of `>(command)` is not a file to save.
-        .filter(|target| !target.starts_with("/dev/fd/"))
+        .filter(|target| !target.starts_with("/dev/fd/") && target != "/dev/null")
         .collect()
 }
 
 fn open_for_write(target: &str, append: bool) -> Result<File, String> {
+    let path = sys::device_path(target);
     if append {
-        OpenOptions::new().create(true).append(true).open(target)
+        OpenOptions::new().create(true).append(true).open(path)
     } else {
-        File::create(target)
+        File::create(path)
     }
     .map_err(|e| format!("{target}: {e}"))
 }
@@ -1267,7 +1389,8 @@ fn enter_redirects(redirs: &[Redir]) -> Result<Scope, String> {
             RedirectKind::StdoutTrunc => out = Some(Sink::File(open_for_write(target, false)?)),
             RedirectKind::StdoutAppend => out = Some(Sink::File(open_for_write(target, true)?)),
             RedirectKind::Stdin => {
-                let f = File::open(target).map_err(|e| format!("{target}: {e}"))?;
+                let f =
+                    File::open(sys::device_path(target)).map_err(|e| format!("{target}: {e}"))?;
                 stdin = Some(Source::File(f));
             }
             RedirectKind::HereDoc | RedirectKind::HereString => {

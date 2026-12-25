@@ -612,7 +612,6 @@ fn functions_can_be_written_as_in_sh() {
         stdout("f() { echo b; echo a; }; f | while read l do echo got $l end"),
         "got b\ngot a\n"
     );
-    assert!(intentshell::parser::parse_script("f() { echo; } > log").is_err());
     assert!(intentshell::parser::parse_script("f() echo").is_err());
 }
 
@@ -876,4 +875,141 @@ fn risk_looks_into_substitutions_but_not_at_comparisons() {
     assert!(text.contains("evaluate arithmetic"), "{text}");
     assert!(text.contains("a substitution runs"), "{text}");
     assert!(!text.contains("overwrite"), "{text}");
+}
+
+#[test]
+fn case_arms_can_go_on() {
+    let script = "f() { case $1 in a) echo a ;; b) echo b ;& c) echo c ;; *) echo rest;; esac; }
+        f a; f b; f c; f d
+        case abc in a*) echo 1 ;;& x) echo no ;; *c) echo 2 ;;& *) echo 3 ;; esac";
+    assert_eq!(stdout(script), "a\nb\nc\nc\nrest\n1\n2\n3\n");
+    // The status is that of the last arm that ran.
+    assert_eq!(run("case a in a) false ;;& b) : ;; esac").2, 1);
+}
+
+#[test]
+fn functions_keep_the_redirections_after_their_body() {
+    assert_eq!(
+        stdout("f() { echo $1; return 3; } > out.txt; f a; f b; echo $? $(cat out.txt)"),
+        "3 b\n"
+    );
+    assert_eq!(stdout("f() { cat; } <<X\nin\nX\nf; f"), "in\nin\n");
+}
+
+#[test]
+fn for_and_select_without_in_use_the_arguments() {
+    assert_eq!(
+        stdout("set -- p 'q r'; for a do echo $a; done; for a; do echo $a; done"),
+        "p\nq r\np\nq r\n"
+    );
+    let (out, err, status) = run(
+        "PS3='? '; printf '2\n\n9\n1\n' | select v in aa bb; do echo \"$v,$REPLY\"; [ $REPLY = 1 ] && break; done",
+    );
+    assert_eq!((out.as_str(), status), ("bb,2\n,9\naa,1\n", 0), "{err}");
+    assert!(err.starts_with("1) aa\n2) bb\n? "), "{err}");
+    // A program or function of that name can still be called.
+    assert_eq!(stdout("select() { echo \"sel $1\"; }; select x"), "sel x\n");
+}
+
+#[test]
+fn declare_gives_variables_attributes() {
+    let script =
+        "declare -i n=2+3; n=n*2; declare -u up=abc; declare -l lo; lo=ABC; echo $n $up $lo
+        l=[a 'b c']; declare -p l n; declare -r fixed=1; declare -p fixed
+        f() { declare -g kept=yes; declare gone=yes; }; f; echo \"$kept,$gone\"
+        g() { declare -g kept; kept=again; }; g; echo $kept
+        typeset x=1; echo $x";
+    assert_eq!(
+        stdout(script),
+        "10 ABC abc\ndeclare -a l=['a' 'b c']\ndeclare -i n='10'\ndeclare -r fixed='1'\nyes,\nagain\n1\n"
+    );
+    assert_eq!(run("declare -A map").2, 2);
+    assert_eq!(run("declare -p nothing-here").2, 1);
+}
+
+#[test]
+fn let_and_mapfile() {
+    assert_eq!(
+        stdout("let x=3 'y = x * 2'; echo $x $y; let 0; echo $?"),
+        "3 6\n1\n"
+    );
+    assert_eq!(
+        stdout("printf 'a\\nb c\\nd' | mapfile -t rows; echo ${#rows} \"${rows[1]}\""),
+        "3 b c\n"
+    );
+    assert_eq!(
+        stdout("printf 'a\\nb\\nc\\n' | readarray -t -s 1 -n 1; echo ${#MAPFILE} $MAPFILE"),
+        "1 b\n"
+    );
+}
+
+#[test]
+fn the_directory_stack() {
+    let script = "mkdir a b; echo a > a/name; echo b > b/name; cd a
+        pushd ../b > /dev/null; cat name
+        pushd > /dev/null; cat name; dirs -v | wc -l | tr -d ' '
+        pushd +1 > /dev/null; cat name; popd > /dev/null; cat name
+        cd -P ..; cd -- b; cat name; popd";
+    let (out, err, status) = run(script);
+    assert_eq!((out.as_str(), status), ("b\na\n2\nb\na\nb\n", 1));
+    assert!(err.contains("stack is empty"), "{err}");
+}
+
+#[test]
+fn more_options_of_set_and_export() {
+    assert_eq!(
+        stdout("set -a; x=1; set +a; y=1; sh -c 'echo \"$x,$y\"'; export -n x; sh -c 'echo \"[$x]\"'; echo $x"),
+        "1,\n[]\n1\n"
+    );
+    assert!(stdout("export Q=\"it's\"; export -p").contains("export Q='it'\\''s'\n"));
+    assert_eq!(stdout("echo a; set -n; echo b"), "a\n");
+    assert!(stdout("set -eo pipefail; set -o").contains("pipefail        on\n"));
+    assert!(stdout("set +o").contains("set +o noglob\n"));
+}
+
+#[test]
+#[cfg(unix)]
+fn more_traps() {
+    let script = "trap 'echo \"$? $LINENO $BASH_COMMAND\"' ERR
+        false
+        if false; then :; fi; false || true; ! true
+        f() { false; true; }; f
+        set -E; f
+        trap - ERR; trap 'echo \"+$BASH_COMMAND\"' DEBUG; echo one; trap - DEBUG
+        trap 'echo usr' USR1; kill -USR1 $$; echo after";
+    assert_eq!(
+        stdout(script),
+        "1 2 false\n1 4 false\n+echo one\none\n+trap - DEBUG\nusr\nafter\n"
+    );
+    // The number of the signal, and a wait that it ends.
+    let script = "trap 'echo got' USR2; sleep 5 & (sleep 0.2; kill -USR2 $$) & wait %1; [ $? -gt 128 ] && echo ended; kill %1";
+    let started = std::time::Instant::now();
+    assert!(stdout(script).ends_with("got\nended\n"));
+    assert!(started.elapsed().as_secs() < 4);
+    assert_eq!(
+        run("trap 'echo died' ERR; set -e; false; echo no").0,
+        "died\n"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn wait_for_the_next_job() {
+    let script = "sleep 3 & sh -c 'exit 4' & wait -n; echo $?; kill %1; wait; wait -n; echo $?";
+    assert!(stdout(script).ends_with("4\n127\n"));
+}
+
+#[test]
+fn hash_times_and_suspend() {
+    assert_eq!(run("hash cargo cd && hash -r").2, 0);
+    assert_eq!(run("hash no-such-program").2, 1);
+    assert_eq!(stdout("times").lines().count(), 2);
+    assert_eq!(run("suspend").2, 1);
+}
+
+#[test]
+fn dev_null_is_there_on_every_platform() {
+    let script = "echo a > /dev/null; echo b >> /dev/null; echo c &> /dev/null
+        read x < /dev/null; echo $?; sh -c 'echo d; echo e >&2' > /dev/null 2>&1; echo $?";
+    assert_eq!(run(script), ("1\n0\n".into(), String::new(), 0));
 }

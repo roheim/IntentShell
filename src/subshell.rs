@@ -17,7 +17,12 @@ use crate::shell::Shell;
 pub fn isolated<T>(shell: &mut Shell, f: impl FnOnce(&mut Shell) -> T) -> T {
     let saved = Saved::take(shell);
     // The traps of the shell around it are not run in here.
-    shell.traps.clear();
+    let options = shell.options;
+    shell.traps.retain(|event, _| match event.as_str() {
+        "ERR" => options.errtrace,
+        "DEBUG" => options.functrace,
+        _ => false,
+    });
     shell.subshell_depth += 1;
     let out = f(shell);
     crate::exec::run_exit_trap(shell, shell.last_status);
@@ -45,6 +50,10 @@ struct Saved {
     getopts: crate::shellcmds::Getopts,
     changed_mask: Option<u32>,
     noglob: bool,
+    more_options: crate::shell::Options,
+    attributes: HashMap<String, String>,
+    globals: HashSet<String>,
+    dir_stack: Vec<PathBuf>,
     changed_limits: Vec<(char, u64)>,
 }
 
@@ -75,6 +84,10 @@ impl Saved {
             getopts: shell.getopts,
             changed_mask: shell.changed_mask.take(),
             noglob: shell.noglob,
+            more_options: shell.options,
+            attributes: shell.attributes.clone(),
+            globals: shell.globals.clone(),
+            dir_stack: shell.dir_stack.clone(),
             changed_limits: std::mem::take(&mut shell.changed_limits),
         }
     }
@@ -113,6 +126,10 @@ impl Saved {
         }
         shell.changed_mask = self.changed_mask;
         shell.noglob = self.noglob;
+        shell.options = self.more_options;
+        shell.attributes = self.attributes;
+        shell.globals = self.globals;
+        shell.dir_stack = self.dir_stack;
         for (flag, soft) in std::mem::take(&mut shell.changed_limits).into_iter().rev() {
             if let Some((_, hard)) = crate::sys::resource_limit(flag) {
                 let _ = crate::sys::set_resource_limit(flag, soft, hard);

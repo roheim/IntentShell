@@ -109,7 +109,7 @@ Object.assign(repository, {
   },
 
   // -- blocks --
-  blocks: { patterns: include('if', 'for', 'while', 'match', 'try', 'fn') },
+  blocks: { patterns: include('if', 'for', 'select', 'while', 'match', 'try', 'fn') },
   if: block('if', 'if', ['end', 'fi']),
   while: block('while', 'loop', ['end', 'done']),
   try: block('try', 'try', ['end']),
@@ -123,6 +123,18 @@ Object.assign(repository, {
       },
     ]),
     begin: `(${word('for')})(?:[ \\t]+(${NAME})(?:[ \\t]+(${word('in')}))?)?`,
+    beginCaptures: caps({ 1: BLOCK, 2: 'variable.other.assignment.ish', 3: BLOCK }),
+  },
+  // `select` alone may be a program, so this one wants its `in`.
+  select: {
+    ...block('select', 'loop', ['end', 'done'], [
+      {
+        begin: `\\G[ \\t]+(?=[^${DELIM}])(?!${word('do')})`,
+        end: `(?=[;|&<>()\\n])|(?=${word('do')})`,
+        patterns: include('line-continuation', 'word'),
+      },
+    ]),
+    begin: `(${word('select')})[ \\t]+(${NAME})[ \\t]+(${word('in')})`,
     beginCaptures: caps({ 1: BLOCK, 2: 'variable.other.assignment.ish', 3: BLOCK }),
   },
   match: block('match', 'match', ['end'], [

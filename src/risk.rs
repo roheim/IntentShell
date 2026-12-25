@@ -838,7 +838,7 @@ fn split_blocks(segments: Vec<&str>) -> Vec<String> {
             in_block |= command.is_empty()
                 && matches!(
                     word.as_str(),
-                    "if" | "for" | "while" | "until" | "match" | "case" | "try" | "!"
+                    "if" | "for" | "select" | "while" | "until" | "match" | "case" | "try" | "!"
                 );
             in_case |= command.is_empty() && word == "case";
             if in_block

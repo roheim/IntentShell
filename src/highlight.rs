@@ -157,6 +157,7 @@ fn highlight_standard(line: &str) -> String {
                     | "elif"
                     | "else"
                     | "for"
+                    | "select"
                     | "in"
                     | "while"
                     | "until"

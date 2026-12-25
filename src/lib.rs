@@ -30,6 +30,7 @@ pub mod kernel;
 pub mod lexer;
 pub mod logging;
 pub mod modules;
+pub mod morecmds;
 pub mod native;
 pub mod parser;
 pub mod pattern;

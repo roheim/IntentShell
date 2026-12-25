@@ -645,7 +645,15 @@ impl<'a> Walker<'a> {
                 }
                 self.body(else_body.as_deref().unwrap_or(&[]), branch);
             }
-            StmtKind::For { var, items, body } => {
+            StmtKind::For {
+                var,
+                items,
+                menu,
+                body,
+            } => {
+                if *menu {
+                    self.assign("REPLY", Kind::Text, None, at, ctx, false);
+                }
                 for w in items {
                     self.word(w, at, ctx, None);
                 }
@@ -954,6 +962,18 @@ impl<'a> Walker<'a> {
             "type" | "which" => self.commands.extend(texts.into_iter().flatten()),
             "export" | "set" => self.set_or_export(name, args, &texts, at, ctx),
             "read" => self.read_builtin(&texts, at, ctx),
+            "declare" | "typeset" => self.set_or_export("export", args, &texts, at, ctx),
+            "let" => {
+                for t in texts.iter().flatten() {
+                    self.arithmetic(t, at, ctx, None);
+                }
+            }
+            "mapfile" | "readarray" => {
+                let name = texts.last().cloned().flatten();
+                let name = name.filter(|n| is_valid_ident(n));
+                let name = name.unwrap_or_else(|| "MAPFILE".to_string());
+                self.assign(&name, Kind::List, None, at, ctx, false);
+            }
             "local" | "readonly" => self.set_or_export("export", args, &texts, at, ctx),
             // What it runs cannot be seen.
             "eval" => self.opaque = true,
@@ -1044,11 +1064,11 @@ impl<'a> Walker<'a> {
                 return;
             }
             if let Some(flags) = t.strip_prefix(['-', '+']) {
-                if let Some(bad) = flags.chars().find(|c| !"efuxo".contains(*c)) {
+                if let Some(bad) = flags.chars().find(|c| !"aefnuxoET".contains(*c)) {
                     self.warn(
                         at,
                         format!("'set' has no option -{bad}"),
-                        "it has -e, -f, -u, -x and -o pipefail",
+                        "set -o lists the options it has",
                     );
                     return;
                 }
@@ -1981,11 +2001,7 @@ fn foreign_word(c: &Call) -> Option<(String, String)> {
             "remove it, or look for what opens it".into(),
         )),
         "function" => unsupported("write fn NAME(a, b) ... end"),
-        "declare" | "typeset" => unsupported("use local in a function, or NAME=value"),
-        "let" => unsupported("write n=$((n + 1))"),
-        "shopt" | "setopt" | "mapfile" | "readarray" | "select" | "pushd" | "popd" => {
-            unsupported("")
-        }
+        "shopt" | "setopt" => unsupported(""),
         _ => None,
     }
 }
