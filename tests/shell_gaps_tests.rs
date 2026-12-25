@@ -539,7 +539,7 @@ fn printf_v_unset_f_flags_and_ansi_quotes() {
     assert_eq!(run("fn f() echo a end; unset -f f; f").2, 127);
     assert_eq!(run("fn f() echo a end; unset f; f").2, 127);
     assert_eq!(stdout("f=1; fn f() echo a end; unset f; f"), "a\n");
-    assert_eq!(stdout("set -eu; echo $-"), "eu\n");
+    assert_eq!(stdout("set -eu; echo $-"), "euhB\n");
     assert_eq!(
         stdout(r#"printf %s $'a\tb\'c\x41\101\u00e9\q'"#),
         "a\tb'cAAé\\q"
@@ -723,7 +723,7 @@ fn set_f_leaves_patterns_alone() {
         &d,
         "set -f; echo *.txt; (set +f; echo *.txt); echo $-; set +f; echo *.txt",
     );
-    assert_eq!(out, "*.txt\na.txt\nf\na.txt\n");
+    assert_eq!(out, "*.txt\na.txt\nfhB\na.txt\n");
 }
 
 #[test]

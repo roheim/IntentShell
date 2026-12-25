@@ -174,45 +174,40 @@ fn print(shell: &Shell, names: &[&String], wanted: &str) -> i32 {
     all.sort();
     let mut status = 0;
     for name in if names.is_empty() { &all } else { names } {
-        let value = match (shell.get_list(name), shell.get_var(name)) {
-            (Some(items), _) => {
-                let items: Vec<_> = if shell.is_map(name) {
-                    let keys = shell.list_keys(name).into_iter();
-                    keys.zip(items)
-                        .map(|(k, v)| format!("[{}]={}", quoted(&k), quoted(v)))
-                        .collect()
-                } else {
-                    items.iter().map(|i| quoted(i)).collect()
-                };
-                format!("({})", items.join(" "))
-            }
-            (None, Some(text)) => quoted(&text),
-            (None, None) => {
-                errln!("intentshell: declare: {name}: not found");
-                status = 1;
-                continue;
-            }
+        let Some(text) = declaration(shell, name) else {
+            errln!("intentshell: declare: {name}: not found");
+            status = 1;
+            continue;
         };
-        let mut flags = shell.attributes.get(*name).cloned().unwrap_or_default();
-        for (c, on) in [
-            ('A', shell.is_map(name)),
-            ('a', shell.get_list(name).is_some() && !shell.is_map(name)),
-            ('r', shell.readonly.contains(*name)),
-            ('x', std::env::var_os(name).is_some()),
-        ] {
-            if on {
-                flags.push(c);
-            }
-        }
+        let flags = shell.flags_of(name);
         if names.is_empty() && !wanted.chars().all(|c| c == 'p' || flags.contains(c)) {
             continue;
         }
-        if flags.is_empty() {
-            flags.push('-');
-        }
-        outln!("declare -{flags} {name}={value}");
+        outln!("{text}");
     }
     status
+}
+
+/// The `declare` command that makes the variable `name` as it is now.
+pub(crate) fn declaration(shell: &Shell, name: &str) -> Option<String> {
+    let value = match (shell.get_list(name), shell.get_var(name)) {
+        (Some(items), _) => {
+            let items: Vec<_> = if shell.is_map(name) {
+                let keys = shell.list_keys(name).into_iter();
+                keys.zip(items)
+                    .map(|(k, v)| format!("[{}]={}", quoted(&k), quoted(v)))
+                    .collect()
+            } else {
+                items.iter().map(|i| quoted(i)).collect()
+            };
+            format!("({})", items.join(" "))
+        }
+        (None, Some(text)) => quoted(&text),
+        (None, None) => return None,
+    };
+    let flags = Some(shell.flags_of(name)).filter(|f| !f.is_empty());
+    let flags = flags.unwrap_or_else(|| "-".to_string());
+    Some(format!("declare -{flags} {name}={value}"))
 }
 
 /// `mapfile [-t] [-n COUNT] [-s SKIP] [-u FD] [NAME]`, also called `readarray`: the

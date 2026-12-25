@@ -192,8 +192,8 @@ $ chsh -s /usr/bin/ish
 On macOS, add the path to `/etc/shells` first (`echo /usr/local/bin/ish | sudo
 tee -a /etc/shells`), then run `chsh -s /usr/local/bin/ish`.
 
-Think before doing this. `ish` is not POSIX, many tools assume `$SHELL` can run
-POSIX syntax, and `ish` does not read `/etc/profile` or `~/.profile`. Using it
+Think before doing this. `ish` is not POSIX, and many tools assume `$SHELL` can run
+POSIX syntax. As a login shell `ish` reads `/etc/profile` and `~/.profile`. Using it
 as your terminal's shell while keeping the system login shell as it is, is the
 safer start: most terminal emulators let you set the command to run.
 

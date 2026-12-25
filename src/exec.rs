@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{File, OpenOptions};
 use std::io::{self, IsTerminal, Read, Write};
@@ -10,16 +11,15 @@ use crate::ast::{
     ArmEnd, Command, CondExpr, FdOp, List, ListOp, Pipeline, Redirect, RedirectKind, SimpleCommand,
     Statement, StmtKind, Word, WordPart,
 };
-use crate::builtins::{is_builtin, run_builtin};
+use crate::builtins::run_builtin;
 use crate::expand::{
-    expand_arith, expand_int, expand_pattern, expand_regex, expand_value, expand_word_single,
-    expand_words, Value,
+    expand_arith, expand_int, expand_regex, expand_value, expand_word_single, expand_words,
+    pattern_of, Value,
 };
 use crate::intent::{handle_intent_interactive, looks_like_natural_language};
 use crate::ioctx::{self, Dest, ErrSink, Extra, Handover, Scope, Sink, Source, Stream};
 use crate::jobs::{self, Member};
 use crate::parser::parse_script;
-use crate::pattern::Pattern;
 use crate::shell::{FunctionDef, LoopSignal, Shell};
 use crate::snapshot::{extract_mutated_paths, TxKind, OVER_LIMIT};
 use crate::sys;
@@ -106,9 +106,12 @@ pub fn capture_command(shell: &mut Shell, input: &str) -> (String, i32) {
     // The caller sees the status, so a `try` or `set -e` out here does not end
     // the commands in there.
     let outer = (shell.unchecked, shell.try_depth);
-    (shell.unchecked, shell.try_depth) = (0, 0);
+    let inherits = shell.shopt.is_on("inherit_errexit");
+    if !inherits {
+        (shell.unchecked, shell.try_depth) = (0, 0);
+    }
     let status = crate::subshell::isolated(shell, |shell| {
-        shell.errexit = false;
+        shell.errexit &= inherits;
         shell.options.verbose = false;
         contained(shell, |sh| eval_script(sh, input))
     });
@@ -281,6 +284,7 @@ fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
                 crate::shell::FunctionDef {
                     source: source.clone(),
                     sh: shell.options.sh,
+                    file: shell.calls.file().to_string(),
                     params: params.clone(),
                     body: body.clone(),
                 },
@@ -301,10 +305,10 @@ fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
             let mut falls = false;
             for arm in arms {
                 let fits = falls
-                    || arm.patterns.iter().any(|pattern| {
-                        let pattern = expand_pattern(shell, pattern);
-                        Pattern::new(&pattern).matches(&text)
-                    });
+                    || arm
+                        .patterns
+                        .iter()
+                        .any(|pattern| pattern_of(shell, pattern).matches(&text));
                 if !fits {
                     continue;
                 }
@@ -375,6 +379,10 @@ fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
         }
         StmtKind::Group(body) => exec_block(shell, body),
         StmtKind::Subshell(body) => exec_subshell(shell, body),
+        StmtKind::Coproc { name, body } => {
+            let text = body.first().map_or("", |s| s.source.as_str());
+            crate::coproc::start(shell, name, body, &format!("coproc {text}"))
+        }
         StmtKind::Break => {
             shell.loop_signal = Some(LoopSignal::Break);
             0
@@ -401,14 +409,12 @@ fn eval_cond(shell: &mut Shell, expr: &CondExpr) -> Result<bool, String> {
         CondExpr::Binary(a, op, b) => {
             let a = expand_word_single(shell, a);
             match op.as_str() {
-                "=" | "==" | "!=" => {
-                    let pattern = expand_pattern(shell, b);
-                    Pattern::new(&pattern).matches(&a) != (op == "!=")
-                }
+                "=" | "==" | "!=" => pattern_of(shell, b).matches(&a) != (op == "!="),
                 "=~" => {
                     // Quoted text stands for itself; the rest, also from a
                     // variable, is the expression.
                     let regex = crate::regex::Regex::new(&expand_regex(shell, b))?;
+                    let regex = regex.ignoring_case(shell.shopt.is_on("nocasematch"));
                     let found = regex.captures(&a)?;
                     let matched = found.is_some();
                     shell.set_list("BASH_REMATCH", found.unwrap_or_default());
@@ -882,7 +888,30 @@ fn appended(shell: &Shell, name: &str, value: Value) -> Value {
     }
 }
 
+/// `set -k`: the command with the assignments among its words in front.
+fn with_keywords<'a>(shell: &Shell, cmd: &'a SimpleCommand) -> Cow<'a, SimpleCommand> {
+    let is_assignment = |w: &&Word| crate::parser::try_split_assignment(w).is_some();
+    if !shell.options.keyword || !cmd.words.iter().any(|w| is_assignment(&w)) {
+        return Cow::Borrowed(cmd);
+    }
+    let mut cmd = cmd.clone();
+    let (assignments, words) = cmd.words.iter().partition::<Vec<&Word>, _>(is_assignment);
+    let assignments = assignments.into_iter();
+    let assignments: Vec<_> = assignments
+        .filter_map(crate::parser::try_split_assignment)
+        .collect();
+    cmd.words = words.into_iter().cloned().collect();
+    cmd.assignments.extend(assignments);
+    Cow::Owned(cmd)
+}
+
 fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
+    let cmd = &*with_keywords(shell, cmd);
+    // `set -t` was on an earlier line.
+    if shell.options.onecmd && shell.function_depth == 0 && cmd.line != shell.last_line {
+        shell.should_exit = Some(shell.last_status);
+        return shell.last_status;
+    }
     // In a trap `$LINENO` is where the shell was.
     if !shell.in_trap {
         shell.line = cmd.line;
@@ -1016,6 +1045,9 @@ fn trace_command(shell: &Shell, args: &[String], assigns: &[(String, String)]) {
 
 /// The text that alias `name` stands for, unless it is being run already.
 fn alias_text(shell: &Shell, name: &str) -> Option<String> {
+    if !shell.shopt.is_on("expand_aliases") {
+        return None;
+    }
     shell
         .aliases
         .get(name)
@@ -1099,8 +1131,8 @@ fn runs_program(args: &[String]) -> bool {
 
 /// `where` is also an English word and a Windows program: it is the table
 /// filter only when it has input or is followed by a comparison.
-fn is_builtin_call(args: &[String]) -> bool {
-    is_builtin(&args[0])
+fn is_builtin_call(shell: &Shell, args: &[String]) -> bool {
+    shell.has_builtin(&args[0])
         && !(args[0] == "env" && runs_program(&args[1..]))
         && (args[0] != "where"
             || args.len() == 1
@@ -1118,7 +1150,7 @@ fn with_standard_path(shell: &Shell, args: &[String]) -> Option<Vec<String>> {
         return None;
     }
     let mut words = vec![name.clone()];
-    if !is_builtin(name) {
+    if !shell.has_builtin(name) {
         if let Some(path) = Shell::find_standard(name) {
             words[0] = path.display().to_string();
         }
@@ -1146,7 +1178,7 @@ fn run_command(
         && !args[1].starts_with('-')
         && (plain || !shell.functions.contains_key(&args[0]))
     {
-        if args[0] == "builtin" && !is_builtin(&args[1]) {
+        if args[0] == "builtin" && !shell.has_builtin(&args[1]) {
             errln!("intentshell: builtin: {}: not a builtin", args[1]);
             return 1;
         }
@@ -1190,7 +1222,9 @@ fn run_command(
         if !maybe_auto_snapshot(shell, &[], &written_files(redirs), raw) {
             return 1;
         }
-        return with_redirects(redirs, || call_function(shell, &fdef, &args[1..], assigns));
+        return with_redirects(redirs, || {
+            call_function(shell, bin, &fdef, &args[1..], assigns)
+        });
     }
 
     // Check auto-snapshot before mutating commands or output redirections
@@ -1200,8 +1234,8 @@ fn run_command(
 
     // Builtins
     let piped_file = redirs.iter().any(|(k, _)| k.feeds_stdin());
-    if is_builtin_call(args)
-        || (piped_file && is_builtin(bin) && !(bin == "env" && runs_program(&args[1..])))
+    if is_builtin_call(shell, args)
+        || (piped_file && shell.has_builtin(bin) && !(bin == "env" && runs_program(&args[1..])))
     {
         shell.expand_failed = false;
         // `IFS=: read a b`: these see what is assigned in front of them.
@@ -1239,6 +1273,15 @@ fn run_command(
             return status;
         }
         return with_redirects(redirs, || exec_external(shell, args, assigns, &[], raw));
+    }
+
+    // `shopt -s autocd`: the name of a directory goes there.
+    if shell.shopt.is_on("autocd") && shell.config.interactive && args.len() == 1 {
+        let dir = std::path::Path::new(bin);
+        if dir.is_dir() && redirs.is_empty() && assigns.is_empty() {
+            outln!("cd -- {}", quote_if_needed(bin));
+            return run_builtin(shell, "cd", args);
+        }
     }
 
     // Auto-intent fallback: if it looks like natural language and no binary matches
@@ -1418,7 +1461,8 @@ fn exec_replace(
         }
     });
     // A script ends here whether the program ran or could not.
-    if !shell.config.interactive {
+    let stays = matches!(status, 126 | 127) && shell.shopt.is_on("execfail");
+    if !shell.config.interactive && !stays {
         shell.should_exit = Some(status);
     }
     status
@@ -1436,12 +1480,15 @@ fn command_not_found(bin: &str) -> i32 {
 
 fn call_function(
     shell: &mut Shell,
+    name: &str,
     fdef: &FunctionDef,
     args: &[String],
     assigns: &[(String, String)],
 ) -> i32 {
     // A function runs as it was written, whatever its caller uses.
     let outer_sh = std::mem::replace(&mut shell.options.sh, fdef.sh);
+    let line = shell.line;
+    shell.calls.enter(name, &fdef.file, line);
     let status = if fdef.sh {
         call_sh_function(shell, fdef, args, assigns)
     } else {
@@ -1451,6 +1498,8 @@ fn call_function(
         status
     };
     shell.options.sh = outer_sh;
+    shell.calls.leave();
+    shell.line = line;
     status
 }
 
@@ -1584,7 +1633,7 @@ fn native_rewrite(
     args: &[String],
     assigns: &[(String, String)],
 ) -> Option<Result<Rewritten, String>> {
-    if shell.functions.contains_key(&args[0]) || is_builtin(&args[0]) {
+    if shell.functions.contains_key(&args[0]) || shell.has_builtin(&args[0]) {
         return None;
     }
     let (bin, nargs, module) = match shell.native_commands.get(&args[0]) {
@@ -1786,10 +1835,16 @@ fn expand_redirects(shell: &mut Shell, redirects: &[Redirect]) -> Vec<Redir> {
             if r.kind == RedirectKind::HereString {
                 target.push('\n');
             }
+            // `>&"$x"` with the name of a file in `x` writes to it, as `&>` does.
+            let mut kind = r.kind;
+            let is_fd = |t: &str| t.trim_end_matches('-').bytes().all(|b| b.is_ascii_digit());
+            if kind == RedirectKind::Fd(1, FdOp::Dup) && r.var.is_none() && !is_fd(&target) {
+                kind = RedirectKind::BothTrunc;
+            }
             // `set -C`; `>|` writes anyway, and devices are no loss.
             if shell.options.noclobber
-                && r.kind.overwrites()
-                && !matches!(r.kind, RedirectKind::Fd(_, FdOp::Clobber))
+                && kind.overwrites()
+                && !matches!(kind, RedirectKind::Fd(_, FdOp::Clobber))
                 && std::path::Path::new(&target).is_file()
             {
                 errln!("intentshell: {target}: cannot overwrite existing file (set -C)");
@@ -1802,7 +1857,7 @@ fn expand_redirects(shell: &mut Shell, redirects: &[Redirect]) -> Vec<Redir> {
                 }
                 return None;
             }
-            Some((r.kind, target))
+            Some((kind, target))
         })
         .collect()
 }
@@ -2177,6 +2232,7 @@ fn cannot_start(bin: &str, e: &io::Error) -> i32 {
 }
 
 fn exec_background(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
+    let cmd = &*with_keywords(shell, cmd);
     let args = expand_words(shell, &cmd.words);
     if args.is_empty() {
         return 0;
@@ -2237,7 +2293,7 @@ fn run_in_background(shell: &mut Shell, stmt: &Statement) -> i32 {
             let shells_own = name
                 .as_deref()
                 .is_some_and(|n| shell.functions.contains_key(n) || shell.aliases.contains_key(n));
-            let in_shell = shells_own || name.as_deref().map_or(true, is_builtin);
+            let in_shell = shells_own || name.as_deref().map_or(true, |n| shell.has_builtin(n));
             if !in_shell {
                 return exec_background(shell, cmd);
             }
@@ -2270,7 +2326,7 @@ fn run_in_background(shell: &mut Shell, stmt: &Statement) -> i32 {
             Err(e) => cannot_start(&raw, &e),
         };
     }
-    match jobs::fork(shell, &raw, |shell| exec_kind(shell, &stmt.kind)) {
+    match jobs::fork(shell, &raw, true, |shell| exec_kind(shell, &stmt.kind)) {
         Ok(_) => 0,
         Err(e) => cannot_start(&raw, &e),
     }
@@ -2384,7 +2440,7 @@ fn expand_stage<'a>(shell: &mut Shell, cmd: &'a Command, first: bool) -> Stage<'
         if let Some((words, _)) = expand_aliases(shell, &args) {
             let name = &words[0];
             if !shell.functions.contains_key(name)
-                && !is_builtin(name)
+                && !shell.has_builtin(name)
                 && !matches!(name.as_str(), "command" | "builtin" | "exec")
             {
                 args = words;
@@ -2395,8 +2451,8 @@ fn expand_stage<'a>(shell: &mut Shell, cmd: &'a Command, first: bool) -> Stage<'
     let bin = &args[0];
     let internal = (!settled && alias_text(shell, bin).is_some())
         || shell.functions.contains_key(bin)
-        || is_builtin_call(&args)
-        || (!first && is_builtin(bin) && !(bin == "env" && runs_program(&args[1..])));
+        || is_builtin_call(shell, &args)
+        || (!first && shell.has_builtin(bin) && !(bin == "env" && runs_program(&args[1..])));
     let work = if internal {
         Work::Internal {
             args,

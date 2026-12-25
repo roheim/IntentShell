@@ -136,6 +136,56 @@ traps.
 .B "set \-o"
 lists all options.
 .TP
+.BR shopt " [" \-s | \-u "] [" \-p "] [" \-q "] [" \-o "] [\fINAME\fR ...]"
+Switch options on or off, or show them, as commands with
+.BR \-p ;
+.B \-q
+only gives the status, and
+.B \-o
+is about the options of
+.BR "set \-o" .
+The options are
+.BR autocd ,
+.BR dotglob ,
+.BR execfail ,
+.BR expand_aliases ,
+.BR extglob ,
+.BR failglob ,
+.BR globstar ,
+.BR inherit_errexit ,
+.BR nocaseglob ,
+.BR nocasematch ,
+.BR nullglob ,
+.BR shift_verbose ,
+.B sourcepath
+and
+.BR xpg_echo .
+Others are listed, but fixed.
+.TP
+.BR "set \-k" ", " "set +B" ", " "set \-t"
+Put every
+.IB NAME = value
+in a command into its environment, leave braces alone, and end the shell after
+the line that runs.
+.TP
+.BR "set \-o ignoreeof" ", " "set +o history" ", " "set \-o posix"
+Do not end the shell at Ctrl+D, do not write commands into the history, and
+turn on
+.BR "set \-o sh" .
+.TP
+.BR caller " [" \fIn\fR ]
+Print the line and file the running function was called from, and with a
+number also the function, for the call that many further out.
+.TP
+.BR enable " [" \-n "] [" \-a "] [\fINAME\fR ...]"
+Turn builtins off with
+.BR \-n ,
+so that the program of that name runs, or on again.
+Without names, list them.
+.TP
+.BR logout " [" \fIn\fR ]
+Leave a login shell.
+.TP
 .BR "set \-v" ", " "set \-P" ", " "set \-m"
 Print the lines of a script as they are read, use real paths in
 .B cd
@@ -185,7 +235,7 @@ a builtin, or the
 path of a program.
 Returns 1 if any name is not found.
 .TP
-.BR source " " \fIfile\fR
+.BR source " \fIfile\fR [\fIarg\fR ...]"
 .TQ
 .BR . " " \fIfile\fR
 Run the commands in
@@ -682,6 +732,18 @@ Show or set whether unknown natural-language input is planned.
 Plan a goal, like
 .BR "? \fIquery\fR" .
 .RE
+.TP
+.BR "fc \-l" " [" \-n "] [" \-r "] [\fIfirst\fR [\fIlast\fR]]"
+.TQ
+.BR fc " [" \-e " \fIeditor\fR] [\fIfirst\fR [\fIlast\fR]]"
+.TQ
+.BR "fc \-s" " [\fIold\fR=\fInew\fR] [\fIcommand\fR]"
+List commands of the history, change them in an editor and run them, or run one
+again with a text replaced.
+.I first
+and
+.I last
+are numbers, negative numbers from the end, or how the command starts.
 .TP
 .BR history " [" \-\-json "] [\fIquery\fR]"
 .TQ

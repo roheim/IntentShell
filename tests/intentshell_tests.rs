@@ -562,7 +562,7 @@ fn rc_files_load_order_and_flags() {
         norc: true,
         login: true,
         rcfile: Some(home.join("other.ish")),
-        sh: false,
+        ..Default::default()
     };
     let rcfile = RcOptions {
         rcfile: Some(home.join("other.ish")),
@@ -919,7 +919,7 @@ fn startup_hook_fires_after_rc() {
         norc: false,
         rcfile: None,
         login: false,
-        sh: false,
+        ..Default::default()
     });
     assert_eq!(shell.get_var("HK_BOOTED").as_deref(), Some("yes"));
 }

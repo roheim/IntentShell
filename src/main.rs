@@ -86,6 +86,7 @@ fn main() {
             script_path => {
                 let mut shell = Shell::new(false);
                 shell.script_name = script_path.to_string();
+                shell.calls.enter("main", script_path, 0);
                 shell.positional_args = args[2..].to_vec();
                 start_logging(&mut shell, &rc_opts);
                 match fs::read_to_string(script_path) {
@@ -187,7 +188,11 @@ fn main() {
                     &[trimmed.to_string(), code.to_string()],
                 );
                 shell.last_command = trimmed.to_string();
-                shell.history.push(trimmed, &cwd_str, code);
+                let entry = shell.history_text.take();
+                let entry = entry.as_deref().unwrap_or(trimmed);
+                if shell.options.records() {
+                    shell.history.push(entry, &cwd_str, code);
+                }
                 log_command(&shell, "command", trimmed, cwd_str.as_ref(), code);
 
                 if shell.should_exit.is_some() && stay_for_stopped_jobs(&shell, warned) {
@@ -196,6 +201,9 @@ fn main() {
                 } else if trimmed != "jobs" {
                     warned = false;
                 }
+                if shell.options.onecmd {
+                    shell.should_exit.get_or_insert(code);
+                }
                 if let Some(exit_code) = shell.should_exit {
                     log_session_end(&shell, exit_code);
                     finish(&mut shell, exit_code);
@@ -203,6 +211,9 @@ fn main() {
             }
             ReadResult::Interrupted => {
                 buffer.clear();
+            }
+            ReadResult::Eof if shell.options.ignoreeof => {
+                eprintln!("Use `exit` to leave the shell.");
             }
             ReadResult::Eof => {
                 if stay_for_stopped_jobs(&shell, warned) {
@@ -263,6 +274,7 @@ fn parse_rc_flags(args: Vec<String>) -> Result<(RcOptions, Vec<String>), String>
     let mut opts = RcOptions {
         // `login` and terminal emulators mark a login shell with `-ish`.
         login: args[0].starts_with('-'),
+        system_profile: cfg!(unix).then(|| "/etc/profile".into()),
         ..Default::default()
     };
     let mut rest = vec![args[0].clone()];
@@ -323,7 +335,7 @@ fn print_cli_help() {
     println!("STARTUP FILES (flags go before -c / the script):");
     println!("  --norc                    Read no startup files");
     println!("  --rcfile <file>           Use <file> instead of ~/.ishrc");
-    println!("  -l, --login               Also read ~/.ish_profile (interactive)");
+    println!("  -l, --login               Also read the profile files (interactive)");
     println!("  --sh                      Follow sh: split variables into words (set -o sh)");
     println!("  Inside ish, `rc` shows which files were considered and loaded.");
     println!();

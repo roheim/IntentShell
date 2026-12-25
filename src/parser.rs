@@ -1044,6 +1044,7 @@ impl<'a> Parser<'a> {
             Some("match") => self.parse_match()?,
             Some("case") => self.parse_case()?,
             Some("[[") => self.parse_cond()?,
+            Some("coproc") => self.parse_coproc()?,
             Some("try") => self.parse_try()?,
             Some("return") => self.parse_return()?,
             Some("break") => {
@@ -1066,6 +1067,58 @@ impl<'a> Parser<'a> {
             redirects,
             start,
             raw: self.source.get(start..end).unwrap_or("").to_string(),
+        })
+    }
+
+    /// `coproc command`, or `coproc NAME block`.
+    fn parse_coproc(&mut self) -> Result<StmtKind, ParseError> {
+        self.next_tok();
+        let start = self.offset();
+        let starts_block = match self.tokens.get(self.pos + 1).map(|t| &t.token) {
+            Some(Token::LParen | Token::Arith(_)) => true,
+            Some(Token::Word(w)) if w.is_plain_literal() => matches!(
+                w.as_literal().as_deref(),
+                Some(
+                    "{" | "if"
+                        | "for"
+                        | "select"
+                        | "while"
+                        | "until"
+                        | "case"
+                        | "match"
+                        | "try"
+                        | "[["
+                )
+            ),
+            _ => false,
+        };
+        let name = self.peek_word().filter(|w| {
+            starts_block && is_valid_ident(w) && !matches!(w.as_str(), "if" | "while" | "until")
+        });
+        let start = match &name {
+            Some(_) => {
+                self.next_tok();
+                self.offset()
+            }
+            None => start,
+        };
+        let command = self.parse_command()?;
+        let end = self.tokens[self.pos - 1].end;
+        Ok(StmtKind::Coproc {
+            name: name.unwrap_or_else(|| "COPROC".to_string()),
+            body: vec![Statement {
+                kind: StmtKind::List(List {
+                    first: Pipeline {
+                        negated: false,
+                        timed: false,
+                        commands: vec![command],
+                    },
+                    rest: Vec::new(),
+                }),
+                background: false,
+                source: self.source.get(start..end).unwrap_or("").to_string(),
+                start,
+            }],
         })
     }
 
