@@ -576,6 +576,20 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_pipeline(&mut self) -> Result<Pipeline, ParseError> {
+        // `time -v cmd` is the program of that name.
+        let timed = self.peek_word().as_deref() == Some("time")
+            && matches!(
+                self.tokens.get(self.pos + 1).map(|t| &t.token),
+                Some(Token::Word(w)) if !w.as_literal().is_some_and(|s| s.starts_with('-'))
+            )
+            || self.peek_word().as_deref() == Some("time")
+                && matches!(
+                    self.tokens.get(self.pos + 1).map(|t| &t.token),
+                    Some(Token::LParen)
+                );
+        if timed {
+            self.next_tok();
+        }
         let negated = if self.peek_word().as_deref() == Some("!") {
             self.next_tok();
             true
@@ -591,7 +605,11 @@ impl<'a> Parser<'a> {
             }
             commands.push(self.parse_command()?);
         }
-        Ok(Pipeline { negated, commands })
+        Ok(Pipeline {
+            negated,
+            timed,
+            commands,
+        })
     }
 
     /// One pipeline stage: a block or a simple command.

@@ -33,8 +33,9 @@ script:
   `${NAME@Q}`, and `^^` and `,,` take no pattern
 - `NAME+=text` outside `$((...))`
 - redirection of file descriptors other than 0, 1 and 2 (`3>`)
-- builtins `eval`, `exec`, `local`, `trap`, `getopts`, `ulimit`,
-  `umask`, `command`, `builtin` and `readonly`
+- `ulimit`, `declare`, `let`, `pushd` and `popd`
+- the `name() { ... }` form of a function (write `fn name() ... end`)
+- `trap` for signals other than `HUP`, `INT` and `TERM`, and `ERR` or `DEBUG`
 - running a builtin, function, pipeline or list in the background
 - job suspension and `Ctrl+Z`; `bg` only prints a notice
 - reading `/etc/profile` or `~/.profile` (see [Configuration](configuration.md))

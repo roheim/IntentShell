@@ -160,6 +160,68 @@ Drop the first
 (default 1) positional parameters.
 Returns 1 if there are fewer than
 .IR n .
+.TP
+.BR eval " \fIARG\fR..."
+Join the arguments and run them as a script in the current shell.
+.TP
+.BR command " [" \-v | \-V "] \fINAME\fR..."
+Run
+.I NAME
+without looking at aliases and functions.
+.B \-v
+prints what would run and
+.B \-V
+describes it.
+.TP
+.BR builtin " \fINAME\fR..."
+Like
+.BR command ,
+for builtins only.
+.TP
+.BR exec " \fICOMMAND\fR..."
+Replace the shell with a program.
+With only redirections, they stay for the rest of the script.
+Inside
+.B ( )
+and
+.BR "$( )" ,
+and on Windows, the program runs and then that shell ends.
+.TP
+.BR local " \fINAME\fR[=\fIvalue\fR]..."
+Give a variable a value inside a function.
+.TP
+.BR readonly " [\fINAME\fR[=\fIvalue\fR]...]"
+Protect variables; a later change ends the script.
+With no arguments, list them.
+.TP
+.BR umask " [\fIMODE\fR]"
+Show or set the octal mask for the permissions of new files.
+.TP
+.BR trap " [\fICOMMAND\fR \fIEVENT\fR...]"
+Run
+.I COMMAND
+on
+.BR EXIT ,
+.BR HUP ,
+.B INT
+or
+.BR TERM ;
+a
+.I COMMAND
+of
+.B \-
+removes the trap, an empty one ignores the signal.
+Windows has only
+.BR EXIT .
+.TP
+.BR getopts " \fIOPTSTRING NAME\fR [\fIARG\fR...]"
+Read the next option into
+.IR NAME ,
+its value into
+.BR OPTARG .
+.TP
+.BR time " \fIPIPELINE\fR"
+Run it and print the elapsed and CPU time to standard error.
 .SH TESTS AND I/O
 .TP
 .BR test " \fIexpression\fR"

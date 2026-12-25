@@ -37,6 +37,7 @@ pub mod risk;
 pub mod scrub;
 pub mod sha256;
 pub mod shell;
+pub mod shellcmds;
 pub mod snapshot;
 pub mod subshell;
 pub mod sys;

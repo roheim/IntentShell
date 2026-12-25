@@ -78,6 +78,8 @@ pub enum ListOp {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pipeline {
     pub negated: bool,
+    /// `time a | b`: report how long it took.
+    pub timed: bool,
     pub commands: Vec<Command>,
 }
 

@@ -205,6 +205,7 @@ fn log_session_end(shell: &Shell, status: i32) {
 
 /// Fire the `exit` hooks, then leave with `code`.
 fn finish(shell: &mut Shell, code: i32) -> ! {
+    let code = intentshell::exec::run_exit_trap(shell, code);
     shell.should_exit = None;
     intentshell::hooks::run(shell, "exit", &[code.to_string()]);
     std::process::exit(code);

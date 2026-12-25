@@ -33,6 +33,15 @@ syntax highlighting colors as a builtin.
 | `type NAME ...`, `which NAME ...` | Say whether each name is an alias, a function, a builtin or a program (and its path). Status 1 if any is not found. |
 | `source FILE`, `. FILE` | Run `FILE` in the current shell, so its definitions and variables stay. `return` ends the file early. |
 | `exit [n]` | Exit with status `n` (default: the last status). |
+| `eval ARG ...` | Join the arguments and run them as a script in the current shell. |
+| `command NAME ...`, `builtin NAME ...` | Run `NAME` without looking at aliases and functions; `builtin` accepts only builtins. `command -v NAME` prints what would run, `command -V NAME` describes it, both with status 1 when there is nothing. |
+| `exec COMMAND ...` | Replace the shell with a program. With only redirections, as in `exec >log 2>&1`, they stay for the rest of the script. Inside `( )` and `$( )`, and on Windows, the program runs and then that shell ends. |
+| `local NAME[=value] ...` | Give a variable a value inside a function. Everything a function changes is discarded when it returns, with or without `local`. |
+| `readonly [NAME[=value] ...]` | Protect variables. A later change is an error that ends the script. With no arguments, list them. |
+| `umask [MODE]` | Show or set the octal mask for the permissions of new files. Not on Windows. |
+| `trap COMMAND EVENT ...`, `trap - EVENT ...`, `trap` | Run `COMMAND` on `EXIT`, `HUP`, `INT` or `TERM`, stop doing so, or list the traps. An empty command ignores the signal. A trap runs when the command that was running has finished. Windows has only `EXIT`. |
+| `getopts OPTSTRING NAME [ARG ...]` | Read the next option of `ARG ...` (default `$1 ...`) into `NAME`, its value into `OPTARG`. A `:` after a letter means it takes a value; a leading `:` turns off the messages. Status 1 when the options are done; `OPTIND` is the first argument left. |
+| `time PIPELINE` | Run it and print the elapsed and CPU time to standard error. CPU time covers programs, not builtins, and is zero on Windows. |
 | `true`, `false` | Return 0 and 1. |
 | `shift [n]` | Drop the first `n` (default 1) positional parameters. Status 1 if there are fewer. |
 

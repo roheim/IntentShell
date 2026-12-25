@@ -1,0 +1,323 @@
+//! The `sh` builtins that manage the shell itself: `eval`, `command`, `local`,
+//! `readonly`, `umask`, `trap` and `getopts`.
+
+use crate::shell::Shell;
+use crate::sys;
+
+/// `eval ARG...`: run the arguments, joined by spaces, as a script.
+pub fn eval(shell: &mut Shell, args: &[String]) -> i32 {
+    let input = args.join(" ");
+    if input.trim().is_empty() {
+        return 0;
+    }
+    let script = match crate::parser::parse_script(&input) {
+        Ok(script) => script,
+        Err(e) => {
+            errln!("intentshell: eval: {e}");
+            return 2;
+        }
+    };
+    // As if written here, so `return`, `break` and `continue` reach outside.
+    crate::exec::exec_block(shell, &script.statements)
+}
+
+/// `command -v NAME...` and `command -V NAME...`. Running a command with
+/// `command NAME` is handled by the evaluator.
+pub fn command(shell: &mut Shell, args: &[String]) -> i32 {
+    let (verbose, names) = match args.first().map(String::as_str) {
+        None => return 0,
+        Some("-v") => (false, &args[1..]),
+        Some("-V") => (true, &args[1..]),
+        Some(other) => {
+            errln!("intentshell: command: unsupported option '{other}'");
+            return 2;
+        }
+    };
+    let mut status = 0;
+    for name in names {
+        let alias = shell.aliases.get(name);
+        let found = if let Some(text) = alias {
+            Some((
+                format!("alias {name}='{text}'"),
+                format!("is aliased to '{text}'"),
+            ))
+        } else if shell.functions.contains_key(name) {
+            Some((name.clone(), "is a shell function".to_string()))
+        } else if crate::builtins::is_builtin(name) {
+            Some((name.clone(), "is a IntentShell builtin".to_string()))
+        } else {
+            Shell::find_executable(name).map(|p| {
+                let p = p.display().to_string();
+                (p.clone(), format!("is {p}"))
+            })
+        };
+        match found {
+            Some((short, _)) if !verbose => outln!("{short}"),
+            Some((_, long)) => outln!("{name} {long}"),
+            None => {
+                if verbose {
+                    errln!("{name}: not found");
+                }
+                status = 1;
+            }
+        }
+    }
+    status
+}
+
+/// `local NAME[=value]...` in a function. What a function changes is undone
+/// when it returns anyway, so this only gives the variable its value.
+pub fn local(shell: &mut Shell, args: &[String]) -> i32 {
+    if shell.function_depth == 0 {
+        errln!("intentshell: local: can only be used in a function");
+        return 1;
+    }
+    for a in args {
+        match a.split_once('=') {
+            Some((name, value)) if crate::parser::is_valid_ident(name) => {
+                shell.set_var(name, value)
+            }
+            None if crate::parser::is_valid_ident(a) => {
+                // Unset inside the function, whatever it was outside.
+                shell.vars.remove(a);
+                shell.lists.remove(a);
+            }
+            _ => {
+                errln!("intentshell: local: '{a}' is not a name");
+                return 1;
+            }
+        }
+    }
+    0
+}
+
+/// `readonly NAME[=value]...`, or with no argument a list of them.
+pub fn readonly(shell: &mut Shell, args: &[String]) -> i32 {
+    if args.is_empty() || args == ["-p"] {
+        let mut names: Vec<_> = shell.readonly.iter().cloned().collect();
+        names.sort();
+        for name in names {
+            match shell.get_var(&name) {
+                Some(v) => outln!("readonly {name}={v}"),
+                None => outln!("readonly {name}"),
+            }
+        }
+        return 0;
+    }
+    for a in args {
+        let (name, value) = match a.split_once('=') {
+            Some((name, value)) => (name, Some(value)),
+            None => (a.as_str(), None),
+        };
+        if !crate::parser::is_valid_ident(name) {
+            errln!("intentshell: readonly: '{a}' is not a name");
+            return 1;
+        }
+        if let Some(value) = value {
+            shell.set_var(name, value);
+        }
+        shell.readonly.insert(name.to_string());
+    }
+    0
+}
+
+/// `umask [MODE]`, in octal.
+pub fn umask(shell: &mut Shell, args: &[String]) -> i32 {
+    let mode = match args.first() {
+        None => None,
+        Some(a) => match u32::from_str_radix(a, 8).ok().filter(|m| *m <= 0o777) {
+            Some(m) => Some(m),
+            None => {
+                errln!("intentshell: umask: '{a}' is not an octal mode such as 022");
+                return 1;
+            }
+        },
+    };
+    match sys::umask(mode) {
+        Some(old) => {
+            if mode.is_some() {
+                shell.changed_mask.get_or_insert(old);
+            }
+            if mode.is_none() {
+                outln!("{old:04o}");
+            }
+            0
+        }
+        None => {
+            errln!("intentshell: umask: not supported on this system");
+            1
+        }
+    }
+}
+
+/// The events `trap` knows, by name.
+pub const TRAPS: &[&str] = &["EXIT", "HUP", "INT", "TERM"];
+
+/// `trap COMMAND EVENT...`, `trap - EVENT...` and `trap` to list them.
+pub fn trap(shell: &mut Shell, args: &[String]) -> i32 {
+    let args = match args.first() {
+        Some(a) if a == "--" => &args[1..],
+        _ => args,
+    };
+    let Some((action, events)) = args.split_first() else {
+        for name in TRAPS {
+            if let Some(command) = shell.traps.get(*name) {
+                outln!("trap -- '{}' {name}", command.replace('\'', "'\\''"));
+            }
+        }
+        return 0;
+    };
+    if events.is_empty() {
+        errln!("intentshell: trap: usage: trap COMMAND EVENT...");
+        return 2;
+    }
+    let mut status = 0;
+    for event in events {
+        let upper = event.to_ascii_uppercase();
+        let upper = upper.strip_prefix("SIG").unwrap_or(&upper);
+        let name = match upper {
+            "0" => "EXIT",
+            "1" => "HUP",
+            "2" => "INT",
+            "15" => "TERM",
+            other => other,
+        };
+        let Some(name) = TRAPS.iter().find(|t| **t == name) else {
+            errln!(
+                "intentshell: trap: '{event}' is not one of {}",
+                TRAPS.join(" ")
+            );
+            status = 1;
+            continue;
+        };
+        if action == "-" {
+            shell.traps.remove(*name);
+        } else {
+            shell.traps.insert(name.to_string(), action.clone());
+        }
+        if !watch_signals(shell) {
+            errln!("intentshell: trap: {name} is not supported on this system");
+            status = 1;
+        }
+    }
+    status
+}
+
+/// Catch or release the signals that the traps now need.
+pub fn watch_signals(shell: &Shell) -> bool {
+    // A script with an EXIT trap runs it when a signal ends it, too.
+    let cleanup = shell.traps.contains_key("EXIT") && !shell.config.interactive;
+    let mut ok = true;
+    for name in &TRAPS[1..] {
+        ok &= match shell.traps.get(*name) {
+            Some(command) if command.is_empty() => sys::ignore_signal(name),
+            Some(_) => sys::catch_signal(name),
+            None if cleanup => sys::catch_signal(name),
+            None => {
+                sys::release_signal(name);
+                true
+            }
+        };
+    }
+    ok || shell.traps.keys().all(|k| k == "EXIT")
+}
+
+/// Where `getopts` is within the current argument.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Getopts {
+    /// `OPTIND` as this left it; another value means the script reset it.
+    index: usize,
+    /// Characters of the current argument already used.
+    used: usize,
+}
+
+/// `getopts OPTSTRING NAME [ARG...]`
+pub fn getopts(shell: &mut Shell, args: &[String]) -> i32 {
+    let [spec, name, rest @ ..] = args else {
+        errln!("intentshell: getopts: usage: getopts OPTSTRING NAME [ARG...]");
+        return 2;
+    };
+    let words = if rest.is_empty() {
+        shell.positional_args.clone()
+    } else {
+        rest.to_vec()
+    };
+    let silent = spec.starts_with(':');
+    let mut index = shell
+        .get_var("OPTIND")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(1)
+        .max(1);
+    let mut used = if shell.getopts.index == index {
+        shell.getopts.used
+    } else {
+        0
+    };
+    shell.unset_var("OPTARG");
+    let word: Vec<char> = match words.get(index - 1) {
+        Some(w) if used > 0 || (w.len() > 1 && w.starts_with('-') && w != "--") => {
+            w.chars().collect()
+        }
+        other => {
+            if other.is_some_and(|w| w == "--") {
+                index += 1;
+            }
+            finish_getopts(shell, index, 0);
+            shell.set_var(name, "?");
+            return 1;
+        }
+    };
+    used = used.max(1);
+    let option = word.get(used).copied().unwrap_or('?');
+    used += 1;
+    let takes_value = spec
+        .find(option)
+        .filter(|_| option != ':')
+        .map(|at| spec[at + option.len_utf8()..].starts_with(':'));
+    let mut result = option.to_string();
+    match takes_value {
+        None => {
+            result = "?".to_string();
+            if silent {
+                shell.set_var("OPTARG", &option.to_string());
+            } else {
+                errln!("intentshell: getopts: illegal option -- {option}");
+            }
+        }
+        Some(true) if used < word.len() => {
+            let value: String = word[used..].iter().collect();
+            shell.set_var("OPTARG", &value);
+            used = word.len();
+        }
+        Some(true) => match words.get(index) {
+            Some(value) => {
+                shell.set_var("OPTARG", value);
+                index += 1;
+                used = word.len();
+            }
+            None => {
+                used = word.len();
+                if silent {
+                    result = ":".to_string();
+                    shell.set_var("OPTARG", &option.to_string());
+                } else {
+                    result = "?".to_string();
+                    errln!("intentshell: getopts: option requires an argument -- {option}");
+                }
+            }
+        },
+        Some(false) => {}
+    }
+    if used >= word.len() {
+        index += 1;
+        used = 0;
+    }
+    finish_getopts(shell, index, used);
+    shell.set_var(name, &result);
+    0
+}
+
+fn finish_getopts(shell: &mut Shell, index: usize, used: usize) {
+    shell.getopts = Getopts { index, used };
+    shell.set_var("OPTIND", &index.to_string());
+}
