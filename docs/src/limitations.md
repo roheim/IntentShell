@@ -28,14 +28,9 @@ would, so check for them when you port a script.
 
 | You write | What `ish` does | Instead |
 |---|---|---|
-| `read a b` | takes one name: the last one gets the whole line | read one line, then take it apart |
-| `read -r`, `-a`, `-t` | the options have no effect | |
+| `read line` | backslashes are kept, as with `read -r` | |
 | `IFS=:` | `IFS` has no effect | `cut`, or the [string operators](language/expansion.md#string-operators) |
-| `$'a\tb'` | prints the `$` and keeps `\t` as text | `printf` or `echo -e` |
-| `${@:2}`, `${*:2}` | cuts characters, not arguments | `shift` |
-| `printf -v name ...` | prints instead of setting `name` | `name=$(printf ...)` |
-| `unset -f name` | the function stays | |
-| `$LINENO`, `$-` | `$LINENO` is empty and `$-` is printed as typed | |
+| `$LINENO` | is empty | |
 
 ## Not supported
 

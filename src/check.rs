@@ -943,8 +943,12 @@ impl<'a> Walker<'a> {
                 }
             }
             "printf" => {
+                let into = texts.first().is_some_and(|t| t.as_deref() == Some("-v"));
+                if let Some(Some(n)) = texts.get(1).filter(|_| into) {
+                    self.assign(n, Kind::Text, None, at, ctx, false);
+                }
                 if let Some(bad) = texts
-                    .first()
+                    .get(if into { 2 } else { 0 })
                     .and_then(|t| t.as_deref())
                     .and_then(unknown_conversion)
                 {
@@ -1016,36 +1020,43 @@ impl<'a> Walker<'a> {
     }
 
     fn read_builtin(&mut self, texts: &[Option<String>], at: usize, ctx: Ctx) {
-        let mut names: Vec<&Option<String>> = Vec::new();
+        let mut any = false;
         let mut i = 0;
         while i < texts.len() {
+            let mut kind = Kind::Text;
             match texts[i].as_deref() {
-                Some("-p") if i + 1 < texts.len() => i += 1,
+                Some("-p") if i + 1 < texts.len() => {
+                    i += 2;
+                    continue;
+                }
                 // There is no backslash processing to turn off.
-                Some("-r") => {}
+                Some("-r" | "--") => {
+                    i += 1;
+                    continue;
+                }
+                Some("-a") if i + 1 < texts.len() => {
+                    kind = Kind::List;
+                    i += 1;
+                }
                 Some(f) if f.starts_with('-') => {
                     self.error(
                         at,
                         format!("'read' has no option {f}"),
-                        "it knows -p PROMPT",
+                        "it has -r, -p PROMPT and -a NAME",
                     );
+                    i += 1;
+                    continue;
                 }
-                _ => names.push(&texts[i]),
+                _ => {}
+            }
+            any = true;
+            if let Some(n) = &texts[i] {
+                self.assign(n, kind, None, at, ctx, false);
             }
             i += 1;
         }
-        if names.len() > 1 {
-            self.error(
-                at,
-                "'read' puts the whole line into the last name and leaves the others alone",
-                "read one variable and take it apart, for example ${line%% *}",
-            );
-        }
-        if names.is_empty() {
+        if !any {
             self.assign("REPLY", Kind::Text, None, at, ctx, false);
-        }
-        for n in names.into_iter().flatten() {
-            self.assign(n, Kind::Text, None, at, ctx, false);
         }
     }
 

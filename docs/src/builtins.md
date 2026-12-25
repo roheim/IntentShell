@@ -27,7 +27,7 @@ syntax highlighting colors as a builtin.
 | `set -e`, `set +e` | End the script when a command fails, or go on as usual. See [try and set -e](language/control-flow.md#try-and-set--e). |
 | `set -u`, `set -x`, `set -o pipefail` | `-u` makes an unset variable an error (`${NAME:-}` still works). `-x` prints each command to standard error before it runs. `pipefail` makes a pipeline fail when any stage does. `+` turns an option off, `-o errexit`, `nounset` and `xtrace` are the long names, and they combine as in `set -euo pipefail`. Other options are an error. |
 | `set -- ARG ...` | Replace `$1`, `$2`, ... with `ARG ...` (none: clear them). |
-| `unset NAME ...` | Remove variables from the shell and the environment. |
+| `unset [-v\|-f] NAME ...` | Remove variables from the shell and the environment, or with `-f` functions. Without either, a `NAME` that is no variable removes the function. |
 | `alias [NAME[=text] ...]` | Define an alias, show one (`alias NAME`), or list all. Aliases replace only the first word. |
 | `unalias NAME ...` | Remove aliases. |
 | `type NAME ...`, `which NAME ...` | Say whether each name is an alias, a function, a builtin or a program (and its path). Status 1 if any is not found. |
@@ -87,8 +87,8 @@ if test -f a && test -f b then echo both end
 | Command | What it does |
 |---|---|
 | `echo [-n] [-e] ARG ...` | Print the arguments separated by spaces, plus a newline. `-n` omits the newline; `-e` interprets `\n`, `\t`, `\r`, `\\` and `\0`. `-ne` and `-en` work. Options are recognized only before the first other argument. |
-| `printf FORMAT [ARG ...]` | Print `FORMAT` with the same escapes as `echo -e`, filling in `%s %b %c %d %i %u %o %x %X %e %f %%` with the usual flags, width and precision (`%-5s`, `%03d`, `%.2f`). The format is used again while arguments are left. A missing argument is empty or 0; a bad number gives status 1. No newline is added. |
-| `read [-p PROMPT] [NAME]` | Read one line from standard input into `NAME` (default `REPLY`). `-p` prints a prompt first. Status 1 at end of file. |
+| `printf FORMAT [ARG ...]` | Print `FORMAT` with the same escapes as `echo -e`, filling in `%s %b %c %d %i %u %o %x %X %e %f %%` with the usual flags, width and precision (`%-5s`, `%03d`, `%.2f`). The format is used again while arguments are left. A missing argument is empty or 0; a bad number gives status 1. No newline is added. `printf -v NAME FORMAT ...` puts the text into `NAME` instead. |
+| `read [-r] [-p PROMPT] [-a NAME] [NAME ...]` | Read one line from standard input. Each `NAME` gets one word, split at spaces and tabs, and the last gets the rest of the line; with no `NAME` the line goes into `REPLY`. `-a` puts the words into the list `NAME`. `-p` prints a prompt first. Backslashes are always kept, so `-r` changes nothing. Status 1 at end of file. |
 
 ## Job control
 

@@ -108,8 +108,13 @@ pipeline when any stage fails.
 .BR "set \-\-" " [\fIarg\fR ...]"
 Replace the positional parameters.
 .TP
-.BR unset " " \fINAME\fR " ..."
-Remove variables from the shell and from the environment.
+.BR unset " [" \-v | \-f "] " \fINAME\fR " ..."
+Remove variables from the shell and from the environment, or with
+.B \-f
+functions.
+Without either, a
+.I NAME
+that is no variable removes the function.
 .TP
 .BR alias " [" \fINAME\fR [= \fItext\fR "] ...]"
 Define an alias, show one (\c
@@ -312,14 +317,27 @@ filling in
 with the usual flags, width and precision.
 The format is used again while arguments are left.
 No newline is added.
+.B "printf \-v"
+.I name
+puts the text into a variable instead.
 .TP
-.BR read " [" \-p " \fIprompt\fR] [\fINAME\fR]"
-Read one line from standard input into
+.BR read " [" \-r "] [" \-p " \fIprompt\fR] [" \-a " \fIname\fR] [\fINAME\fR ...]"
+Read one line from standard input.
+Each
 .I NAME
-(default
-.BR REPLY ).
+gets one word, split at spaces and tabs, and the last gets the rest of the
+line; with no
+.I NAME
+the line goes into
+.BR REPLY .
+.B \-a
+puts the words into the list
+.IR name .
 .B \-p
 prints a prompt first.
+Backslashes are always kept, so
+.B \-r
+changes nothing.
 Returns 1 at end of file.
 .SH JOB CONTROL
 .TP

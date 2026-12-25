@@ -53,6 +53,15 @@ removes a file called
 .BI ' ... '
 Single quotes keep everything literally.
 .TP
+.BI $\(aq ... \(aq
+Like single quotes, but backslash escapes such as
+.BR \en ,
+.BR \et ,
+.B \ex41
+and
+.B \eu00e9
+are decoded.
+.TP
 .BI \(dq ... \(dq
 Double quotes keep spacing and still expand
 .BR $VAR ,
@@ -195,6 +204,10 @@ The user and parent process IDs (not on Windows).
 .TP
 .B $#
 Number of positional parameters.
+.TP
+.B $\-
+The letters of the options in effect:
+.BR e ", " i ", " u " and " x .
 .TP
 .B $@
 All positional parameters, each as a separate word, whether quoted or not.
@@ -817,11 +830,10 @@ No
 .B ulimit
 or parameter-expansion operators other than those listed above.
 .IP \(bu 3
-.B read
-takes one name,
 .B IFS
 has no effect, and
-.BR "${@:2}" " cuts characters, not arguments."
+.B read
+keeps backslashes.
 .IP \(bu 3
 Arrays are written as lists:
 .B a=[x y]

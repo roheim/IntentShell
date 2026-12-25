@@ -660,6 +660,11 @@ fn lex_word(chars: &[char], i: &mut usize, mode: WordMode) -> Result<Word, LexEr
                 flush(&mut lit, &mut parts);
                 parts.push(lex_backquote(chars, i)?);
             }
+            '$' if peek(chars, *i + 1) == Some('\'') => {
+                flush(&mut lit, &mut parts);
+                *i += 2;
+                parts.push(WordPart::SingleQuoted(lex_ansi_quoted(chars, i)?));
+            }
             '$' => {
                 if let Some(var_part) = lex_dollar(chars, i, false)? {
                     flush(&mut lit, &mut parts);
@@ -678,6 +683,56 @@ fn lex_word(chars: &[char], i: &mut usize, mode: WordMode) -> Result<Word, LexEr
 
     flush(&mut lit, &mut parts);
     Ok(Word { parts })
+}
+
+/// The rest of `$'...'`, where backslash escapes are decoded.
+fn lex_ansi_quoted(chars: &[char], i: &mut usize) -> Result<String, LexError> {
+    let mut out = String::new();
+    while let Some(&c) = chars.get(*i) {
+        *i += 1;
+        if c == '\'' {
+            return Ok(out);
+        }
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let Some(&e) = chars.get(*i) else { break };
+        *i += 1;
+        // Up to `most` digits of `radix`, after those already read.
+        let mut number = |radix: u32, most: usize, mut value: u32, mut read: usize| {
+            while read < most {
+                let Some(d) = chars.get(*i).and_then(|c| c.to_digit(radix)) else {
+                    break;
+                };
+                value = value * radix + d;
+                read += 1;
+                *i += 1;
+            }
+            (read > 0).then(|| char::from_u32(value)).flatten()
+        };
+        let decoded = match e {
+            'n' => Some('\n'),
+            't' => Some('\t'),
+            'r' => Some('\r'),
+            'a' => Some('\x07'),
+            'b' => Some('\x08'),
+            'e' | 'E' => Some('\x1b'),
+            'f' => Some('\x0c'),
+            'v' => Some('\x0b'),
+            '\\' | '\'' | '"' | '?' => Some(e),
+            'x' => number(16, 2, 0, 0),
+            'u' => number(16, 4, 0, 0),
+            '0'..='7' => number(8, 3, e.to_digit(8).unwrap_or(0), 1),
+            _ => None,
+        };
+        match decoded {
+            Some(d) => out.push(d),
+            // Not an escape: keep both characters.
+            None => out.extend(['\\', e]),
+        }
+    }
+    Err(LexError::UnclosedSingleQuote)
 }
 
 fn lex_double_quoted(chars: &[char], i: &mut usize) -> Result<Vec<WordPart>, LexError> {
@@ -763,6 +818,12 @@ fn find_brace_end(chars: &[char], mut j: usize, quoted: bool) -> Option<usize> {
         match chars[j] {
             '}' => return Some(j),
             '\\' => j += 1,
+            '$' if !quoted && chars.get(j + 1) == Some(&'\'') => {
+                let mut k = j + 2;
+                if lex_ansi_quoted(chars, &mut k).is_ok() {
+                    j = k - 1;
+                }
+            }
             '\'' if !quoted => {
                 if let Some(n) = chars[j + 1..].iter().position(|c| *c == '\'') {
                     j += n + 1;
@@ -797,7 +858,7 @@ fn parse_braced(inner: &[char], quoted: bool) -> Result<WordPart, LexError> {
             .iter()
             .take_while(|c| c.is_ascii_alphanumeric() || **c == '_')
             .count(),
-        Some('?' | '$' | '#' | '@' | '*' | '!') => 1,
+        Some('?' | '$' | '#' | '@' | '*' | '!' | '-') => 1,
         _ => 0,
     };
     let param = |name: &[char], op: ParamOp| WordPart::Param {
@@ -1027,6 +1088,16 @@ fn lex_dollar(chars: &[char], i: &mut usize, quoted: bool) -> Result<Option<Word
                 *i += 2;
                 continue;
             }
+            // `$$` is a parameter, and `$'...'` may hold `\'`.
+            if c == '$' && matches!(chars.get(*i + 1), Some('$' | '\'')) {
+                let mut k = *i + 2;
+                if chars[*i + 1] == '\'' {
+                    lex_ansi_quoted(chars, &mut k)?;
+                }
+                cmd.extend(&chars[*i..k]);
+                *i = k;
+                continue;
+            }
             if c == '\'' {
                 in_single = true;
                 cmd.push(c);
@@ -1071,7 +1142,7 @@ fn lex_dollar(chars: &[char], i: &mut usize, quoted: bool) -> Result<Option<Word
     }
 
     // Special vars
-    if matches!(next, '?' | '$' | '#' | '@' | '*' | '!') || next.is_ascii_digit() {
+    if matches!(next, '?' | '$' | '#' | '@' | '*' | '!' | '-') || next.is_ascii_digit() {
         *i += 2;
         return Ok(Some(WordPart::Var(next.to_string())));
     }
