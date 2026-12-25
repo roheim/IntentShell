@@ -1332,15 +1332,16 @@ fn written_files(redirs: &[Redir]) -> Vec<String> {
         .filter(|(kind, _)| kind.overwrites() || kind.appends())
         .map(|(_, target)| target.clone())
         // A pipe of `>(command)` is not a file to save.
-        .filter(|target| !target.starts_with("/dev/fd/"))
+        .filter(|target| !target.starts_with("/dev/fd/") && target != "/dev/null")
         .collect()
 }
 
 fn open_for_write(target: &str, append: bool) -> Result<File, String> {
+    let path = sys::device_path(target);
     if append {
-        OpenOptions::new().create(true).append(true).open(target)
+        OpenOptions::new().create(true).append(true).open(path)
     } else {
-        File::create(target)
+        File::create(path)
     }
     .map_err(|e| format!("{target}: {e}"))
 }
@@ -1381,11 +1382,15 @@ fn enter_redirects(redirs: &[Redir]) -> Result<Scope, String> {
             RedirectKind::Fd(fd, op) => (*fd, *op),
         };
         let stream = match op {
-            FdOp::Read => Some(Stream::File(File::open(target).map_err(named)?)),
+            FdOp::Read => Some(Stream::File(
+                File::open(sys::device_path(target)).map_err(named)?,
+            )),
             FdOp::ReadWrite => {
                 let mut options = OpenOptions::new();
                 options.read(true).write(true).create(true).truncate(false);
-                Some(Stream::File(options.open(target).map_err(named)?))
+                Some(Stream::File(
+                    options.open(sys::device_path(target)).map_err(named)?,
+                ))
             }
             FdOp::Write | FdOp::Clobber => Some(Stream::File(open_for_write(target, false)?)),
             FdOp::Append => Some(Stream::File(open_for_write(target, true)?)),

@@ -945,10 +945,11 @@ fn let_and_mapfile() {
 
 #[test]
 fn the_directory_stack() {
-    let script = "mkdir a b; cd a; pushd ../b > /dev/null; echo ${PWD##*/}
-        pushd > /dev/null; echo ${PWD##*/}; dirs -v | wc -l | tr -d ' '
-        pushd +1 > /dev/null; echo ${PWD##*/}; popd > /dev/null; echo ${PWD##*/}
-        cd -P ..; cd -- b; echo ${PWD##*/}; popd";
+    let script = "mkdir a b; echo a > a/name; echo b > b/name; cd a
+        pushd ../b > /dev/null; cat name
+        pushd > /dev/null; cat name; dirs -v | wc -l | tr -d ' '
+        pushd +1 > /dev/null; cat name; popd > /dev/null; cat name
+        cd -P ..; cd -- b; cat name; popd";
     let (out, err, status) = run(script);
     assert_eq!((out.as_str(), status), ("b\na\n2\nb\na\nb\n", 1));
     assert!(err.contains("stack is empty"), "{err}");
@@ -1096,4 +1097,11 @@ fn the_rating_knows_the_other_redirections() {
     let text = intentshell::explain::explain_command("ls >| f 3>&1");
     assert!(text.contains("overwrite file with stdout"), "{text}");
     assert!(text.contains("send descriptor 3 to stdout"), "{text}");
+}
+
+#[test]
+fn dev_null_is_there_on_every_platform() {
+    let script = "echo a > /dev/null; echo b >> /dev/null; echo c &> /dev/null
+        read x < /dev/null; echo $?; sh -c 'echo d; echo e >&2' > /dev/null 2>&1; echo $?";
+    assert_eq!(run(script), ("1\n0\n".into(), String::new(), 0));
 }
