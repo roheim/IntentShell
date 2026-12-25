@@ -1288,12 +1288,12 @@ fn regular_expressions_know_words_and_groups() {
 
 #[test]
 fn the_shell_chooses_a_descriptor() {
-    let script = "f=$(mktemp); exec {fd}>$f; echo one >&$fd; echo two >&$fd; exec {fd}>&-; cat $f
-        ((fd >= 10)) && echo high; echo now {more}>>$f; echo three >&$more; read -u $more x || cat $f
+    let script = "show() { while read l; do echo $l; done < out; }
+        exec {fd}>out; echo one >&$fd; echo two >&$fd; exec {fd}>&-; show
+        ((fd >= 10)) && echo high; echo now {more}>>out; echo three >&$more; show
         exec {here}<<<text; read -u $here t; echo $t";
-    let script = script.replace("read -u $more x || ", "");
     assert_eq!(
-        stdout(&script),
+        stdout(script),
         "one\ntwo\nhigh\nnow\none\ntwo\nthree\ntext\n"
     );
     assert_ne!(run("fd=x; exec {fd}>&-").2, 0);
