@@ -70,7 +70,12 @@ pub fn test(job: &Job, archive: &Path) -> Report {
     };
     let out = work.0.join("out");
     let _ = fs::create_dir_all(&out);
-    if let Err(e) = run(Command::new("tar").arg("-xzf").arg(archive).arg("-C").arg(&out)) {
+    if let Err(e) = run(Command::new("tar")
+        .arg("-xzf")
+        .arg(archive)
+        .arg("-C")
+        .arg(&out))
+    {
         r.fail(format!("extraction failed: {e}"));
         return r;
     }
@@ -88,7 +93,12 @@ pub fn test(job: &Job, archive: &Path) -> Report {
             gone += 1;
             continue;
         };
-        let mtime = lm.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+        let mtime = lm
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
         if mtime > man.created {
             changed_since += 1;
             continue;
@@ -97,7 +107,10 @@ pub fn test(job: &Job, archive: &Path) -> Report {
             (Ok(a), Ok(b)) if a == b => same += 1,
             _ => {
                 bad += 1;
-                r.fail(format!("restored file differs from the original: {}", live.display()));
+                r.fail(format!(
+                    "restored file differs from the original: {}",
+                    live.display()
+                ));
             }
         }
     }
@@ -114,10 +127,16 @@ pub fn test(job: &Job, archive: &Path) -> Report {
     for (kind, label, file) in &man.dbs {
         let dump = dbroot.join(file);
         if !dump.is_file() {
-            r.fail(format!("{kind} {label}: dump {file} missing from the archive"));
+            r.fail(format!(
+                "{kind} {label}: dump {file} missing from the archive"
+            ));
             continue;
         }
-        let spec = job.dbs.iter().filter_map(|s| Db::parse(s).ok()).find(|d| d.kind() == kind && d.label() == *label);
+        let spec = job
+            .dbs
+            .iter()
+            .filter_map(|s| Db::parse(s).ok())
+            .find(|d| d.kind() == kind && d.label() == *label);
         let Some(db) = spec else {
             r.fail(format!("{kind} {label}: no longer defined in the job"));
             continue;
@@ -131,7 +150,12 @@ pub fn test(job: &Job, archive: &Path) -> Report {
     // The job's own check.
     if let Some(cmd) = &job.verify {
         let mut c = Command::new("sh");
-        c.arg("-c").arg(cmd).env("BACKUP_RESTORE_DIR", &out).env("BACKUP_DUMP_DIR", &dbroot).env("BACKUP_JOB", &job.name).env("BACKUP_ARCHIVE", archive);
+        c.arg("-c")
+            .arg(cmd)
+            .env("BACKUP_RESTORE_DIR", &out)
+            .env("BACKUP_DUMP_DIR", &dbroot)
+            .env("BACKUP_JOB", &job.name)
+            .env("BACKUP_ARCHIVE", archive);
         for (k, v) in &job.env {
             c.env(k, v);
         }
@@ -145,8 +169,15 @@ pub fn test(job: &Job, archive: &Path) -> Report {
 
 /// Extract an archive into an empty directory; returns the restore hints.
 pub fn restore(job: &Job, archive: &Path, to: &Path) -> Result<Vec<String>, String> {
-    if to.exists() && fs::read_dir(to).map(|mut d| d.next().is_some()).unwrap_or(true) {
-        return Err(format!("{} is not an empty directory; restore never overwrites", to.display()));
+    if to.exists()
+        && fs::read_dir(to)
+            .map(|mut d| d.next().is_some())
+            .unwrap_or(true)
+    {
+        return Err(format!(
+            "{} is not an empty directory; restore never overwrites",
+            to.display()
+        ));
     }
     fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
     let man = Manifest::read(archive)?;
@@ -154,7 +185,11 @@ pub fn restore(job: &Job, archive: &Path, to: &Path) -> Result<Vec<String>, Stri
     if h != man.sha256 {
         return Err("checksum differs from the manifest; refusing to restore".into());
     }
-    run(Command::new("tar").arg("-xzf").arg(archive).arg("-C").arg(to))?;
+    run(Command::new("tar")
+        .arg("-xzf")
+        .arg(archive)
+        .arg("-C")
+        .arg(to))?;
     let mut hints = Vec::new();
     for (kind, label, file) in &man.dbs {
         let p = to.join("db").join(file);

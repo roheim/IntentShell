@@ -43,7 +43,11 @@ fn main() {
         return;
     }
     // The shell runs `BIN backup ARGS...`; running the binary directly works too.
-    let args: &[String] = if args.first().map(String::as_str) == Some("backup") { &args[1..] } else { &args };
+    let args: &[String] = if args.first().map(String::as_str) == Some("backup") {
+        &args[1..]
+    } else {
+        &args
+    };
     let code = match dispatch(args) {
         Ok(c) => c,
         Err(e) => {
@@ -77,11 +81,22 @@ fn dispatch(args: &[String]) -> Result<i32, String> {
 }
 
 fn names_from(rest: &[String]) -> Result<Vec<String>, String> {
-    match rest.iter().find(|a| !a.starts_with("--")).map(String::as_str) {
+    match rest
+        .iter()
+        .find(|a| !a.starts_with("--"))
+        .map(String::as_str)
+    {
         Some(n) => Ok(vec![n.to_string()]),
-        None if rest.iter().any(|a| a == "--all") || rest.is_empty() || rest.iter().all(|a| a.starts_with("--")) => {
+        None if rest.iter().any(|a| a == "--all")
+            || rest.is_empty()
+            || rest.iter().all(|a| a.starts_with("--")) =>
+        {
             let v = job::all_names();
-            if v.is_empty() { Err("no jobs yet (backup add NAME --path DIR)".into()) } else { Ok(v) }
+            if v.is_empty() {
+                Err("no jobs yet (backup add NAME --path DIR)".into())
+            } else {
+                Ok(v)
+            }
         }
         None => unreachable!(),
     }
@@ -93,8 +108,15 @@ fn take(rest: &[String], i: &mut usize, flag: &str) -> Result<String, String> {
 }
 
 fn add(rest: &[String]) -> Result<i32, String> {
-    let name = rest.first().filter(|a| !a.starts_with("--")).ok_or("usage: backup add NAME --path DIR ... (backup help)")?;
-    let mut j = Job { name: name.clone(), keep: 7, ..Job::default() };
+    let name = rest
+        .first()
+        .filter(|a| !a.starts_with("--"))
+        .ok_or("usage: backup add NAME --path DIR ... (backup help)")?;
+    let mut j = Job {
+        name: name.clone(),
+        keep: 7,
+        ..Job::default()
+    };
     let mut force = false;
     let mut i = 1;
     while i < rest.len() {
@@ -113,7 +135,11 @@ fn add(rest: &[String]) -> Result<i32, String> {
                 j.env.push((k.into(), val.into()));
             }
             "--dest" => j.dest = Some(take(rest, &mut i, &f)?),
-            "--keep" => j.keep = take(rest, &mut i, &f)?.parse().map_err(|_| "--keep needs a number")?,
+            "--keep" => {
+                j.keep = take(rest, &mut i, &f)?
+                    .parse()
+                    .map_err(|_| "--keep needs a number")?
+            }
             "--schedule" => j.schedule = Some(take(rest, &mut i, &f)?),
             "--verify" => j.verify = Some(take(rest, &mut i, &f)?),
             "--on-success" => j.on_success = Some(take(rest, &mut i, &f)?),
@@ -160,7 +186,11 @@ fn show(rest: &[String]) -> Result<i32, String> {
     println!("archives in {}: {}", j.dest_dir().display(), arcs.len());
     for a in arcs.iter().rev().take(10) {
         let m = archive::Manifest::read(a);
-        println!("  {}  {}", a.file_name().unwrap().to_string_lossy(), m.map(|m| size(m.size)).unwrap_or("no manifest".into()));
+        println!(
+            "  {}  {}",
+            a.file_name().unwrap().to_string_lossy(),
+            m.map(|m| size(m.size)).unwrap_or("no manifest".into())
+        );
     }
     Ok(0)
 }
@@ -172,9 +202,18 @@ fn run_job(j: &Job, test_after: bool) -> bool {
     if let Some(d) = lock.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let fresh = std::fs::metadata(&lock).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map(|e| e.as_secs() < 6 * 3600).unwrap_or(false);
+    let fresh = std::fs::metadata(&lock)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .map(|e| e.as_secs() < 6 * 3600)
+        .unwrap_or(false);
     if fresh {
-        eprintln!("backup: {}: another run is in progress ({})", j.name, lock.display());
+        eprintln!(
+            "backup: {}: another run is in progress ({})",
+            j.name,
+            lock.display()
+        );
         return false;
     }
     let _ = std::fs::write(&lock, std::process::id().to_string());
@@ -215,7 +254,10 @@ fn run_job(j: &Job, test_after: bool) -> bool {
     let hook = if ok { &j.on_success } else { &j.on_failure };
     if let Some(cmd) = hook {
         let mut c = Command::new("sh");
-        c.arg("-c").arg(cmd).env("BACKUP_JOB", &j.name).env("BACKUP_STATUS", if ok { "ok" } else { "failed" });
+        c.arg("-c")
+            .arg(cmd)
+            .env("BACKUP_JOB", &j.name)
+            .env("BACKUP_STATUS", if ok { "ok" } else { "failed" });
         c.env("BACKUP_ERROR", st.get("last_error"));
         if let Ok(m) = &result {
             c.env("BACKUP_ARCHIVE", &m.archive);
@@ -228,17 +270,31 @@ fn run_job(j: &Job, test_after: bool) -> bool {
 }
 
 fn run_test(j: &Job, archive: &Path, st: &mut State) -> bool {
-    println!("{}: restore test of {}", j.name, archive.file_name().unwrap().to_string_lossy());
+    println!(
+        "{}: restore test of {}",
+        j.name,
+        archive.file_name().unwrap().to_string_lossy()
+    );
     let rep = verify::test(j, archive);
     for l in &rep.lines {
         println!("{l}");
     }
     st.set("last_test", now());
-    st.set("last_test_status", if rep.passed() { "ok" } else { "failed" });
+    st.set(
+        "last_test_status",
+        if rep.passed() { "ok" } else { "failed" },
+    );
     st.set("last_test_error", rep.failures.join("; "));
-    println!("{}: restore test {}", j.name, if rep.passed() { "passed" } else { "FAILED" });
+    println!(
+        "{}: restore test {}",
+        j.name,
+        if rep.passed() { "passed" } else { "FAILED" }
+    );
     if !rep.passed() {
-        st.set("last_error", format!("restore test failed: {}", rep.failures.join("; ")));
+        st.set(
+            "last_error",
+            format!("restore test failed: {}", rep.failures.join("; ")),
+        );
         st.set("last_status", "failed");
     }
     rep.passed()
@@ -259,14 +315,27 @@ fn pick_archive(j: &Job, rest: &[String]) -> Result<PathBuf, String> {
     if let Some(i) = rest.iter().position(|a| a == "--archive") {
         let p = rest.get(i + 1).ok_or("--archive needs a file")?;
         let p = PathBuf::from(p);
-        return if p.is_file() { Ok(p) } else { Err(format!("{}: no such archive", p.display())) };
+        return if p.is_file() {
+            Ok(p)
+        } else {
+            Err(format!("{}: no such archive", p.display()))
+        };
     }
-    archive::list(j).pop().ok_or(format!("{}: no archives yet (backup run {})", j.name, j.name))
+    archive::list(j).pop().ok_or(format!(
+        "{}: no archives yet (backup run {})",
+        j.name, j.name
+    ))
 }
 
 fn test_cmd(rest: &[String]) -> Result<i32, String> {
     let mut bad = 0;
-    for n in names_from(&rest.iter().take_while(|a| *a != "--archive").cloned().collect::<Vec<_>>())? {
+    for n in names_from(
+        &rest
+            .iter()
+            .take_while(|a| *a != "--archive")
+            .cloned()
+            .collect::<Vec<_>>(),
+    )? {
         let j = Job::load(&n)?;
         let a = pick_archive(&j, rest)?;
         let mut st = State::load(&n);
@@ -279,14 +348,27 @@ fn test_cmd(rest: &[String]) -> Result<i32, String> {
 }
 
 fn restore_cmd(rest: &[String]) -> Result<i32, String> {
-    let name = rest.first().filter(|a| !a.starts_with("--")).ok_or("usage: backup restore NAME --to EMPTYDIR [--archive FILE]")?;
+    let name = rest
+        .first()
+        .filter(|a| !a.starts_with("--"))
+        .ok_or("usage: backup restore NAME --to EMPTYDIR [--archive FILE]")?;
     let j = Job::load(name)?;
-    let i = rest.iter().position(|a| a == "--to").ok_or("--to EMPTYDIR is required")?;
+    let i = rest
+        .iter()
+        .position(|a| a == "--to")
+        .ok_or("--to EMPTYDIR is required")?;
     let to = PathBuf::from(rest.get(i + 1).ok_or("--to needs a directory")?);
     let a = pick_archive(&j, rest)?;
     let hints = verify::restore(&j, &a, &to)?;
-    println!("restored {} into {}", a.file_name().unwrap().to_string_lossy(), to.display());
-    println!("files are under {}/ (original absolute paths, without the leading /)", to.display());
+    println!(
+        "restored {} into {}",
+        a.file_name().unwrap().to_string_lossy(),
+        to.display()
+    );
+    println!(
+        "files are under {}/ (original absolute paths, without the leading /)",
+        to.display()
+    );
     for h in hints {
         println!("  load: {h}");
     }
@@ -329,7 +411,11 @@ fn rows() -> Vec<Row> {
                     problem = Some("never run".into());
                 } else if let Some(iv) = sched.as_deref().and_then(|s| job::interval(s).ok()) {
                     // Overdue means two missed intervals, so a run that is merely late is not an alarm.
-                    if st.num("last_ok").map(|o| t.saturating_sub(o) > 2 * iv).unwrap_or(true) {
+                    if st
+                        .num("last_ok")
+                        .map(|o| t.saturating_sub(o) > 2 * iv)
+                        .unwrap_or(true)
+                    {
                         problem = Some("overdue".into());
                     }
                 }
@@ -370,14 +456,35 @@ fn status(rest: &[String], strict: bool) -> Result<i32, String> {
     } else if rows.is_empty() {
         println!("no jobs yet: backup add NAME --path DIR [--db SPEC] [--schedule daily]");
     } else {
-        println!("{:<16} {:<10} {:<14} {:<18} {:>4}  NOTE", "JOB", "SCHEDULE", "LAST BACKUP", "RESTORE TEST", "N");
+        println!(
+            "{:<16} {:<10} {:<14} {:<18} {:>4}  NOTE",
+            "JOB", "SCHEDULE", "LAST BACKUP", "RESTORE TEST", "N"
+        );
         for r in &rows {
-            let b = r.last_ok.map(|o| format!("{} ago", ago(t - o.min(t)))).unwrap_or("never".into());
-            let tt = r.last_test.map(|o| format!("{} {} ago", r.last_test_status, ago(t - o.min(t)))).unwrap_or("never".into());
-            println!("{:<16} {:<10} {:<14} {:<18} {:>4}  {}", r.name, r.schedule, b, tt, r.archives, r.problem.as_deref().unwrap_or(""));
+            let b = r
+                .last_ok
+                .map(|o| format!("{} ago", ago(t - o.min(t))))
+                .unwrap_or("never".into());
+            let tt = r
+                .last_test
+                .map(|o| format!("{} {} ago", r.last_test_status, ago(t - o.min(t))))
+                .unwrap_or("never".into());
+            println!(
+                "{:<16} {:<10} {:<14} {:<18} {:>4}  {}",
+                r.name,
+                r.schedule,
+                b,
+                tt,
+                r.archives,
+                r.problem.as_deref().unwrap_or("")
+            );
         }
     }
-    Ok(if strict && rows.iter().any(|r| r.problem.is_some()) { 1 } else { 0 })
+    Ok(if strict && rows.iter().any(|r| r.problem.is_some()) {
+        1
+    } else {
+        0
+    })
 }
 
 fn due() -> Result<i32, String> {
@@ -385,10 +492,15 @@ fn due() -> Result<i32, String> {
     let mut bad = 0;
     for n in job::all_names() {
         let j = Job::load(&n)?;
-        let Some(iv) = j.schedule.as_deref().map(job::interval).transpose()? else { continue };
+        let Some(iv) = j.schedule.as_deref().map(job::interval).transpose()? else {
+            continue;
+        };
         let st = State::load(&n);
         // Cron fires a little before the interval is over; allow a minute of slack.
-        let due = st.num("last_run").map(|l| t.saturating_sub(l) + 60 >= iv).unwrap_or(true);
+        let due = st
+            .num("last_run")
+            .map(|l| t.saturating_sub(l) + 60 >= iv)
+            .unwrap_or(true);
         if due && !run_job(&j, false) {
             bad += 1;
         }
@@ -410,7 +522,11 @@ fn cron_line() -> Result<String, String> {
 }
 
 fn crontab_read() -> Vec<String> {
-    run(Command::new("crontab").arg("-l")).unwrap_or_default().lines().map(str::to_string).collect()
+    run(Command::new("crontab").arg("-l"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
 }
 
 fn crontab_write(lines: &[String]) -> Result<(), String> {
@@ -422,8 +538,16 @@ fn crontab_write(lines: &[String]) -> Result<(), String> {
         .map_err(|e| format!("crontab: {e}"))?;
     let mut text = lines.join("\n");
     text.push('\n');
-    ch.stdin.take().unwrap().write_all(text.as_bytes()).map_err(|e| e.to_string())?;
-    if ch.wait().map_err(|e| e.to_string())?.success() { Ok(()) } else { Err("crontab rejected the new table".into()) }
+    ch.stdin
+        .take()
+        .unwrap()
+        .write_all(text.as_bytes())
+        .map_err(|e| e.to_string())?;
+    if ch.wait().map_err(|e| e.to_string())?.success() {
+        Ok(())
+    } else {
+        Err("crontab rejected the new table".into())
+    }
 }
 
 fn schedule(rest: &[String]) -> Result<i32, String> {
@@ -432,14 +556,24 @@ fn schedule(rest: &[String]) -> Result<i32, String> {
         None | Some("show") => {
             println!("{line}");
             let installed = crontab_read().iter().any(|l| l.ends_with(MARK));
-            println!("# {}; each job's own schedule decides when it really runs", if installed { "installed in your crontab" } else { "not installed (backup schedule install)" });
+            println!(
+                "# {}; each job's own schedule decides when it really runs",
+                if installed {
+                    "installed in your crontab"
+                } else {
+                    "not installed (backup schedule install)"
+                }
+            );
             Ok(0)
         }
         Some("install") => {
             if !have("crontab") {
                 return Err("no crontab command; run `backup due` from your own scheduler (launchd, systemd timer)".into());
             }
-            let mut v: Vec<String> = crontab_read().into_iter().filter(|l| !l.ends_with(MARK)).collect();
+            let mut v: Vec<String> = crontab_read()
+                .into_iter()
+                .filter(|l| !l.ends_with(MARK))
+                .collect();
             v.push(line.clone());
             crontab_write(&v)?;
             println!("installed hourly runner:\n{line}");
@@ -454,12 +588,17 @@ fn schedule(rest: &[String]) -> Result<i32, String> {
             println!("removed ({} line)", v.len() - kept.len());
             Ok(0)
         }
-        Some(x) => Err(format!("unknown schedule command '{x}' (show, install, remove)")),
+        Some(x) => Err(format!(
+            "unknown schedule command '{x}' (show, install, remove)"
+        )),
     }
 }
 
 fn rm(rest: &[String]) -> Result<i32, String> {
-    let name = rest.first().filter(|a| !a.starts_with("--")).ok_or("usage: backup rm NAME [--archives]")?;
+    let name = rest
+        .first()
+        .filter(|a| !a.starts_with("--"))
+        .ok_or("usage: backup rm NAME [--archives]")?;
     let j = Job::load(name)?;
     let mut n = 0;
     if rest.iter().any(|a| a == "--archives") {
@@ -472,6 +611,13 @@ fn rm(rest: &[String]) -> Result<i32, String> {
     }
     let _ = std::fs::remove_file(job::job_path(name));
     let _ = std::fs::remove_file(job::state_path(name));
-    println!("job '{name}' removed{}", if n > 0 { format!(", {n} archives deleted") } else { String::new() });
+    println!(
+        "job '{name}' removed{}",
+        if n > 0 {
+            format!(", {n} archives deleted")
+        } else {
+            String::new()
+        }
+    );
     Ok(0)
 }

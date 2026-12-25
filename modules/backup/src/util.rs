@@ -4,7 +4,10 @@ use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// `YYYYMMDD-HHMMSS` in UTC for a Unix time.
@@ -31,7 +34,14 @@ fn civil(t: u64) -> (i64, u32, u32, u32, u32, u32) {
     let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
     let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
     let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
-    (y, m, d, (rem / 3600) as u32, (rem % 3600 / 60) as u32, (rem % 60) as u32)
+    (
+        y,
+        m,
+        d,
+        (rem / 3600) as u32,
+        (rem % 3600 / 60) as u32,
+        (rem % 60) as u32,
+    )
 }
 
 pub fn ago(secs: u64) -> String {
@@ -51,7 +61,11 @@ pub fn size(b: u64) -> String {
         v /= 1024.0;
         i += 1;
     }
-    if i == 0 { format!("{b} B") } else { format!("{v:.1} {}", U[i]) }
+    if i == 0 {
+        format!("{b} B")
+    } else {
+        format!("{v:.1} {}", U[i])
+    }
 }
 
 pub fn jstr(s: &str) -> String {
@@ -80,7 +94,8 @@ pub fn valid_name(n: &str) -> bool {
     !n.is_empty()
         && n.len() <= 64
         && !n.starts_with(['.', '-'])
-        && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        && n.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
 pub fn home() -> PathBuf {
@@ -97,13 +112,21 @@ pub fn root() -> PathBuf {
 /// Run a command to completion; Ok(stdout) or Err(stderr or reason).
 pub fn run(cmd: &mut Command) -> Result<String, String> {
     let name = cmd.get_program().to_string_lossy().to_string();
-    let out = cmd.stdin(Stdio::null()).output().map_err(|e| format!("{name}: {e}"))?;
+    let out = cmd
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("{name}: {e}"))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).to_string())
     } else {
         let err = String::from_utf8_lossy(&out.stderr);
         let err = err.trim();
-        Err(format!("{name} failed ({}){}{}", out.status, if err.is_empty() { "" } else { ": " }, last_lines(err, 5)))
+        Err(format!(
+            "{name} failed ({}){}{}",
+            out.status,
+            if err.is_empty() { "" } else { ": " },
+            last_lines(err, 5)
+        ))
     }
 }
 

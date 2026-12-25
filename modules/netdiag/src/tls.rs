@@ -68,11 +68,15 @@ pub fn leaf_from_certificate_msg(body: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn direct(host: &str, stream: &mut TcpStream) -> Result<Vec<u8>, String> {
-    stream.write_all(&client_hello(host)).map_err(|e| e.to_string())?;
+    stream
+        .write_all(&client_hello(host))
+        .map_err(|e| e.to_string())?;
     let mut hs: Vec<u8> = vec![]; // concatenated handshake record payloads
     for _ in 0..64 {
         let mut hdr = [0u8; 5];
-        stream.read_exact(&mut hdr).map_err(|e| format!("reading server reply: {e}"))?;
+        stream
+            .read_exact(&mut hdr)
+            .map_err(|e| format!("reading server reply: {e}"))?;
         let len = ((hdr[3] as usize) << 8) | hdr[4] as usize;
         let mut payload = vec![0u8; len];
         stream.read_exact(&mut payload).map_err(|e| e.to_string())?;
@@ -89,7 +93,8 @@ fn direct(host: &str, stream: &mut TcpStream) -> Result<Vec<u8>, String> {
                 break;
             }
             if p[0] == 11 {
-                return leaf_from_certificate_msg(&p[4..4 + mlen]).ok_or_else(|| "empty certificate list".into());
+                return leaf_from_certificate_msg(&p[4..4 + mlen])
+                    .ok_or_else(|| "empty certificate list".into());
             }
             p = &p[4 + mlen..];
         }
@@ -99,7 +104,13 @@ fn direct(host: &str, stream: &mut TcpStream) -> Result<Vec<u8>, String> {
 
 fn via_openssl(host: &str, port: u16) -> Result<Vec<u8>, String> {
     let mut child = Command::new("openssl")
-        .args(["s_client", "-connect", &format!("{host}:{port}"), "-servername", host])
+        .args([
+            "s_client",
+            "-connect",
+            &format!("{host}:{port}"),
+            "-servername",
+            host,
+        ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -120,7 +131,8 @@ fn via_openssl(host: &str, port: u16) -> Result<Vec<u8>, String> {
 /// Connect to host:port and return the parsed leaf certificate.
 pub fn fetch(host: &str, port: u16, timeout: Duration) -> Result<der::Cert, String> {
     let addr = crate::resolve_first(host, port)?;
-    let mut stream = TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("connect: {e}"))?;
+    let mut stream =
+        TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("connect: {e}"))?;
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
     let raw = match direct(host, &mut stream) {

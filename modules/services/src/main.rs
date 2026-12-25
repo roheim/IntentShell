@@ -56,9 +56,12 @@ impl Service {
 fn parse_systemd(text: &str) -> Vec<Service> {
     let mut out = Vec::new();
     for line in text.lines() {
-        let line = line.trim_start_matches(|c: char| c == '●' || c == '*' || c == '×' || c.is_whitespace());
+        let line = line
+            .trim_start_matches(|c: char| c == '●' || c == '*' || c == '×' || c.is_whitespace());
         let mut it = line.split_whitespace();
-        let (Some(name), Some(load), Some(active), Some(sub)) = (it.next(), it.next(), it.next(), it.next()) else {
+        let (Some(name), Some(load), Some(active), Some(sub)) =
+            (it.next(), it.next(), it.next(), it.next())
+        else {
             continue;
         };
         if !name.contains('.') {
@@ -86,7 +89,9 @@ fn parse_launchd(text: &str) -> Vec<Service> {
         if pid == "PID" {
             continue;
         }
-        let Ok(code) = status.parse::<i32>() else { continue };
+        let Ok(code) = status.parse::<i32>() else {
+            continue;
+        };
         let (active, sub) = if pid != "-" {
             ("active", "running")
         } else if code != 0 && code != -9 && code != -15 {
@@ -101,7 +106,11 @@ fn parse_launchd(text: &str) -> Vec<Service> {
             load: "loaded".into(),
             active: active.into(),
             sub: sub.into(),
-            description: if pid == "-" && code != 0 { format!("last exit status {code}") } else { String::new() },
+            description: if pid == "-" && code != 0 {
+                format!("last exit status {code}")
+            } else {
+                String::new()
+            },
         });
     }
     out
@@ -142,7 +151,10 @@ fn render_json(list: &[Service]) -> String {
 
 fn render_table(list: &[Service]) -> String {
     let head = ["SERVICE", "LOAD", "ACTIVE", "SUB", "DESCRIPTION"];
-    let rows: Vec<[&str; 5]> = list.iter().map(|s| [&*s.name, &*s.load, &*s.active, &*s.sub, &*s.description]).collect();
+    let rows: Vec<[&str; 5]> = list
+        .iter()
+        .map(|s| [&*s.name, &*s.load, &*s.active, &*s.sub, &*s.description])
+        .collect();
     let mut w = head.map(str::len);
     for r in &rows {
         for i in 0..5 {
@@ -163,7 +175,10 @@ fn render_table(list: &[Service]) -> String {
 }
 
 fn tool(var: &str, default: &str) -> String {
-    std::env::var(var).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_string())
+    std::env::var(var)
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| default.to_string())
 }
 
 fn backend() -> Backend {
@@ -228,7 +243,9 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         let a = args[i].as_str();
         let mut value = |name: &str| -> Result<String, String> {
             i += 1;
-            args.get(i).cloned().ok_or_else(|| format!("{name} needs a value"))
+            args.get(i)
+                .cloned()
+                .ok_or_else(|| format!("{name} needs a value"))
         };
         match a {
             "--json" => o.json = true,
@@ -258,13 +275,26 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
 fn list_services(b: Backend, o: &Opts) -> Result<Vec<Service>, String> {
     match b {
         Backend::Systemd => {
-            let mut a = strs(&["list-units", "--type=service", "--all", "--plain", "--no-legend", "--no-pager"]);
+            let mut a = strs(&[
+                "list-units",
+                "--type=service",
+                "--all",
+                "--plain",
+                "--no-legend",
+                "--no-pager",
+            ]);
             if o.user {
                 a.insert(0, "--user".into());
             }
-            Ok(parse_systemd(&capture(&tool("SVC_SYSTEMCTL", "systemctl"), &a)?))
+            Ok(parse_systemd(&capture(
+                &tool("SVC_SYSTEMCTL", "systemctl"),
+                &a,
+            )?))
         }
-        Backend::Launchd => Ok(parse_launchd(&capture(&tool("SVC_LAUNCHCTL", "launchctl"), &strs(&["list"]))?)),
+        Backend::Launchd => Ok(parse_launchd(&capture(
+            &tool("SVC_LAUNCHCTL", "launchctl"),
+            &strs(&["list"]),
+        )?)),
     }
 }
 
@@ -274,7 +304,11 @@ fn resolve(b: Backend, o: &Opts, name: &str) -> Result<String, String> {
         Backend::Systemd => {
             let known = ["service", "socket", "timer", "target", "mount", "path"];
             let ext = name.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
-            Ok(if known.contains(&ext) { name.to_string() } else { format!("{name}.service") })
+            Ok(if known.contains(&ext) {
+                name.to_string()
+            } else {
+                format!("{name}.service")
+            })
         }
         Backend::Launchd => {
             let all = list_services(b, o)?;
@@ -287,7 +321,11 @@ fn resolve(b: Backend, o: &Opts, name: &str) -> Result<String, String> {
                 0 => Err(format!("no service matches '{name}'")),
                 _ => Err(format!(
                     "'{name}' is ambiguous: {}",
-                    hits.iter().take(8).map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ")
+                    hits.iter()
+                        .take(8)
+                        .map(|s| s.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 )),
             }
         }
@@ -323,7 +361,14 @@ fn cmd_list(b: Backend, o: &Opts, failed_only: bool) -> i32 {
     if o.json {
         println!("{}", render_json(&list));
     } else if list.is_empty() {
-        println!("{}", if failed_only { "no failed services" } else { "no services" });
+        println!(
+            "{}",
+            if failed_only {
+                "no failed services"
+            } else {
+                "no services"
+            }
+        );
     } else {
         println!("{}", render_table(&list));
     }
@@ -348,7 +393,10 @@ fn cmd_status(b: Backend, o: &Opts, name: &str) -> i32 {
             a.push(n);
             passthrough(&tool("SVC_SYSTEMCTL", "systemctl"), &a)
         }
-        Backend::Launchd => passthrough(&tool("SVC_LAUNCHCTL", "launchctl"), &["list".to_string(), n]),
+        Backend::Launchd => passthrough(
+            &tool("SVC_LAUNCHCTL", "launchctl"),
+            &["list".to_string(), n],
+        ),
     }
 }
 
@@ -380,7 +428,11 @@ fn cmd_logs(b: Backend, o: &Opts, name: &str) -> i32 {
             let proc_name = n.rsplit('.').next().unwrap_or(&n).to_string();
             let predicate = format!("process == \"{}\"", proc_name.replace('"', ""));
             let log = tool("SVC_LOG", "log");
-            let mut a = vec![if o.follow { "stream" } else { "show" }.to_string(), "--style".into(), "compact".into()];
+            let mut a = vec![
+                if o.follow { "stream" } else { "show" }.to_string(),
+                "--style".into(),
+                "compact".into(),
+            ];
             if !o.follow {
                 a.push("--last".into());
                 a.push(o.since.clone().unwrap_or_else(|| "1h".into()));
@@ -393,7 +445,11 @@ fn cmd_logs(b: Backend, o: &Opts, name: &str) -> i32 {
             match capture(&log, &a) {
                 Ok(t) => {
                     let lines: Vec<&str> = t.lines().collect();
-                    let n: usize = o.lines.as_deref().and_then(|v| v.parse().ok()).unwrap_or(50);
+                    let n: usize = o
+                        .lines
+                        .as_deref()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(50);
                     for l in &lines[lines.len().saturating_sub(n)..] {
                         println!("{l}");
                     }
@@ -476,7 +532,11 @@ fn cmd_action(b: Backend, o: &Opts, verb: &str) -> i32 {
 
 fn run(args: &[String]) -> i32 {
     // args[0] is the command name the shell invoked (`svc`).
-    let args = if args.first().is_some_and(|a| a == "svc") { &args[1..] } else { args };
+    let args = if args.first().is_some_and(|a| a == "svc") {
+        &args[1..]
+    } else {
+        args
+    };
     let (verb, rest) = match args.first() {
         Some(v) if !v.starts_with('-') => (v.as_str(), &args[1..]),
         _ => ("list", args),
@@ -490,12 +550,21 @@ fn run(args: &[String]) -> i32 {
         Err(e) => return fail(&e),
     };
     let b = backend();
-    let name = || o.rest.first().cloned().ok_or_else(|| format!("{verb} needs a service name"));
+    let name = || {
+        o.rest
+            .first()
+            .cloned()
+            .ok_or_else(|| format!("{verb} needs a service name"))
+    };
     match verb {
         "list" | "ls" => cmd_list(b, &o, false),
         "failed" => cmd_list(b, &o, true),
-        "status" => name().map(|n| cmd_status(b, &o, &n)).unwrap_or_else(|e| fail(&e)),
-        "logs" | "log" => name().map(|n| cmd_logs(b, &o, &n)).unwrap_or_else(|e| fail(&e)),
+        "status" => name()
+            .map(|n| cmd_status(b, &o, &n))
+            .unwrap_or_else(|e| fail(&e)),
+        "logs" | "log" => name()
+            .map(|n| cmd_logs(b, &o, &n))
+            .unwrap_or_else(|e| fail(&e)),
         "start" | "stop" | "restart" | "enable" | "disable" => cmd_action(b, &o, verb),
         // `svc nginx` is a shortcut for a filtered list.
         other => {
@@ -547,7 +616,10 @@ mod tests {
     #[test]
     fn systemd_name_gets_suffix() {
         let o = Opts::default();
-        assert_eq!(resolve(Backend::Systemd, &o, "nginx").unwrap(), "nginx.service");
+        assert_eq!(
+            resolve(Backend::Systemd, &o, "nginx").unwrap(),
+            "nginx.service"
+        );
         assert_eq!(resolve(Backend::Systemd, &o, "x.timer").unwrap(), "x.timer");
     }
 }

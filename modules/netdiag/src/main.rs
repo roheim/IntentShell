@@ -33,13 +33,20 @@ pub fn resolve_first(host: &str, port: u16) -> Result<SocketAddr, String> {
 }
 
 fn now() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 fn fmt_date(t: i64) -> String {
     let (y, m, d) = der::civil_from_days(t.div_euclid(86400));
     let s = t.rem_euclid(86400);
-    format!("{y:04}-{m:02}-{d:02} {:02}:{:02} UTC", s / 3600, s % 3600 / 60)
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02} UTC",
+        s / 3600,
+        s % 3600 / 60
+    )
 }
 
 /// Split `--flag VALUE` pairs out of the arguments.
@@ -95,7 +102,9 @@ fn parse_ports(spec: &str) -> Result<Vec<u16>, String> {
 
 fn cmd_dns(mut args: Vec<String>) -> Result<i32, String> {
     let expect = take_opt(&mut args, "--expect")?;
-    let [host] = &args[..] else { return Err("usage: netdiag dns HOST [--expect ADDR]".into()) };
+    let [host] = &args[..] else {
+        return Err("usage: netdiag dns HOST [--expect ADDR]".into());
+    };
     let t = Instant::now();
     let addrs: Vec<String> = match (host.as_str(), 0).to_socket_addrs() {
         Ok(a) => {
@@ -138,7 +147,9 @@ fn probe(host: &str, port: u16, timeout: Duration) -> (&'static str, u128) {
 
 fn cmd_port(mut args: Vec<String>) -> Result<i32, String> {
     let timeout = timeout_opt(&mut args)?;
-    let [host, spec] = &args[..] else { return Err("usage: netdiag port HOST PORTS [--timeout MS]".into()) };
+    let [host, spec] = &args[..] else {
+        return Err("usage: netdiag port HOST PORTS [--timeout MS]".into());
+    };
     let mut bad = 0;
     for p in parse_ports(spec)? {
         let (state, ms) = probe(host, p, timeout);
@@ -155,7 +166,11 @@ fn report(host: &str, c: &der::Cert, warn_days: i64) -> i32 {
     let days = (c.not_after - now()).div_euclid(86400);
     println!("tls   subject  {}", c.subject_cn);
     println!("tls   issuer   {}", c.issuer_cn);
-    println!("tls   valid    {} .. {}", fmt_date(c.not_before), fmt_date(c.not_after));
+    println!(
+        "tls   valid    {} .. {}",
+        fmt_date(c.not_before),
+        fmt_date(c.not_after)
+    );
     if !c.sans.is_empty() {
         println!("tls   names    {}", c.sans.join(", "));
     }
@@ -188,7 +203,9 @@ fn cmd_tls(mut args: Vec<String>) -> Result<i32, String> {
         Some(v) => num(&v, "days")?,
         None => 30,
     };
-    let [target] = &args[..] else { return Err("usage: netdiag tls HOST[:PORT] [--warn DAYS]".into()) };
+    let [target] = &args[..] else {
+        return Err("usage: netdiag tls HOST[:PORT] [--warn DAYS]".into());
+    };
     let (host, port) = split_host_port(target)?;
     match tls::fetch(&host, port, timeout) {
         Ok(c) => Ok(report(&host, &c, warn)),
@@ -200,7 +217,9 @@ fn cmd_tls(mut args: Vec<String>) -> Result<i32, String> {
 }
 
 fn cmd_check(args: Vec<String>) -> Result<i32, String> {
-    let [target] = &args[..] else { return Err("usage: netdiag check HOST[:PORT]".into()) };
+    let [target] = &args[..] else {
+        return Err("usage: netdiag check HOST[:PORT]".into());
+    };
     let (host, port) = split_host_port(target)?;
     let mut status = cmd_dns(vec![host.clone()])?;
     status |= cmd_port(vec![host.clone(), port.to_string()])?;
