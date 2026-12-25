@@ -180,17 +180,40 @@ pub fn fork(
         }
         None => {
             // The child: a subshell that ends when `f` returns.
-            shell.config.interactive = false;
-            shell.subshell_depth += 1;
-            shell.jobs.clear();
-            shell.job_children.clear();
-            shell.traps.clear();
-            crate::shellcmds::watch_signals(shell);
+            become_copy(shell);
             let status = f(shell);
             let status = shell.should_exit.unwrap_or(status);
             let status = crate::exec::run_exit_trap(shell, status);
             ioctx::flush();
             sys::exit_now(status)
         }
+    }
+}
+
+/// In a copy of the shell that was just made: it is a subshell of its own,
+/// with no jobs or traps.
+pub fn become_copy(shell: &mut Shell) {
+    shell.config.interactive = false;
+    shell.subshell_depth += 1;
+    shell.jobs.clear();
+    shell.job_children.clear();
+    shell.orphans.clear();
+    shell.traps.clear();
+    crate::shellcmds::watch_signals(shell);
+}
+
+/// Collect the processes nothing waits for that have ended.
+pub fn reap(shell: &mut Shell) {
+    shell
+        .orphans
+        .retain_mut(|m| poll(std::slice::from_mut(m), false) == State::Running);
+}
+
+/// `disown`: forget a job, which goes on running.
+pub fn disown(shell: &mut Shell, id: usize) {
+    shell.jobs.retain(|j| j.id != id);
+    shell.job_modes.remove(&id);
+    if let Some(members) = shell.job_children.remove(&id) {
+        shell.orphans.extend(members);
     }
 }

@@ -14,6 +14,8 @@ use crate::sys;
 use crate::table::{age_seconds, format_bytes, format_relative_time, Table};
 
 const BUILTINS: &[&str] = &[
+    "disown",
+    "ulimit",
     ":",
     "cd",
     "conn",
@@ -124,6 +126,8 @@ pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
         "bg" => cmd_bg(shell, args),
         "read" => cmd_read(shell, args),
         "eval" => crate::shellcmds::eval(shell, args),
+        "disown" => crate::shellcmds::disown(shell, args),
+        "ulimit" => crate::shellcmds::ulimit(shell, args),
         "command" => crate::shellcmds::command(shell, args),
         // Running a command through these is handled by the evaluator.
         "builtin" | "exec" => 0,
@@ -415,6 +419,7 @@ fn cmd_set(shell: &mut Shell, args: &[String]) -> i32 {
                 'e' => "errexit",
                 'u' => "nounset",
                 'x' => "xtrace",
+                'f' => "noglob",
                 'o' => {
                     i += 1;
                     args.get(i - 1).map_or("", String::as_str)
@@ -426,6 +431,7 @@ fn cmd_set(shell: &mut Shell, args: &[String]) -> i32 {
                 "nounset" => shell.nounset = on,
                 "xtrace" => shell.xtrace = on,
                 "pipefail" => shell.pipefail = on,
+                "noglob" => shell.noglob = on,
                 _ => return bad_option(name),
             }
         }
@@ -434,7 +440,9 @@ fn cmd_set(shell: &mut Shell, args: &[String]) -> i32 {
 }
 
 fn bad_option(option: &str) -> i32 {
-    errln!("intentshell: set: unsupported option '{option}' (it has -e, -u, -x and -o pipefail)");
+    errln!(
+        "intentshell: set: unsupported option '{option}' (it has -e, -f, -u, -x and -o pipefail)"
+    );
     2
 }
 
@@ -662,11 +670,31 @@ fn cmd_read(shell: &mut Shell, args: &[String]) -> i32 {
         Ok(0) | Err(_) => 1,
         Ok(_) => 0,
     };
-    let blank = |c: char| c == ' ' || c == '\t';
     let line = line.trim_end_matches(['\n', '\r']);
+    let separators = shell.get_var("IFS").unwrap_or_else(|| " \t\n".to_string());
+    // White space in `IFS` runs together; each other character separates.
+    let blank = |c: char| separators.contains(c) && c.is_whitespace();
+    let separator = |c: char| separators.contains(c);
+    // The first field of `text`, and what follows its separator.
+    let field = |text: &str| -> (usize, usize) {
+        let Some(end) = text.find(separator) else {
+            return (text.len(), text.len());
+        };
+        let mut after = text[end..].trim_start_matches(blank);
+        if let Some(c) = after.chars().next().filter(|c| separator(*c) && !blank(*c)) {
+            after = after[c.len_utf8()..].trim_start_matches(blank);
+        }
+        (end, text.len() - after.len())
+    };
     if let Some(name) = list {
-        let items = line.split(blank).filter(|w| !w.is_empty());
-        shell.set_list(name, items.map(str::to_string).collect());
+        let mut rest = line.trim_matches(blank);
+        let mut items = Vec::new();
+        while !rest.is_empty() {
+            let (end, next) = field(rest);
+            items.push(rest[..end].to_string());
+            rest = &rest[next..];
+        }
+        shell.set_list(name, items);
         return status;
     }
     let Some((last, first)) = names.split_last() else {
@@ -676,9 +704,14 @@ fn cmd_read(shell: &mut Shell, args: &[String]) -> i32 {
     // One word for each name, and what is left of the line for the last.
     let mut rest = line.trim_matches(blank);
     for name in first {
-        let (word, after) = rest.split_once(blank).unwrap_or((rest, ""));
-        shell.set_var(name, word);
-        rest = after.trim_start_matches(blank);
+        let (end, next) = field(rest);
+        shell.set_var(name, &rest[..end]);
+        rest = &rest[next..];
+    }
+    // A separator that only ends the one field left is not part of it.
+    let (end, next) = field(rest);
+    if next == rest.len() {
+        rest = &rest[..end];
     }
     shell.set_var(last, rest);
     status

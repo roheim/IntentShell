@@ -25,7 +25,7 @@ syntax highlighting colors as a builtin.
 | `export [NAME[=value] ...]` | Export variables to child processes, optionally assigning. With no arguments, print the environment as `NAME=value` lines. |
 | `set NAME=value ...` or `set NAME = value` | Assign shell variables. The spaced form joins the rest of the words with single spaces. With no arguments, list shell variables, sorted. |
 | `set -e`, `set +e` | End the script when a command fails, or go on as usual. See [try and set -e](language/control-flow.md#try-and-set--e). |
-| `set -u`, `set -x`, `set -o pipefail` | `-u` makes an unset variable an error (`${NAME:-}` still works). `-x` prints each command to standard error before it runs. `pipefail` makes a pipeline fail when any stage does. `+` turns an option off, `-o errexit`, `nounset` and `xtrace` are the long names, and they combine as in `set -euo pipefail`. Other options are an error. |
+| `set -f`, `set -u`, `set -x`, `set -o pipefail` | `-f` leaves patterns as they are instead of matching file names. `-u` makes an unset variable an error (`${NAME:-}` still works). `-x` prints each command to standard error before it runs. `pipefail` makes a pipeline fail when any stage does. `+` turns an option off, `-o errexit`, `noglob`, `nounset` and `xtrace` are the long names, and they combine as in `set -euo pipefail`. Other options are an error. |
 | `set -- ARG ...` | Replace `$1`, `$2`, ... with `ARG ...` (none: clear them). |
 | `unset [-v\|-f] NAME ...` | Remove variables from the shell and the environment, or with `-f` functions. Without either, a `NAME` that is no variable removes the function. |
 | `alias [NAME[=text] ...]` | Define an alias, show one (`alias NAME`), or list all. Aliases replace only the first word. |
@@ -38,6 +38,7 @@ syntax highlighting colors as a builtin.
 | `exec COMMAND ...` | Replace the shell with a program. With only redirections, as in `exec >log 2>&1`, they stay for the rest of the script. Inside `( )` and `$( )`, and on Windows, the program runs and then that shell ends. |
 | `local NAME[=value] ...` | Give a variable a value inside a function. Everything a function changes is discarded when it returns, with or without `local`. |
 | `readonly [NAME[=value] ...]` | Protect variables. A later change is an error that ends the script. With no arguments, list them. |
+| `ulimit [-S\|-H] [-a\|-RESOURCE] [LIMIT]` | Show or set a resource limit: `-c`, `-d`, `-f` (the default), `-l`, `-m`, `-s` and `-v` in kbytes, `-n` open files, `-t` seconds, `-u` processes. `LIMIT` is a number, `unlimited`, `hard` or `soft`. Without `-S` or `-H` both limits are set; inside `( )` only the soft one, which is put back afterwards. Not on Windows. |
 | `umask [MODE]` | Show or set the octal mask for the permissions of new files. Not on Windows. |
 | `trap COMMAND EVENT ...`, `trap - EVENT ...`, `trap` | Run `COMMAND` on `EXIT`, `HUP`, `INT` or `TERM`, stop doing so, or list the traps. An empty command ignores the signal. A trap runs when the command that was running has finished. Windows has only `EXIT`. |
 | `getopts OPTSTRING NAME [ARG ...]` | Read the next option of `ARG ...` (default `$1 ...`) into `NAME`, its value into `OPTARG`. A `:` after a letter means it takes a value; a leading `:` turns off the messages. Status 1 when the options are done; `OPTIND` is the first argument left. |
@@ -88,13 +89,14 @@ if test -f a && test -f b then echo both end
 |---|---|
 | `echo [-n] [-e] ARG ...` | Print the arguments separated by spaces, plus a newline. `-n` omits the newline; `-e` interprets `\n`, `\t`, `\r`, `\\` and `\0`. `-ne` and `-en` work. Options are recognized only before the first other argument. |
 | `printf FORMAT [ARG ...]` | Print `FORMAT` with the same escapes as `echo -e`, filling in `%s %b %c %d %i %u %o %x %X %e %f %%` with the usual flags, width and precision (`%-5s`, `%03d`, `%.2f`). The format is used again while arguments are left. A missing argument is empty or 0; a bad number gives status 1. No newline is added. `printf -v NAME FORMAT ...` puts the text into `NAME` instead. |
-| `read [-r] [-p PROMPT] [-a NAME] [NAME ...]` | Read one line from standard input. Each `NAME` gets one word, split at spaces and tabs, and the last gets the rest of the line; with no `NAME` the line goes into `REPLY`. `-a` puts the words into the list `NAME`. `-p` prints a prompt first. Backslashes are always kept, so `-r` changes nothing. Status 1 at end of file. |
+| `read [-r] [-p PROMPT] [-a NAME] [NAME ...]` | Read one line from standard input. Each `NAME` gets one word, split at spaces and tabs, and the last gets the rest of the line; with no `NAME` the line goes into `REPLY`. `-a` puts the words into the list `NAME`. `-p` prints a prompt first. A set `IFS` gives the separating characters instead, as in `IFS=: read user rest`. Backslashes are always kept, so `-r` changes nothing. Status 1 at end of file. |
 
 ## Job control
 
 | Command | What it does |
 |---|---|
 | `jobs` | List jobs, running or stopped. |
+| `disown [-a] [%id\|PID ...]` | Forget jobs, by default the latest. They go on running. |
 | `fg [%id]` | Bring a job to the foreground, resume it if it was stopped, and return its exit status. With no `%id`, the last stopped job, or else the latest. `Ctrl+C` and `Ctrl+Z` reach the job while it has the terminal. |
 | `wait [%id\|PID ...]` | Wait until the named jobs, or all of them, have ended. The status is that of the last one named, 0 with no argument, 127 for a job there is none of. |
 | `bg [%id]` | Let a stopped job go on in the background. |

@@ -260,7 +260,7 @@ pub fn tokenize_at(input: &str) -> Result<Vec<SpannedToken>, (LexError, usize)> 
                 }
             }
         }
-        if c == '>' {
+        if c == '>' && !at_process_substitution(&chars, i) {
             if peek(&chars, i + 1) == Some('>') {
                 i += 2;
                 tokens.push(SpannedToken {
@@ -305,7 +305,7 @@ pub fn tokenize_at(input: &str) -> Result<Vec<SpannedToken>, (LexError, usize)> 
             });
             continue;
         }
-        if c == '<' {
+        if c == '<' && !at_process_substitution(&chars, i) {
             i += 1;
             tokens.push(SpannedToken {
                 token: Token::Lt,
@@ -577,6 +577,10 @@ enum WordMode {
     Operand,
 }
 
+fn at_process_substitution(chars: &[char], i: usize) -> bool {
+    matches!(peek(chars, i), Some('<' | '>')) && peek(chars, i + 1) == Some('(')
+}
+
 fn lex_word(chars: &[char], i: &mut usize, mode: WordMode) -> Result<Word, LexError> {
     let mut parts: Vec<WordPart> = Vec::new();
     let mut lit = String::new();
@@ -587,6 +591,14 @@ fn lex_word(chars: &[char], i: &mut usize, mode: WordMode) -> Result<Word, LexEr
             parts.push(WordPart::Literal(std::mem::take(lit)));
         }
     };
+
+    // `<(command)` and `>(command)` start a word.
+    if mode != WordMode::Operand && at_process_substitution(chars, *i) {
+        let reads = chars[*i] == '>';
+        if let Some(WordPart::CmdSubst(command)) = lex_dollar(chars, i, false)? {
+            parts.push(WordPart::ProcSubst { reads, command });
+        }
+    }
 
     while *i < chars.len() {
         let c = chars[*i];

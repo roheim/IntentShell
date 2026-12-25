@@ -403,6 +403,108 @@ pub fn umask(mode: Option<u32>) -> Option<u32> {
     }
 }
 
+// ---- process substitution ---------------------------------------------------
+
+/// A pipe for `<(command)`, or for `>(command)` when the command `reads`: our
+/// end, which programs inherit, and the end for the copy of the shell.
+pub fn substitution_pipe(reads: bool) -> io::Result<(File, File)> {
+    let (read, write) = pipe_pair()?;
+    let (ours, theirs) = if reads { (write, read) } else { (read, write) };
+    // Above the descriptors that redirections name, and kept by programs.
+    // SAFETY: duplicating a descriptor we own.
+    let fd = unsafe { libc::fcntl(ours.as_raw_fd(), libc::F_DUPFD, 10) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: fd is new and nothing else owns it.
+    Ok((unsafe { File::from_raw_fd(fd) }, theirs))
+}
+
+/// The name under which a program opens an inherited descriptor.
+pub fn fd_path(file: &File) -> String {
+    format!("/dev/fd/{}", file.as_raw_fd())
+}
+
+/// Copy the shell, in the same process group: `None` in the copy.
+pub fn fork_plain() -> io::Result<Option<u32>> {
+    // SAFETY: as for `fork_job`.
+    let pid = unsafe { libc::fork() };
+    if pid < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if pid > 0 {
+        return Ok(Some(pid as u32));
+    }
+    // SAFETY: a plain signal disposition.
+    unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
+    TERMINAL.store(-1, Ordering::Relaxed);
+    Ok(None)
+}
+
+// ---- resource limits for `ulimit` -------------------------------------------
+
+macro_rules! resource {
+    ($flag:expr) => {
+        match $flag {
+            'c' => libc::RLIMIT_CORE,
+            'd' => libc::RLIMIT_DATA,
+            'f' => libc::RLIMIT_FSIZE,
+            'l' => libc::RLIMIT_MEMLOCK,
+            'm' => libc::RLIMIT_RSS,
+            'n' => libc::RLIMIT_NOFILE,
+            's' => libc::RLIMIT_STACK,
+            't' => libc::RLIMIT_CPU,
+            'u' => libc::RLIMIT_NPROC,
+            'v' => libc::RLIMIT_AS,
+            _ => return None,
+        }
+    };
+}
+
+/// The soft and hard limit of the resource `ulimit` calls `-flag`, with
+/// `u64::MAX` for none.
+pub fn resource_limit(flag: char) -> Option<(u64, u64)> {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit fills the struct it is given.
+    if unsafe { libc::getrlimit(resource!(flag), &mut limit) } != 0 {
+        return None;
+    }
+    let value = |v: libc::rlim_t| {
+        if v == libc::RLIM_INFINITY {
+            u64::MAX
+        } else {
+            #[allow(clippy::useless_conversion)]
+            u64::from(v)
+        }
+    };
+    Some((value(limit.rlim_cur), value(limit.rlim_max)))
+}
+
+pub fn set_resource_limit(flag: char, soft: u64, hard: u64) -> io::Result<()> {
+    let value = |v: u64| {
+        if v == u64::MAX {
+            libc::RLIM_INFINITY
+        } else {
+            v as libc::rlim_t
+        }
+    };
+    let limit = libc::rlimit {
+        rlim_cur: value(soft),
+        rlim_max: value(hard),
+    };
+    let set = || -> Option<c_int> {
+        // SAFETY: setrlimit reads one struct.
+        Some(unsafe { libc::setrlimit(resource!(flag), &limit) })
+    };
+    match set() {
+        Some(0) => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
 // ---- signals for `trap` -----------------------------------------------------
 
 const TRAPPED: &[(&str, c_int)] = &[

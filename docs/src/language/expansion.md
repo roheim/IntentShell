@@ -153,6 +153,19 @@ if there is none:
 page=$(curl -fsS $url) || echo "download failed"
 ```
 
+## Process substitution
+
+`<(command)` becomes the name of a file that holds what `command` prints, and
+`>(command)` of one that `command` reads:
+
+```ish
+diff <(sort a.txt) <(sort b.txt)
+while read line do echo $line end < <(git branch)
+make 2>&1 | tee >(grep -i warning > warnings.txt)
+```
+
+The command runs at the same time, in a subshell. Not on Windows.
+
 ## Arithmetic
 
 `$((expression))` is replaced by the value of an integer expression. See

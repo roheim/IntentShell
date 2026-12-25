@@ -209,7 +209,9 @@ impl Word {
                     out.push('$');
                     out.push_str(name);
                 }
-                WordPart::Param { .. } | WordPart::List(_) => out.push_str(&p.raw_approx()),
+                WordPart::Param { .. } | WordPart::List(_) | WordPart::ProcSubst { .. } => {
+                    out.push_str(&p.raw_approx())
+                }
                 WordPart::CmdSubst(cmd) => {
                     out.push_str("$(");
                     out.push_str(cmd);
@@ -239,6 +241,11 @@ pub enum WordPart {
         raw: String,
     },
     CmdSubst(String),
+    /// `<(command)`, or `>(command)` when the command reads.
+    ProcSubst {
+        reads: bool,
+        command: String,
+    },
     /// `$((expr))` integer arithmetic expansion.
     Arith(String),
     /// `[a b c]` as the value of an assignment.
@@ -303,6 +310,9 @@ impl WordPart {
                     .join(" ")
             ),
             WordPart::CmdSubst(cmd) => format!("$({cmd})"),
+            WordPart::ProcSubst { reads, command } => {
+                format!("{}({command})", if *reads { '>' } else { '<' })
+            }
             WordPart::Arith(expr) => format!("$(({expr}))"),
         }
     }

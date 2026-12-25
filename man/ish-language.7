@@ -355,6 +355,17 @@ means the same.
 is replaced by the value of an integer expression.
 See
 .BR ARITHMETIC .
+.SS Process substitution
+.BI <( command )
+becomes the name of a file that holds what
+.I command
+prints, and
+.BI >( command )
+of one that
+.I command
+reads.
+The command runs at the same time, in a subshell.
+Not on Windows.
 .SS Globbing
 A word containing an unquoted
 .BR * ,
@@ -859,12 +870,13 @@ No word splitting: use quoting for glob safety, not for spaces.
 .IP \(bu 3
 No
 .BR ((...)) ,
-.BR declare ,
-.B ulimit
+.B declare
 or parameter-expansion operators other than those listed above.
 .IP \(bu 3
 .B IFS
-has no effect, and
+is used only by
+.BR read ,
+and
 .B read
 keeps backslashes.
 .IP \(bu 3

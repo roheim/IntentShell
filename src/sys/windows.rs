@@ -450,3 +450,27 @@ pub fn replace_process(mut command: Command) -> io::Result<()> {
 pub fn children_times() -> (f64, f64) {
     (0.0, 0.0)
 }
+
+fn no_substitution() -> io::Error {
+    io::Error::new(io::ErrorKind::Unsupported, "not supported on Windows")
+}
+
+pub fn substitution_pipe(_reads: bool) -> io::Result<(File, File)> {
+    Err(no_substitution())
+}
+
+pub fn fd_path(_file: &File) -> String {
+    String::new()
+}
+
+pub fn fork_plain() -> io::Result<Option<u32>> {
+    Err(no_substitution())
+}
+
+pub fn resource_limit(_flag: char) -> Option<(u64, u64)> {
+    None
+}
+
+pub fn set_resource_limit(_flag: char, _soft: u64, _hard: u64) -> io::Result<()> {
+    Err(no_substitution())
+}

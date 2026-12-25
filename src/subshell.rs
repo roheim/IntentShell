@@ -44,6 +44,8 @@ struct Saved {
     traps: HashMap<String, String>,
     getopts: crate::shellcmds::Getopts,
     changed_mask: Option<u32>,
+    noglob: bool,
+    changed_limits: Vec<(char, u64)>,
 }
 
 impl Saved {
@@ -72,6 +74,8 @@ impl Saved {
             traps: shell.traps.clone(),
             getopts: shell.getopts,
             changed_mask: shell.changed_mask.take(),
+            noglob: shell.noglob,
+            changed_limits: std::mem::take(&mut shell.changed_limits),
         }
     }
 
@@ -108,6 +112,13 @@ impl Saved {
             crate::sys::umask(Some(mask));
         }
         shell.changed_mask = self.changed_mask;
+        shell.noglob = self.noglob;
+        for (flag, soft) in std::mem::take(&mut shell.changed_limits).into_iter().rev() {
+            if let Some((_, hard)) = crate::sys::resource_limit(flag) {
+                let _ = crate::sys::set_resource_limit(flag, soft, hard);
+            }
+        }
+        shell.changed_limits = self.changed_limits;
         crate::shellcmds::watch_signals(shell);
     }
 }
