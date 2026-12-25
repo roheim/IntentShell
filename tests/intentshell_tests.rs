@@ -807,16 +807,22 @@ fn module_new_scaffold_loads_cleanly() {
     assert_eq!(eval_script(&mut shell, "module info my-mod --json"), 0);
 }
 
+// Hook functions in these tests keep their results with `declare -g`, not
+// `export`: the environment belongs to the whole test process, and a `$(...)` in
+// a test running alongside puts it back as it was.
 #[test]
 fn hooks_run_in_order_with_arguments_and_survive_failures() {
     use intentshell::exec::eval_script;
     let (mut shell, _home) = module_shell("hooks");
     eval_script(
         &mut shell,
-        "fn h1(a, b) export HK_LOG=\"$HK_LOG h1:$a:$b:$HOOK_EVENT\" end",
+        "fn h1(a, b) declare -g HK_LOG=\"$HK_LOG h1:$a:$b:$HOOK_EVENT\" end",
     );
     eval_script(&mut shell, "fn bad() false end");
-    eval_script(&mut shell, "fn h2(a) export HK_LOG=\"$HK_LOG h2:$a\" end");
+    eval_script(
+        &mut shell,
+        "fn h2(a) declare -g HK_LOG=\"$HK_LOG h2:$a\" end",
+    );
     for c in [
         "hook add preexec h1",
         "hook add preexec bad",
@@ -882,7 +888,7 @@ fn chdir_hook_fires_on_cd() {
     let target = home.join("sub");
     fs::create_dir_all(&target).unwrap();
     let start = std::env::current_dir().unwrap();
-    eval_script(&mut shell, "fn seen(old, new) export HK_SEEN=$new end");
+    eval_script(&mut shell, "fn seen(old, new) declare -g HK_SEEN=$new end");
     eval_script(&mut shell, "hook add chdir seen");
     assert_eq!(
         eval_script(&mut shell, &format!("cd {}", target.display())),
@@ -905,7 +911,7 @@ fn startup_hook_fires_after_rc() {
     write_module(
         &home,
         "boot",
-        "fn boot_f() export HK_BOOTED=yes end\nhook add startup boot_f\n",
+        "fn boot_f() declare -g HK_BOOTED=yes end\nhook add startup boot_f\n",
     );
     fs::write(home.join("modules.enabled"), "boot\n").unwrap();
     shell.load_rc_with(&intentshell::rc::RcOptions {
