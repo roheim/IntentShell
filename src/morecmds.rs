@@ -58,7 +58,7 @@ pub fn declare(shell: &mut Shell, args: &[String]) -> i32 {
     }
     let has = |c: char| set.contains(c);
     if has('f') || has('F') {
-        return functions(shell, &names);
+        return functions(shell, &names, has('F'));
     }
     if has('p') || names.is_empty() {
         return print(shell, &names, &set);
@@ -141,21 +141,24 @@ pub fn declare(shell: &mut Shell, args: &[String]) -> i32 {
 }
 
 /// `declare -f [NAME...]`: which functions there are.
-fn functions(shell: &Shell, names: &[&String]) -> i32 {
+fn functions(shell: &Shell, names: &[&String], only_names: bool) -> i32 {
     if names.is_empty() {
         let mut all: Vec<_> = shell.functions.keys().collect();
         all.sort();
         for name in all {
-            outln!("declare -f {name}");
+            match only_names {
+                true => outln!("declare -f {name}"),
+                false => outln!("{}", shell.functions[name].source),
+            }
         }
         return 0;
     }
     let mut status = 0;
     for name in names {
-        if shell.functions.contains_key(*name) {
-            outln!("{name}");
-        } else {
-            status = 1;
+        match shell.functions.get(*name) {
+            Some(_) if only_names => outln!("{name}"),
+            Some(f) => outln!("{}", f.source),
+            None => status = 1,
         }
     }
     status
@@ -281,7 +284,7 @@ pub fn mapfile(shell: &mut Shell, args: &[String]) -> i32 {
 
 /// The directory the shell is in, then those that `pushd` left.
 fn stack(shell: &Shell) -> Vec<PathBuf> {
-    let mut all = vec![shell.cwd()];
+    let mut all = vec![shell.pwd()];
     all.extend(shell.dir_stack.iter().cloned());
     all
 }
@@ -348,7 +351,7 @@ pub fn popd(shell: &mut Shell, args: &[String]) -> i32 {
 /// Make `all` the stack: go to its first directory, unless the shell is there.
 fn go_to(shell: &mut Shell, cmd: &str, mut all: Vec<PathBuf>) -> i32 {
     let first = all.remove(0);
-    if first != shell.cwd() && !crate::builtins::change_directory(shell, cmd, &first) {
+    if first != shell.pwd() && !crate::builtins::change_directory(shell, cmd, &first) {
         return 1;
     }
     shell.dir_stack = all;

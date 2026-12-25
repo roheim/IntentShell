@@ -41,7 +41,15 @@ pub fn eval_script(shell: &mut Shell, input: &str) -> i32 {
     };
 
     let mut status = shell.last_status;
-    for stmt in &script.statements {
+    // `set -v` prints the lines up to here.
+    let mut shown = 0;
+    for (i, stmt) in script.statements.iter().enumerate() {
+        let next = script.statements.get(i + 1).map(|s| s.start);
+        let end = lines_end(input, stmt.start, next);
+        if shell.options.verbose && !shell.in_trap && !shell.in_hook && end > shown {
+            errln!("{}", input[shown..end].trim_end_matches('\n'));
+        }
+        shown = shown.max(end);
         status = exec_statement(shell, stmt);
         shell.last_status = status;
         run_pending_traps(shell);
@@ -52,6 +60,30 @@ pub fn eval_script(shell: &mut Shell, input: &str) -> i32 {
         }
     }
     status
+}
+
+/// Where the lines of the statement at `start` end, when the next one begins
+/// at `next`. Blank lines and comments in between belong to the next one.
+fn lines_end(input: &str, start: usize, next: Option<usize>) -> usize {
+    let Some(next) = next else {
+        return input.len();
+    };
+    let mut end = input[..next].rfind('\n').map_or(0, |i| i + 1);
+    if end <= start {
+        // Both are on one line, which is shown with the first.
+        return input[next..]
+            .find('\n')
+            .map_or(input.len(), |i| next + i + 1);
+    }
+    while let Some(before) = input[..end].strip_suffix('\n') {
+        let line = before.rfind('\n').map_or(0, |i| i + 1);
+        let text = before[line..].trim_start();
+        if line <= start || !(text.is_empty() || text.starts_with('#')) {
+            break;
+        }
+        end = line;
+    }
+    end
 }
 
 pub fn capture_command_output(shell: &mut Shell, input: &str) -> String {
@@ -77,6 +109,7 @@ pub fn capture_command(shell: &mut Shell, input: &str) -> (String, i32) {
     (shell.unchecked, shell.try_depth) = (0, 0);
     let status = crate::subshell::isolated(shell, |shell| {
         shell.errexit = false;
+        shell.options.verbose = false;
         contained(shell, |sh| eval_script(sh, input))
     });
     (shell.unchecked, shell.try_depth) = outer;
@@ -237,10 +270,16 @@ fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
             }
             status
         }
-        StmtKind::FnDef { name, params, body } => {
+        StmtKind::FnDef {
+            name,
+            params,
+            body,
+            source,
+        } => {
             shell.functions.insert(
                 name.clone(),
                 crate::shell::FunctionDef {
+                    source: source.clone(),
                     params: params.clone(),
                     body: body.clone(),
                 },
@@ -481,6 +520,17 @@ fn loop_should_break(shell: &mut Shell) -> bool {
     matches!(shell.loop_signal.take(), Some(LoopSignal::Break))
 }
 
+/// Run a builtin, which fails if it writes to an output closed with `>&-`.
+fn checked_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
+    ioctx::wrote_to_closed();
+    let status = run_builtin(shell, name, args);
+    if ioctx::wrote_to_closed() {
+        errln!("intentshell: {name}: standard output is closed");
+        return if status == 0 { 1 } else { status };
+    }
+    status
+}
+
 /// Run the traps of signals that have arrived.
 pub fn run_pending_traps(shell: &mut Shell) {
     while let Some((name, number)) = sys::take_signal() {
@@ -502,6 +552,13 @@ fn run_event_trap(shell: &mut Shell, event: &str, reaches: bool) {
         let subst = shell.subst_status.take();
         run_trap(shell, &command);
         shell.subst_status = subst;
+    }
+}
+
+/// The `RETURN` trap, when a function or a `source` ends.
+pub(crate) fn run_return_trap(shell: &mut Shell) {
+    if !shell.unwinding() {
+        run_event_trap(shell, "RETURN", true);
     }
 }
 
@@ -1118,10 +1175,10 @@ fn run_command(
             "read" | "eval" | "source" | "." | "mapfile" | "readarray" | "let"
         ) {
             with_assigns(shell, assigns, |shell| {
-                with_redirects(redirs, || run_builtin(shell, bin, &args[1..]))
+                with_redirects(redirs, || checked_builtin(shell, bin, &args[1..]))
             })
         } else {
-            with_redirects(redirs, || run_builtin(shell, bin, &args[1..]))
+            with_redirects(redirs, || checked_builtin(shell, bin, &args[1..]))
         };
         // It tried to change a readonly variable.
         return if expansion_failed(shell) { 1 } else { status };
@@ -1300,9 +1357,20 @@ fn call_function(
         shell.refs.remove(&k);
         shell.vars.insert(k, v);
     }
+    // The trap around it is for the function around it, unless `set -T`.
+    let outer_trap = match shell.options.functrace {
+        true => None,
+        false => shell.traps.remove("RETURN"),
+    };
     shell.function_depth += 1;
     let mut status = exec_block(shell, &fdef.body);
+    let returned = shell.return_signal.take();
+    run_return_trap(shell);
+    shell.return_signal = returned;
     shell.function_depth -= 1;
+    if let Some(command) = outer_trap {
+        shell.traps.entry("RETURN".into()).or_insert(command);
+    }
     shell.getopts = saved_getopts;
     shell.loop_signal = None;
     if let Some(ret) = shell.return_signal.take() {
@@ -1557,7 +1625,7 @@ type Redir = (RedirectKind, String);
 fn expand_redirects(shell: &mut Shell, redirects: &[Redirect]) -> Vec<Redir> {
     redirects
         .iter()
-        .map(|r| {
+        .filter_map(|r| {
             let mut target = expand_word_single(shell, &r.target);
             if r.kind == RedirectKind::HereString {
                 target.push('\n');
@@ -1571,9 +1639,44 @@ fn expand_redirects(shell: &mut Shell, redirects: &[Redirect]) -> Vec<Redir> {
                 errln!("intentshell: {target}: cannot overwrite existing file (set -C)");
                 shell.expand_failed = true;
             }
-            (r.kind, target)
+            if let (Some(name), false) = (&r.var, shell.expand_failed) {
+                if let Err(e) = open_named(shell, name, r.kind, target) {
+                    errln!("{} {e}", paint("intentshell:", RED));
+                    shell.expand_failed = true;
+                }
+                return None;
+            }
+            Some((r.kind, target))
         })
         .collect()
+}
+
+/// `{name}>file`: open it as a free descriptor that stays open, as after
+/// `exec`, and put its number into `name`. `{name}>&-` closes that again.
+fn open_named(
+    shell: &mut Shell,
+    name: &str,
+    kind: RedirectKind,
+    target: String,
+) -> Result<(), String> {
+    let RedirectKind::Fd(_, op) = kind else {
+        return Ok(());
+    };
+    let closes = op == FdOp::Dup && target.trim_start_matches('&') == "-";
+    let fd = if closes {
+        let value = shell.get_var(name).unwrap_or_default();
+        let bad = |_| format!("{name}: '{value}' is not a descriptor");
+        value.parse::<u32>().map_err(bad)?
+    } else {
+        (10..100)
+            .find(|fd| matches!(ioctx::stream(*fd), Ok(None)))
+            .ok_or("no descriptor is free")?
+    };
+    enter_redirects(&[(RedirectKind::Fd(fd, op), target)])?.keep();
+    if !closes {
+        shell.set_var(name, &fd.to_string());
+    }
+    Ok(())
 }
 
 /// The files that take part in automatic snapshots.
@@ -1677,11 +1780,16 @@ fn enter_redirects(redirs: &[Redir]) -> Result<Scope, String> {
     }
     let (mut out, mut err, mut stdin, mut extra) = (None, None, None, Vec::new());
     for (fd, stream) in streams {
-        // A closed standard stream leads nowhere.
+        // A closed standard stream leads nowhere for the shell itself, and is
+        // closed for programs.
+        let closed = stream.is_none() && fd < 3;
         let stream = match stream {
             None if fd < 3 => Some(Stream::File(sys::null_file().map_err(text)?)),
             stream => stream,
         };
+        if closed {
+            extra.push((fd, Extra::Closed));
+        }
         match (fd, stream) {
             (0, Some(Stream::File(f))) => stdin = Some(Source::File(f)),
             (0, Some(Stream::Stdin)) => stdin = Some(Source::Real),

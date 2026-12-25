@@ -169,6 +169,7 @@ fn correct_scripts_pass() {
         "a=(x 'y z'); a[1]=q; a+=(w); for i in \"${a[@]}\" do echo \"$i\" end; echo ${#a[@]} ${!a[@]}",
         "declare -A m=([one]=1); m[two words]=2; k=one; echo ${m[$k]} \"${m[two words]}\"; ((m[one]++))",
         "fn f(name) local -n r=$name; r=(1 2) end; f x; echo ${x[0]}",
+        "exec {log}> f; echo x >&$log; echo ${log-none} ${!lo*}; set -vmP; trap 'echo x' RETURN",
         "set -aE; set -o allexport; set -o",
         "for ((i = 0; i < 3; i++)) do ((i == 1)) && echo $i $LINENO end",
         "x=v1; [[ $x =~ ^v([0-9])$ ]] && echo ${BASH_REMATCH[1]} $((x > 1.5))",

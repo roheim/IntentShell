@@ -30,10 +30,6 @@ would, so check for them when you port a script.
 |---|---|---|
 | `read line` | backslashes are kept, as with `read -r` | |
 | `IFS=:` | only `read` and `"$*"` use it; `$var` is not split | `read -a`, or the [string operators](language/expansion.md#string-operators) |
-| `cd`, `pwd` | always use the real path of a directory, as with `-P` | |
-| `cmd <&-`, `>&-` | connects the stream to nothing instead of closing it | |
-| `declare -f` | prints only the names of functions | |
-| `${NAME@Q}` | always writes single quotes | |
 
 ## Not supported
 
@@ -42,11 +38,8 @@ These produce an error or "command not found", or are treated as plain text.
 
 - parameter expansion other than the listed
   [string operators](language/expansion.md#string-operators), such as
-  `${!PREFIX*}`
-- in a regular expression after `=~`: back-references (`\1`) and `\w`, `\d`, `\b`
-- redirections that choose a descriptor themselves (`{fd}>file`)
-- `set` options that `set -o` does not list, such as `-m` and `-v`
-- `trap` for `RETURN`
+  `${NAME@A}`
+- `set` options that `set -o` does not list, such as `-h` and `-k`
 - reading `/etc/profile` or `~/.profile` (see [Configuration](configuration.md))
 
 ## Job control and platforms

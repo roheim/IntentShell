@@ -70,10 +70,20 @@ returns to the previous directory and prints it.
 A leading
 .B ~
 is expanded.
+A directory reached through a symbolic link keeps the name of the link, and
+.B ..
+leads back out of it;
+.B \-P
+uses the real path instead.
+Directories in
+.B $CDPATH
+are searched too.
 Returns 1 on failure.
 .TP
-.B pwd
-Print the working directory.
+.BR pwd " [" \-L " | " \-P ]
+Print the working directory, with
+.B \-P
+as its real path.
 .TP
 .BR export " [" \fINAME\fR [= \fIvalue\fR "] ...]"
 Mark variables for export to child processes, optionally assigning them.
@@ -118,6 +128,13 @@ traps.
 .B "set \-o"
 lists all options.
 .TP
+.BR "set \-v" ", " "set \-P" ", " "set \-m"
+Print the lines of a script as they are read, use real paths in
+.B cd
+and
+.BR pwd ,
+and turn job control on in a script that runs in a terminal (not on Windows).
+.TP
 .BR "set \-\-" " [\fIarg\fR ...]"
 Replace the positional parameters.
 .TP
@@ -155,7 +172,8 @@ Remove aliases.
 .BR type " " \fINAME\fR " ..."
 .TQ
 .BR which " " \fINAME\fR " ..."
-Say what each name would run: an alias, a shell function, a builtin, or the
+Say what each name would run: an alias, a shell function (with its definition),
+a builtin, or the
 path of a program.
 Returns 1 if any name is not found.
 .TP
@@ -212,7 +230,9 @@ keeps the variable afterwards.
 .B \-p
 shows variables and
 .B \-f
-the names of functions.
+functions, or with
+.B \-F
+only their names.
 .TP
 .BR let " \fIEXPRESSION\fR..."
 Calculate; returns 1 when the last result is 0.
@@ -291,9 +311,13 @@ a signal
 .RB ( "trap \-l"
 lists them),
 .B ERR
-for a command that fails, or
+for a command that fails,
 .B DEBUG
-before every command.
+before every command, or
+.B RETURN
+at the end of
+.B source
+or of the function that set the trap.
 A
 .I COMMAND
 of

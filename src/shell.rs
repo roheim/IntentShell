@@ -10,6 +10,8 @@ use crate::snapshot::SnapshotStore;
 
 #[derive(Debug, Clone)]
 pub struct FunctionDef {
+    /// The definition as it was written, for `declare -f`.
+    pub source: String,
     pub params: Vec<String>,
     pub body: Vec<Statement>,
 }
@@ -90,6 +92,12 @@ pub struct Options {
     pub errtrace: bool,
     /// `set -T`: the same for the DEBUG trap.
     pub functrace: bool,
+    /// `set -m`: programs get process groups of their own and the terminal.
+    pub monitor: bool,
+    /// `set -P`: `cd` and `pwd` use the real path of a directory.
+    pub physical: bool,
+    /// `set -v`: print the lines of a script as they are read.
+    pub verbose: bool,
 }
 
 pub struct Shell {
@@ -196,6 +204,8 @@ pub struct Shell {
     pub intentshell_home: PathBuf,
     pub last_command: String,
     pub prev_dir: Option<PathBuf>,
+    /// The path by which `cd` reached the current directory.
+    pub logical_dir: Option<PathBuf>,
     pub script_name: String,
     /// Startup files considered by the last `load_rc` (shown by the `rc` builtin).
     pub rc_report: Vec<crate::rc::RcEntry>,
@@ -220,6 +230,22 @@ pub struct Shell {
     /// When set, every custom hook event that fires is also appended here as
     /// `EVENT<TAB>ARG...` (used by native modules that forward events to their parent shell).
     pub event_sink: Option<std::path::PathBuf>,
+}
+
+/// The current directory by the name `logical`, or else that of `PWD` in the
+/// environment, if that is still where the shell is.
+pub fn current_directory(logical: Option<PathBuf>) -> PathBuf {
+    let real = env::current_dir().unwrap_or_else(|_| crate::sys::root_dir());
+    let inherited = || env::var_os("PWD").filter(|_| cfg!(unix)).map(PathBuf::from);
+    match logical.or_else(inherited) {
+        Some(dir)
+            if dir.is_absolute()
+                && (dir == real || dir.canonicalize().ok() == real.canonicalize().ok()) =>
+        {
+            dir
+        }
+        _ => real,
+    }
 }
 
 /// `list[key]` in its two parts. The key is settled: a name, or a number.
@@ -302,6 +328,7 @@ impl Shell {
             intentshell_home,
             last_command: String::new(),
             prev_dir: None,
+            logical_dir: None,
             script_name: "intentshell".to_string(),
             rc_report: Vec::new(),
             hooks: HashMap::new(),
@@ -347,8 +374,14 @@ impl Shell {
         env::current_dir().unwrap_or_else(|_| crate::sys::root_dir())
     }
 
+    /// The current directory for `$PWD`: by the name of the symbolic links
+    /// that led to it.
+    pub fn pwd(&self) -> PathBuf {
+        current_directory(self.logical_dir.clone())
+    }
+
     pub fn cwd_display(&self) -> String {
-        let cwd = self.cwd();
+        let cwd = self.pwd();
         if let Some(home_path) = crate::sys::home_dir() {
             if let Ok(rel) = cwd.strip_prefix(&home_path) {
                 if rel.as_os_str().is_empty() {
@@ -370,7 +403,7 @@ impl Shell {
             "*" => Some(self.positional_args.join(&self.separator())),
             "0" => Some(self.script_name.clone()),
             "!" => self.last_background.map(|pid| pid.to_string()),
-            "PWD" => Some(self.cwd().to_string_lossy().to_string()),
+            "PWD" => Some(self.pwd().to_string_lossy().to_string()),
             _ => {
                 if let Some((list, key)) = split_item(name) {
                     return self.get_item(list, key);
@@ -412,6 +445,9 @@ impl Shell {
                     (self.options.noclobber, 'C'),
                     (self.options.errtrace, 'E'),
                     (self.options.functrace, 'T'),
+                    (self.options.monitor, 'm'),
+                    (self.options.physical, 'P'),
+                    (self.options.verbose, 'v'),
                 ];
                 Some(flags.iter().filter(|f| f.0).map(|f| f.1).collect())
             }
@@ -424,7 +460,18 @@ impl Shell {
         }
     }
 
-    /// The items of a list variable, or of `$@`.
+    /// The variables whose names start with `prefix`, in order.
+    pub fn names_with(&self, prefix: &str) -> Vec<String> {
+        let mut names: Vec<String> = env::vars_os()
+            .filter_map(|(name, _)| name.into_string().ok())
+            .chain(self.vars.keys().cloned())
+            .filter(|name| name.starts_with(prefix) && crate::parser::is_valid_ident(name))
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
     /// What `"$*"` puts between the arguments.
     pub fn separator(&self) -> String {
         match self.vars.get("IFS") {

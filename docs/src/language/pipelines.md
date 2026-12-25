@@ -87,6 +87,7 @@ single program can run in the background, and the rest runs in the foreground.
 | `N> file`, `N< file`, `N>> file`, ... | the same for descriptor `N`, from 0 to 99 |
 | `N>&M`, `N<&M` | make descriptor `N` the same as `M` |
 | `N>&-`, `N<&-` | close descriptor `N` |
+| `{name}> file` | open `file` as a free descriptor from 10 on and put its number into the variable `name`; also before the other operators. It stays open until `exec {name}>&-` |
 Redirections work on builtins, functions, aliases and blocks as well as
 programs. For a block they follow the closing word:
 
@@ -115,9 +116,18 @@ while read -u 4 host do ssh $host uptime end 4< hosts.txt
 ```
 
 The second example leaves standard input to `ssh`. Descriptors that the shell
-was started with can be used as well. Closing 0, 1 or 2 connects them to
-nothing instead. On Windows programs do not get the descriptors from 3 on; the
-shell's own commands do.
+was started with can be used as well. On Windows programs do not get the
+descriptors from 3 on (the shell's own commands do), and closing 0, 1 or 2
+connects them to nothing instead.
+
+`{name}>` lets the shell choose a number that is free, so that functions do not
+get in each other's way:
+
+```ish
+exec {log}>> run.log
+echo "started" >&$log
+exec {log}>&-
+```
 
 ### Here-documents and here-strings
 

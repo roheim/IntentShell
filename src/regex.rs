@@ -1,6 +1,8 @@
 //! Regular expressions for `=~`: the extended ones of POSIX, matched by
 //! backtracking. `.`, `[...]`, `^`, `$`, `( )`, `|`, `*`, `+`, `?` and
-//! `{m,n}`, each of which takes as much as it can.
+//! `{m,n}`, each of which takes as much as it can. Of the additions of GNU there
+//! are `\1` for the text of a group, `\w`, `\s`, `\d` with their opposites in
+//! capitals, `\b`, `\B`, `\<` and `\>`.
 
 /// How many steps a match may take before it is given up.
 const STEPS: usize = 2_000_000;
@@ -14,9 +16,31 @@ enum Node {
     },
     Start,
     End,
+    /// The same text as that group.
+    Again(usize),
+    /// The edge of a word: `\b`, or not one (`\B`), or only a start or an end.
+    Edge(char),
     /// A group with its number and its alternatives.
     Group(usize, Vec<Vec<Node>>),
     Repeat(Box<Node>, usize, Option<usize>),
+}
+
+impl Node {
+    /// Does this part, which stands for one character, match `c`?
+    fn takes(&self, c: char) -> bool {
+        match self {
+            Node::Char(own) => *own == c,
+            Node::Any => true,
+            Node::Class { negated, items } => {
+                let inside = items.iter().any(|item| match item {
+                    Item::Range(a, b) => (*a..=*b).contains(&c),
+                    Item::Named(f) => f(c),
+                });
+                inside != *negated
+            }
+            _ => false,
+        }
+    }
 }
 
 enum Item {
@@ -127,7 +151,7 @@ impl Compiler {
                     }
                     Node::Group(number, inner)
                 }
-                '\\' => Node::Char(self.next().ok_or("a regular expression ends in '\\'")?),
+                '\\' => self.escape()?,
                 '*' | '+' | '?' => return Err(format!("nothing to repeat before '{c}'")),
                 c => Node::Char(c),
             };
@@ -135,6 +159,29 @@ impl Compiler {
             nodes.push(node);
         }
         Ok(nodes)
+    }
+
+    /// What follows a backslash.
+    fn escape(&mut self) -> Result<Node, String> {
+        let c = self.next().ok_or("a regular expression ends in '\\'")?;
+        let class = |f: fn(char) -> bool| Node::Class {
+            negated: c.is_ascii_uppercase(),
+            items: vec![Item::Named(f)],
+        };
+        Ok(match c {
+            'w' | 'W' => class(is_word),
+            's' | 'S' => class(char::is_whitespace),
+            'd' | 'D' => class(|c| c.is_ascii_digit()),
+            'b' | 'B' | '<' | '>' => Node::Edge(c),
+            '1'..='9' => {
+                let number = c as usize - '0' as usize;
+                if number > self.groups {
+                    return Err(format!("there is no group for '\\{c}'"));
+                }
+                Node::Again(number)
+            }
+            c => Node::Char(c),
+        })
     }
 
     fn repeated(&mut self, mut node: Node) -> Result<Node, String> {
@@ -217,6 +264,10 @@ impl Compiler {
     }
 }
 
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
 fn named_class(name: &str) -> Result<fn(char) -> bool, String> {
     Ok(match name {
         "alpha" => |c| c.is_alphabetic(),
@@ -263,16 +314,26 @@ impl Matcher<'_> {
         }
         let here = self.text.get(at).copied();
         match node {
-            Node::Char(c) => here == Some(*c) && rest(self, at + 1),
-            Node::Any => here.is_some() && rest(self, at + 1),
-            Node::Class { negated, items } => {
-                here.is_some_and(|c| {
-                    let inside = items.iter().any(|item| match item {
-                        Item::Range(a, b) => (*a..=*b).contains(&c),
-                        Item::Named(f) => f(c),
-                    });
-                    inside != *negated
-                }) && rest(self, at + 1)
+            Node::Char(_) | Node::Any | Node::Class { .. } => {
+                here.is_some_and(|c| node.takes(c)) && rest(self, at + 1)
+            }
+            Node::Again(number) => match self.spans[*number] {
+                Some((a, b)) => {
+                    let end = at + b - a;
+                    self.text.get(at..end) == Some(&self.text[a..b]) && rest(self, end)
+                }
+                None => false,
+            },
+            Node::Edge(kind) => {
+                let before = at > 0 && is_word(self.text[at - 1]);
+                let after = here.is_some_and(is_word);
+                let fits = match kind {
+                    'b' => before != after,
+                    'B' => before == after,
+                    '<' => !before && after,
+                    _ => before && !after,
+                };
+                fits && rest(self, at)
             }
             Node::Start => at == 0 && rest(self, at),
             Node::End => here.is_none() && rest(self, at),
@@ -296,6 +357,16 @@ impl Matcher<'_> {
         at: usize,
         rest: &mut Rest,
     ) -> bool {
+        // One character at a time needs no recursion.
+        if matches!(node, Node::Char(_) | Node::Any | Node::Class { .. }) {
+            let run = self.text[at..]
+                .iter()
+                .take(most.unwrap_or(usize::MAX))
+                .take_while(|c| node.takes(**c))
+                .count();
+            self.steps += run;
+            return (least..=run).rev().any(|n| rest(self, at + n));
+        }
         // Long runs would use up the stack.
         if at > 4000 {
             self.steps = STEPS + 1;
@@ -335,6 +406,15 @@ mod tests {
         assert!(find("^[[:alpha:]_][^ ]{2,3}$", "_abc").is_some());
         assert!(find("^a{2}$", "aaa").is_none());
         assert!(find("(x*)*y", "xxxxz").is_none());
+        assert!(find("^(a+)-\\1$", "aa-aa").is_some());
+        assert!(find("^(a+)-\\1$", "aa-a").is_none());
+        assert_eq!(find("\\bto\\w+", "into tomb"), Some(vec!["tomb".into()]));
+        assert!(find("^\\d+\\s\\D\\W$", "42 x.").is_some());
+        assert!(find("\\<b.*a\\>", "a ba.").is_some());
+        assert!(find("o\\B", "o").is_none());
+        let long = "x".repeat(50_000);
+        assert!(find("^x*y?$", &long).is_some());
+        assert!(Regex::new("\\1(a)").is_err());
         assert!(Regex::new("a(").is_err());
         assert!(Regex::new("*a").is_err());
     }

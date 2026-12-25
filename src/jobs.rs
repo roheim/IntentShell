@@ -72,10 +72,27 @@ pub fn poll(members: &mut [Member], block: bool) -> State {
     }
 }
 
-/// Does the next program get a process group and the terminal? Only at the
-/// prompt, and not while its output is being collected.
+/// `set -m` and `set +m`. False if the system has no job control.
+pub fn monitor(shell: &mut Shell, on: bool) -> bool {
+    if cfg!(windows) && on {
+        return false;
+    }
+    if !shell.config.interactive && shell.subshell_depth == 0 {
+        if on {
+            sys::start_job_control();
+        } else {
+            sys::stop_job_control();
+        }
+    }
+    shell.options.monitor = on;
+    true
+}
+
+/// Does the next program get a process group and the terminal? At the prompt
+/// and after `set -m`, but not while its output is being collected.
 pub fn controls(shell: &Shell) -> bool {
-    shell.config.interactive
+    shell.options.monitor
+        && (shell.config.interactive || shell.subshell_depth == 0)
         && sys::job_control()
         && !matches!(ioctx::out_dest(), Dest::Buffer(_))
         && !matches!(ioctx::err_dest(), Dest::Buffer(_))
@@ -113,6 +130,10 @@ pub fn foreground(
     if state != State::Stopped {
         if members.last().is_some_and(|m| m.status == Some(130)) {
             sys::mark_interrupted();
+            // Ctrl-C reached only the program, but is meant for a script too.
+            if !shell.config.interactive && !shell.traps.contains_key("INT") {
+                shell.should_exit = Some(130);
+            }
         }
         return Ok(members.iter().map(|m| m.status.unwrap_or(1)).collect());
     }

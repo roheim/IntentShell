@@ -117,6 +117,7 @@ fn main() {
     logging::write(&shell.intentshell_home, "info", "session start");
     intentshell::sys::ignore_sigint_in_shell();
     intentshell::sys::start_job_control();
+    shell.options.monitor = intentshell::sys::job_control();
     print_banner(&shell);
 
     let mut buffer = String::new();

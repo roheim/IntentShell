@@ -27,7 +27,7 @@ environment.
 | `$SECONDS` | seconds since the shell started |
 | `$UID`, `$PPID` | the user's and the parent process's ID (not on Windows) |
 | `$#` | number of positional parameters |
-| `$-` | the letters of the options in effect: `e`, `i`, `u`, `x` |
+| `$-` | the letters of the options in effect: `e`, `i`, `u`, `x` and so on |
 | `$@` | all positional parameters, each as its own word, quoted or not; none at all when there are none |
 | `$*` | all positional parameters as one word, joined by the first character of `$IFS` or by spaces |
 | `$LINENO` | the line of the script that is running |
@@ -52,12 +52,14 @@ environment.
 | `${NAME:=text}` | the same, and the variable is set to `text` |
 | `${NAME:+text}` | `text` if the variable is set and not empty, otherwise nothing |
 | `${NAME:?message}` | the value; if it is unset or empty, print `message` and end the script |
+| `${NAME-text}`, `${NAME=text}`, `${NAME+text}`, `${NAME?message}` | the same four, but a variable that is set and empty counts as set |
 | `${NAME:offset}`, `${NAME:offset:length}` | part of the value (items of a list), counting from 0; negative numbers count from the end, written `${NAME: -3}` |
 | `${NAME^^}`, `${NAME,,}` | the value in upper or lower case |
 | `${NAME^}`, `${NAME,}` | the same for the first character only |
 | `${NAME^^pattern}`, `${NAME,,pattern}` | the same for the characters that match the pattern |
 | `${!NAME}` | the value of the variable whose name is in `NAME` |
-| `${NAME@Q}` | the value in quotes, so that the shell reads it back unchanged |
+| `${!PREFIX*}`, `${!PREFIX@}` | the names of all variables that start with `PREFIX` |
+| `${NAME@Q}` | the value in quotes, so that the shell reads it back unchanged; `$'...'` if it has line ends or other control characters |
 | `${NAME@U}`, `${NAME@L}`, `${NAME@u}` | upper case, lower case, first character in upper case |
 
 ```ish

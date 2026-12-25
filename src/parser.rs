@@ -528,7 +528,19 @@ impl<'a> Parser<'a> {
                 });
             }
         }
-        Ok(StmtKind::FnDef { name, params, body })
+        let source = self.since(opener);
+        Ok(StmtKind::FnDef {
+            name,
+            params,
+            body,
+            source,
+        })
+    }
+
+    /// The source from the byte offset `start` to the last token read.
+    fn since(&self, start: usize) -> String {
+        let end = self.tokens[self.pos - 1].end;
+        self.source.get(start..end).unwrap_or("").to_string()
     }
 
     /// Is the parser at `name ()`?
@@ -603,10 +615,12 @@ impl<'a> Parser<'a> {
                 start,
             }]
         };
+        let source = self.since(start);
         Ok(StmtKind::FnDef {
             name,
             params: Vec::new(),
             body,
+            source,
         })
     }
 
@@ -1040,6 +1054,37 @@ impl<'a> Parser<'a> {
                 inner.kind = RedirectKind::Fd(fd, FdOp::Here);
                 return Ok(Some(inner));
             }
+            Some(Token::FdName(name)) => {
+                let name = name.clone();
+                self.pos += 1;
+                let at = self.offset();
+                let Some(mut inner) = self.parse_redirect()? else {
+                    return Err(ParseError {
+                        message: "expected a redirection".to_string(),
+                        at,
+                    });
+                };
+                if inner.kind == RedirectKind::HereString {
+                    inner.target.parts.push(WordPart::SingleQuoted("\n".into()));
+                }
+                let op = match inner.kind {
+                    RedirectKind::Stdin => FdOp::Read,
+                    RedirectKind::StdoutTrunc => FdOp::Write,
+                    RedirectKind::StdoutAppend => FdOp::Append,
+                    RedirectKind::StdoutToErr => FdOp::Dup,
+                    RedirectKind::HereDoc | RedirectKind::HereString => FdOp::Here,
+                    RedirectKind::Fd(_, op) => op,
+                    _ => {
+                        return Err(ParseError {
+                            message: "a descriptor number goes after >&".to_string(),
+                            at,
+                        })
+                    }
+                };
+                inner.kind = RedirectKind::Fd(10, op);
+                inner.var = Some(name);
+                return Ok(Some(inner));
+            }
             Some(Token::Fd(fd, op)) => RedirectKind::Fd(*fd, *op),
             Some(Token::HereDoc(body)) => {
                 let target = body.clone();
@@ -1047,6 +1092,7 @@ impl<'a> Parser<'a> {
                 return Ok(Some(Redirect {
                     kind: RedirectKind::HereDoc,
                     target,
+                    var: None,
                 }));
             }
             _ => return Ok(None),
@@ -1065,7 +1111,11 @@ impl<'a> Parser<'a> {
                 }
             },
         };
-        Ok(Some(Redirect { kind, target }))
+        Ok(Some(Redirect {
+            kind,
+            target,
+            var: None,
+        }))
     }
 
     /// In `where COLUMN > VALUE [and COLUMN < VALUE]...` the angle brackets

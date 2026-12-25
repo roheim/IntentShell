@@ -166,9 +166,9 @@ pub const SIGNALS: &[&str] = &[
     "TTOU", "WINCH",
 ];
 
-/// Its other events: the end of the shell, a command that failed, and before
-/// every command.
-const EVENTS: &[&str] = &["EXIT", "ERR", "DEBUG"];
+/// Its other events: the end of the shell, a command that failed, before every
+/// command, and the end of a function or of `source`.
+const EVENTS: &[&str] = &["EXIT", "ERR", "DEBUG", "RETURN"];
 
 /// Every event that `trap` knows, by name.
 fn trap_events() -> impl Iterator<Item = &'static str> {
