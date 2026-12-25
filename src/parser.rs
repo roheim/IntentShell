@@ -40,6 +40,7 @@ pub fn parse_script_to(input: &str) -> Result<(Script, usize), ParseError> {
                 statements: vec![Statement {
                     kind: StmtKind::Intent(rest.trim().to_string()),
                     background: false,
+                    source: String::new(),
                     start: input.len() - trimmed.len(),
                 }],
             };
@@ -233,6 +234,7 @@ impl<'a> Parser<'a> {
                 None => StmtKind::List(list),
             }
         };
+        let source = self.since(start);
         let background = if matches!(self.peek(), Some(Token::Amp)) {
             self.pos += 1;
             true
@@ -242,6 +244,7 @@ impl<'a> Parser<'a> {
         Ok(Statement {
             kind,
             background,
+            source: if background { source } else { String::new() },
             start,
         })
     }
@@ -581,6 +584,7 @@ impl<'a> Parser<'a> {
             vec![Statement {
                 kind,
                 background: false,
+                source: String::new(),
                 start: at,
             }]
         } else {
@@ -612,6 +616,7 @@ impl<'a> Parser<'a> {
                     rest: Vec::new(),
                 }),
                 background: false,
+                source: String::new(),
                 start,
             }]
         };

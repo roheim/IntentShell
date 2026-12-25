@@ -143,7 +143,7 @@ pub struct Shell {
     /// `set -f`: patterns are not matched with file names.
     pub noglob: bool,
     /// `$$`, which a copy of the shell in the background keeps.
-    pid: u32,
+    pub pid: u32,
     /// The other options of `set`.
     pub options: Options,
     /// Letters of `declare -i`, `-l` and `-u` by variable name.

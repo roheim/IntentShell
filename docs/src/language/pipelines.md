@@ -67,9 +67,14 @@ background job that reads from the terminal is stopped until `fg` gives it the
 terminal. Leaving the shell with stopped jobs takes a second `exit`. In
 scripts a background job reads nothing from the terminal.
 
-`Ctrl+Z` does nothing for the programs of `$(...)` and of a pipeline that has a
-builtin, function or block in it. On Windows there is no job control, only a
-single program can run in the background, and the rest runs in the foreground.
+In a pipeline, `Ctrl+Z` stops programs that follow builtins such as `history`
+or `files`, as in `history | less`. It does nothing for the programs of
+`$(...)`, and of a pipeline with a function, a block or a builtin such as
+`read` in it, because the shell itself is busy there.
+
+On Windows there is no job control: `Ctrl+Z` does nothing. A builtin, function,
+list or block in the background runs in a new `ish` that is given the
+variables, functions, aliases and options.
 
 ## Redirection
 

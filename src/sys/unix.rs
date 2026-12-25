@@ -213,6 +213,14 @@ pub fn stop_job_control() {
     }
 }
 
+/// Can the shell make a copy of itself?
+pub const CAN_FORK: bool = true;
+
+/// Wait until a program has ended.
+pub fn wait_for(child: &mut Child) -> io::Result<ExitStatus> {
+    child.wait()
+}
+
 pub fn job_control() -> bool {
     TERMINAL.load(Ordering::Relaxed) >= 0
 }

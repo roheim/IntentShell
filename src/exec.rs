@@ -515,6 +515,20 @@ fn exec_subshell(shell: &mut Shell, body: &[Statement]) -> i32 {
     status
 }
 
+/// Run `input` as `( )` does, without its status counting for anything.
+pub(crate) fn run_contained(shell: &mut Shell, input: &str) -> i32 {
+    let outer = (shell.unchecked, shell.try_depth);
+    let failed = std::mem::take(&mut shell.expand_failed);
+    (shell.unchecked, shell.try_depth) = (0, 0);
+    let status = crate::subshell::isolated(shell, |shell| {
+        shell.errexit = false;
+        contained(shell, |sh| eval_script(sh, input))
+    });
+    (shell.unchecked, shell.try_depth) = outer;
+    shell.expand_failed = failed;
+    status
+}
+
 /// Consumes a pending `break`/`continue`; returns true if the loop must stop.
 fn loop_should_break(shell: &mut Shell) -> bool {
     matches!(shell.loop_signal.take(), Some(LoopSignal::Break))
@@ -1686,7 +1700,11 @@ fn written_files(redirs: &[Redir]) -> Vec<String> {
         .filter(|(kind, _)| kind.overwrites() || kind.appends())
         .map(|(_, target)| target.clone())
         // A pipe of `>(command)` is not a file to save.
-        .filter(|target| !target.starts_with("/dev/fd/") && target != "/dev/null")
+        .filter(|target| {
+            !target.starts_with("/dev/fd/")
+                && !crate::procsub::is_stored(target)
+                && target != "/dev/null"
+        })
         .collect()
 }
 
@@ -1928,7 +1946,7 @@ fn finish_running(mut run: Running) -> i32 {
             ioctx::write_buffer(index, &bytes);
         }
     }
-    match run.child.wait() {
+    match sys::wait_for(&mut run.child) {
         Ok(st) => sys::exit_status_code(st),
         Err(_) => 1,
     }
@@ -2016,12 +2034,23 @@ fn exec_background(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
         }
     });
     if let Some(child) = started {
-        let pid = child.id();
-        shell.last_background = Some(pid);
-        let id = jobs::add(shell, vec![Member::new(child)], &cmd.raw, false);
-        outln!("[{id}] {pid}  {}", cmd.raw);
+        register_job(shell, child, &cmd.raw);
     }
     status
+}
+
+/// Put a program that was started in the background into the job table.
+fn register_job(shell: &mut Shell, child: std::process::Child, command: &str) {
+    let pid = child.id();
+    shell.last_background = Some(pid);
+    let id = jobs::add(shell, vec![Member::new(child)], command, false);
+    outln!("[{id}] {pid}  {command}");
+}
+
+/// Run `command` in the background by a new `ish` with the state of this one.
+pub fn start_copy(shell: &mut Shell, command: &str) -> io::Result<std::process::Child> {
+    let args = crate::copy::prepare(shell, command)?;
+    spawn_external(&args, &[], &[], sys::Place::Background).map(|run| run.child)
 }
 
 /// `... &`. A single program is started as it is; a builtin, function,
@@ -2038,10 +2067,7 @@ fn run_in_background(shell: &mut Shell, stmt: &Statement) -> i32 {
             let shells_own = name
                 .as_deref()
                 .is_some_and(|n| shell.functions.contains_key(n) || shell.aliases.contains_key(n));
-            // Windows cannot copy the shell, so builtins there are looked up
-            // as programs.
-            let in_shell =
-                shells_own || (!cfg!(windows) && name.as_deref().map_or(true, is_builtin));
+            let in_shell = shells_own || name.as_deref().map_or(true, is_builtin);
             if !in_shell {
                 return exec_background(shell, cmd);
             }
@@ -2052,12 +2078,27 @@ fn run_in_background(shell: &mut Shell, stmt: &Statement) -> i32 {
             .collect();
         raw = parts.join(" … ");
     }
+    // As it was written, if that is one line.
+    if !stmt.source.is_empty() && !stmt.source.contains('\n') {
+        raw = stmt.source.clone();
+    }
     if raw.is_empty() {
         raw = "(block)".to_string();
     }
     let collected = matches!(ioctx::out_dest(), Dest::Buffer(_));
-    if cfg!(windows) || collected {
+    // The text of a here-document is not part of the source.
+    let complete = parse_script(&stmt.source).is_ok();
+    if collected || (!sys::CAN_FORK && !complete) {
         return exec_kind(shell, &stmt.kind);
+    }
+    if !sys::CAN_FORK {
+        return match start_copy(shell, &stmt.source) {
+            Ok(child) => {
+                register_job(shell, child, &raw);
+                0
+            }
+            Err(e) => cannot_start(&raw, &e),
+        };
     }
     match jobs::fork(shell, &raw, |shell| exec_kind(shell, &stmt.kind)) {
         Ok(_) => 0,
@@ -2105,6 +2146,20 @@ enum Work<'a> {
 impl Stage<'_> {
     fn is_external(&self) -> bool {
         matches!(self.work, Work::External { .. })
+    }
+
+    /// Is this a builtin that needs nothing from the terminal and does not run
+    /// other commands?
+    fn ends_soon(&self, shell: &Shell) -> bool {
+        const QUIET: &[&str] = &[
+            "alias", "declare", "dirs", "disk", "echo", "export", "files", "hash", "help",
+            "history", "info", "jobs", "printf", "procs", "pwd", "set", "snap", "sort-by", "trap",
+            "tx", "type", "typeset", "where", "which",
+        ];
+        matches!(&self.work, Work::Internal { args, .. }
+            if QUIET.contains(&args[0].as_str())
+                && alias_text(shell, &args[0]).is_none()
+                && !shell.functions.contains_key(&args[0]))
     }
 
     /// Does this stage read a table from the stage before it?
@@ -2218,10 +2273,33 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[Command]) -> i32 {
         .map(|(i, c)| prepare_stage(shell, c, i == 0))
         .collect();
     let total = stages.len();
-    let mut stdins: Vec<Option<File>> = (0..total).map(|_| None).collect();
+    let mut stdins: Vec<Option<Source>> = (0..total).map(|_| None).collect();
     let mut stdouts: Vec<Option<File>> = (0..total).map(|_| None).collect();
+    let mut statuses = vec![0; total];
+    // `history | less`: builtins that come first and end soon are run before
+    // the programs start, which then are a job like any other.
+    let lead = match stages.iter().position(Stage::is_external) {
+        Some(n)
+            if jobs::controls(shell)
+                && stages[n..].iter().all(Stage::is_external)
+                && stages[..n].iter().all(|s| s.ends_soon(shell)) =>
+        {
+            n
+        }
+        _ => 0,
+    };
+    for i in 0..lead {
+        let to_filter = stages[i + 1].is_table_filter(shell);
+        let scope = Scope::push(
+            Some(Sink::Stage(Handover::new(to_filter))),
+            None,
+            stdins[i].take(),
+        );
+        statuses[i] = contained(shell, |sh| run_internal_stage(sh, &stages[i]));
+        stdins[i + 1] = scope.finish_stage().into_source().ok();
+    }
     let mut internal_before = false;
-    for i in 0..total - 1 {
+    for i in lead..total - 1 {
         internal_before |= !stages[i].is_external();
         if !stages[i].is_external() && !stages[i + 1].is_external() {
             continue;
@@ -2234,7 +2312,7 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[Command]) -> i32 {
         });
         match pipe {
             Ok((r, w)) => {
-                stdins[i + 1] = Some(r);
+                stdins[i + 1] = Some(Source::File(r));
                 stdouts[i] = Some(w);
             }
             Err(e) => {
@@ -2245,10 +2323,9 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[Command]) -> i32 {
     }
 
     // Programs only: they make one job, led by the first.
-    let control = jobs::controls(shell) && stages.iter().all(Stage::is_external);
+    let control = jobs::controls(shell) && stages[lead..].iter().all(Stage::is_external);
     let mut leader = None;
     let mut running: Vec<(usize, Running)> = Vec::new();
-    let mut statuses = vec![0; total];
     for (i, stage) in stages.iter().enumerate() {
         let Work::External {
             args,
@@ -2267,11 +2344,7 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[Command]) -> i32 {
             statuses[i] = 1;
             continue;
         }
-        let scope = Scope::push(
-            stdouts[i].take().map(Sink::Pipe),
-            None,
-            stdins[i].take().map(Source::File),
-        );
+        let scope = Scope::push(stdouts[i].take().map(Sink::Pipe), None, stdins[i].take());
         let mut started = None;
         statuses[i] = with_redirects(&stage.redirs, || {
             let place = if control {
@@ -2297,11 +2370,11 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[Command]) -> i32 {
 
     // Output of the previous internal stage.
     let mut handed: Option<Source> = None;
-    for (i, stage) in stages.iter().enumerate() {
+    for (i, stage) in stages.iter().enumerate().skip(lead) {
         if stage.is_external() {
             continue;
         }
-        let stdin = stdins[i].take().map(Source::File).or(handed.take());
+        let stdin = stdins[i].take().or(handed.take());
         if i + 1 == total {
             let scope = Scope::push(None, None, stdin);
             statuses[i] = run_internal_stage(shell, stage);

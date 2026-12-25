@@ -7,6 +7,8 @@ pub struct Script {
 pub struct Statement {
     pub kind: StmtKind,
     pub background: bool,
+    /// For one in the background, how it was written, without the `&`.
+    pub source: String,
     /// Byte offset in the parsed source.
     pub start: usize,
 }

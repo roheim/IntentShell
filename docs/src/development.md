@@ -67,6 +67,7 @@ history, the snapshot store, hooks and info providers.
 | `rc.rs` | startup files and enabled modules |
 | `editor.rs`, `highlight.rs`, `complete.rs`, `history.rs`, `theme.rs`, `ansi.rs` | REPL UI |
 | `ioctx.rs` | where builtins write: `outln!`, `errln!`, scoped redirects and capture |
+| `copy.rs` | hands the state of the shell to a new `ish`, for background jobs on Windows |
 | `sys/` | the platform layer (`unix.rs`, `windows.rs`) |
 | `winvocab.rs` | Windows command vocabulary for risk and explain |
 | `tests/intentshell_tests.rs` | the Rust test suite (library API) |

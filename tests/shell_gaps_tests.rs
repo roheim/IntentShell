@@ -1347,3 +1347,108 @@ fn directories_keep_the_name_of_a_link() {
         "/link/sub\nlink/sub\n/link\n/sub\n/link\ndiffers\nno\n/real/sub\nreal\n"
     );
 }
+
+#[test]
+fn background_commands_know_the_state_of_the_shell() {
+    let script = "f() { echo \"f $1 $x ${a[1]} ${m[k y]}\" > out; }; x=\"it's\"; a=(1 '2 3')
+        declare -A m=([k y]=v); set -- p 'q r'
+        f 7 & wait; read l < out; echo $l
+        { echo \"$2\" > out; exit 3; } & wait $!; echo $?; read l < out; echo $l";
+    let out = stdout(script);
+    let lines: Vec<&str> = out.lines().filter(|l| !l.starts_with('[')).collect();
+    assert_eq!(lines, ["f 7 it's 2 3 v", "3", "q r"], "{out}");
+}
+
+#[test]
+fn a_copy_of_the_shell_gets_everything() {
+    let mut shell = intentshell::shell::Shell::new(false);
+    let script = "x=$'two\nlines'; declare -i n=3; declare -A m=([a b]=1); l=(1 \"2 '3\"); declare -n r=x
+        fn f(a) echo \"f $a\" end; alias say='echo said'; set -u; readonly fixed=1; set -- one 'two 2'";
+    assert_eq!(intentshell::exec::eval_script(&mut shell, script), 0);
+    let command = "echo \"$x\"; n=n+1; echo $n ${m[a b]} ${l[1]} ${#l}; f 1; say it; echo $r $2 $#
+        fixed=2; echo no; echo ${unset_one}";
+    let args = intentshell::copy::prepare(&mut shell, command).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ish"))
+        .args(&args[1..])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+    let expected = "two\nlines\n4 1 2 '3 2\nf 1\nsaid it\ntwo\nlines two 2 2\n";
+    assert!(text.starts_with(expected), "{text}");
+    assert!(!out.status.success());
+    // It has removed the file with the state.
+    assert!(!std::path::Path::new(&args[2]).exists());
+}
+
+#[test]
+fn process_substitution_works_everywhere() {
+    let script = "while read l do echo got $l end < <(echo a; echo b)
+        echo hi > >(read x; echo \"x $x\" > out); read l < out; echo $l";
+    assert_eq!(stdout(script), "got a\ngot b\nx hi\n");
+}
+
+#[test]
+fn process_substitution_by_temporary_file() {
+    use intentshell::procsub;
+    let mut shell = intentshell::shell::Shell::new(false);
+    let read = procsub::start_stored(&mut shell, "x=1; echo text", false).unwrap();
+    assert_eq!(std::fs::read_to_string(&read).unwrap(), "text\n");
+    assert!(procsub::is_stored(&read) && !procsub::is_stored("ish-sub-1"));
+    assert_eq!(shell.get_var("x"), None);
+    let result = dir().join("result");
+    let command = format!("read x; echo \"$x!\" > '{}'", result.display());
+    let written = procsub::start_stored(&mut shell, &command, true).unwrap();
+    std::fs::write(&written, "line\n").unwrap();
+    procsub::release(&mut shell, 0);
+    assert_eq!(std::fs::read_to_string(result).unwrap(), "line!\n");
+    assert!(![read, written]
+        .iter()
+        .any(|f| std::path::Path::new(f).exists()));
+}
+
+#[test]
+fn the_shell_counts_its_own_time() {
+    let out = stdout("for ((i = 0; i < 30000; i++)); do :; done; times");
+    let first = out.lines().next().unwrap_or("");
+    assert!(
+        first.starts_with("0m") && first != "0m0.000s 0m0.000s",
+        "{out}"
+    );
+    let (_, err, _) = run("time :");
+    assert!(err.contains("user"), "{err}");
+}
+
+/// Ctrl-Break, because Ctrl-C cannot be sent to a single process.
+#[test]
+#[cfg(windows)]
+fn traps_catch_the_keys_that_end_a_program() {
+    use std::io::Read;
+    use std::os::windows::process::CommandExt;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GenerateConsoleCtrlEvent(event: u32, group: u32) -> i32;
+    }
+    assert!(stdout("trap 'echo x' INT; trap; trap -l").contains("SIGINT"));
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ish"))
+        .args([
+            "--norc",
+            "-c",
+            "trap 'echo caught; exit 7' QUIT; echo ready; while true do : end",
+        ])
+        .stdout(std::process::Stdio::piped())
+        .creation_flags(0x200) // a process group of its own
+        .spawn()
+        .unwrap();
+    let mut out = child.stdout.take().unwrap();
+    let mut ready = [0u8; 5];
+    out.read_exact(&mut ready).unwrap();
+    // SAFETY: a plain call. Without a console there are no such keys.
+    if unsafe { GenerateConsoleCtrlEvent(1, child.id()) } == 0 {
+        child.kill().unwrap();
+        return;
+    }
+    let mut rest = String::new();
+    out.read_to_string(&mut rest).unwrap();
+    assert!(rest.contains("caught"), "{rest}");
+    assert_eq!(child.wait().unwrap().code(), Some(7));
+}
