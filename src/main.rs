@@ -271,6 +271,7 @@ fn parse_rc_flags(args: Vec<String>) -> Result<(RcOptions, Vec<String>), String>
         match args[i].as_str() {
             "--norc" => opts.norc = true,
             "--login" | "-l" => opts.login = true,
+            "--sh" => opts.sh = true,
             "--rcfile" => {
                 i += 1;
                 let Some(f) = args.get(i) else {
@@ -323,6 +324,7 @@ fn print_cli_help() {
     println!("  --norc                    Read no startup files");
     println!("  --rcfile <file>           Use <file> instead of ~/.ishrc");
     println!("  -l, --login               Also read ~/.ish_profile (interactive)");
+    println!("  --sh                      Follow sh: split variables into words (set -o sh)");
     println!("  Inside ish, `rc` shows which files were considered and loaded.");
     println!();
     println!("LOG:");

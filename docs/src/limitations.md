@@ -6,16 +6,19 @@ tell a deliberate design choice from a gap.
 
 ## Deliberate differences
 
+`set -o sh` or `ish --sh` turns on the rules of `sh` for the rows marked with
+\*. See [Running sh scripts](language/sh-mode.md).
+
 | Topic | POSIX `sh` / `bash` | `ish` |
 |---|---|---|
 | Block endings | `fi`, `done`, `esac`, `}` | `end` for `if`, `match`, `for`, `while`, `try` and `fn` (`fi` and `done` are also accepted) |
-| Patterns from variables | `p='*.txt'; [[ $f == $p ]]` matches by the pattern | a variable is always plain text, in `[[`, `case` and `match` |
-| Arrays | `$a` is the first item, and there may be gaps | `$a` is every item, one word each, and a [list](language/expansion.md#lists) has no gaps |
+| Patterns from variables \* | `p='*.txt'; [[ $f == $p ]]` matches by the pattern | a variable is always plain text, in `[[`, `case` and `match` |
+| Arrays \* | `$a` is the first item, and there may be gaps | `$a` is every item, one word each, and a [list](language/expansion.md#lists) has no gaps |
 | Functions | `name() { ... }` | also `fn name(a, b) ... end`, with named parameters |
-| Word splitting | unquoted `$var` splits on whitespace | never; a variable is always one word (`$@` is one per argument, quoted or not, and a list one per item) |
+| Word splitting \* | unquoted `$var` splits on whitespace | never; a variable is always one word (`$@` is one per argument, quoted or not, and a list one per item) |
 | Subshells | a separate process | `( ... )` and `$(...)` run in the shell, which puts its state back afterwards; `$$` is the same inside |
 | Pipelines | each stage in a subshell | builtins, functions and blocks run in the shell itself, so the last stage can set variables |
-| Function variables | global unless declared `local` | every change inside a function is discarded on return, except with `declare -g` |
+| Function variables \* | global unless declared `local` | every change inside a function is discarded on return, except with `declare -g` |
 | `then` / `do` | required | optional |
 | `test` | many options | the ones listed in [Builtin commands](builtins.md#tests-and-io) |
 | Natural language | none | a line that is not a command may be planned as an [intent](intent.md) |
@@ -28,8 +31,8 @@ would, so check for them when you port a script.
 
 | You write | What `ish` does | Instead |
 |---|---|---|
-| `read line` | backslashes are kept, as with `read -r` | |
-| `IFS=:` | only `read` and `"$*"` use it; `$var` is not split | `read -a`, or the [string operators](language/expansion.md#string-operators) |
+| `read line` | backslashes are kept, as with `read -r` | `set -o sh` |
+| `IFS=:` | only `read` and `"$*"` use it; `$var` is not split | `set -o sh`, `read -a`, or the [string operators](language/expansion.md#string-operators) |
 
 ## Not supported
 
@@ -40,7 +43,8 @@ These produce an error or "command not found", or are treated as plain text.
   [string operators](language/expansion.md#string-operators), such as
   `${NAME@A}`
 - `set` options that `set -o` does not list, such as `-h` and `-k`
-- reading `/etc/profile` or `~/.profile` (see [Configuration](configuration.md))
+- reading `/etc/profile` and `~/.profile` at login, unless you
+  [ask for it](language/sh-mode.md#the-profile-files-of-the-system)
 
 ## Job control and platforms
 
@@ -72,5 +76,6 @@ These produce an error or "command not found", or are treated as plain text.
 
 If a script has to run on machines without `ish`, write it for `sh` and give it
 `#!/bin/sh`. Put scripts that use `ish` features in `*.ish` files with
-`#!/usr/bin/env ish`. `ish` can still *run* POSIX tools from its own scripts,
+`#!/usr/bin/env ish`. `ish` can run many of those scripts too, with
+[`ish --sh`](language/sh-mode.md), and POSIX tools from its own scripts,
 so wrapping `sh -c '...'` is an escape hatch for a POSIX snippet.

@@ -40,7 +40,7 @@ The version documented here is **0.8.0**.
 
 IntentShell is not a drop-in replacement for `bash` or `sh`. Its command lines
 look familiar, but blocks end with `end`, functions are declared with `fn`, and
-there is no word splitting. Scripts written for POSIX shells need to keep their
+there is no word splitting (unless you ask for it with [`set -o sh`](language/sh-mode.md)). Scripts written for POSIX shells need to keep their
 own interpreter. [Differences from POSIX sh](limitations.md) lists everything
 that matters.
 

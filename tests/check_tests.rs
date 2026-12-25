@@ -118,7 +118,6 @@ const MISTAKES: &[(&str, usize, usize, &str)] = &[
     ("break", 1, 1, "outside a loop"),
     ("fn f() return no end", 1, 8, "takes a number"),
     ("if true end", 1, 1, "nothing to run"),
-    ("echo a | sort &", 1, 1, "'&' has no effect"),
 ];
 
 #[test]
@@ -154,6 +153,9 @@ fn correct_scripts_pass() {
         "if test a = b || test -n \"$1\" then echo c end",
         "while read line do echo $line end < /etc/hosts",
         "while true do break end",
+        "set -o sh; a='x y'; for i in $a; do echo $i; done; for i in $(echo a b); do echo $i; done",
+        "set -o sh\nn=0; f() { n=$((n+1)); }; f; echo $n; o='-a -b'; sh $o; if [ $o ]; then echo a; fi",
+        "echo a | sort &\n{ echo a; echo b; } & wait",
         "fn f(a, b) echo $a $b $3 end; f 1 2 3",
         "fn f() g end; fn g() echo a end; f",
         "fn f() x=1; g end; fn g() echo $x end; f",

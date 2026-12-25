@@ -110,7 +110,9 @@ pub fn run(shell: &mut Shell, event: &str, args: &[String]) -> usize {
             .join(" ");
         // A failing hook is reported below; it must not end a `try` or script.
         shell.unchecked += 1;
+        let sh = std::mem::replace(&mut shell.options.sh, false);
         let code = crate::exec::eval_script(shell, &line);
+        shell.options.sh = sh;
         shell.unchecked -= 1;
         shell.return_signal = None;
         if code != 0 {

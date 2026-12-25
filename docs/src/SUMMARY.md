@@ -21,6 +21,7 @@
   - [Pipelines, lists and redirection](language/pipelines.md)
   - [Control flow and functions](language/control-flow.md)
   - [Scripts](language/scripts.md)
+  - [Running sh scripts](language/sh-mode.md)
 - [Builtin commands](builtins.md)
 - [Structured tables and JSON](tables.md)
 - [Modules, hooks and system info](modules.md)

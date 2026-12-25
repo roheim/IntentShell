@@ -245,6 +245,7 @@ file called `*`.
 | `?` | one character |
 | `[abc]`, `[a-z]` | one character from a set or range |
 | `[!abc]`, `[^abc]` | one character not in the set |
+| `[[:digit:]]`, `[[:alpha:]_]` | one character of a class: `alnum`, `alpha`, `blank`, `cntrl`, `digit`, `graph`, `lower`, `print`, `punct`, `space`, `upper` or `xdigit` |
 | `**` | zero or more directories, as in `**/*.rs` (to a depth of 12) |
 
 A pattern that ends in `/`, such as `*/`, matches only directories.

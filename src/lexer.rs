@@ -807,7 +807,10 @@ fn lex_list_assignment(
     let value = if items.iter().any(|(key, _)| key.is_some()) {
         WordPart::Pairs(items)
     } else {
-        WordPart::List(items.into_iter().map(|(_, value)| value).collect())
+        WordPart::List {
+            items: items.into_iter().map(|(_, value)| value).collect(),
+            brackets: open == '[',
+        }
     };
     Ok(Some(Word {
         parts: vec![WordPart::Literal(format!("{name}=")), value],

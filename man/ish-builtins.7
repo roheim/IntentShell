@@ -116,6 +116,14 @@ Leave patterns as they are instead of matching file names.
 Make an unset variable an error, print each command before it runs, and fail a
 pipeline when any stage fails.
 .TP
+.B "set \-o sh"
+Follow the rules of
+.BR sh (1)
+for word splitting, patterns in variables, variables of functions and
+.BR read ;
+see DIFFERENCES FROM POSIX SH in
+.BR ish\-language (7).
+.TP
 .BR "set \-a" ", " "set \-C" ", " "set \-n" ", " "set \-E" ", " "set \-T"
 Export every variable that is set, keep
 .B >

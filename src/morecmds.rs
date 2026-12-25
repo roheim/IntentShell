@@ -79,6 +79,9 @@ pub fn declare(shell: &mut Shell, args: &[String]) -> i32 {
             shell.refs.remove(name);
             continue;
         }
+        if shell.function_depth > 0 && !has('g') {
+            shell.note_local(name);
+        }
         if has('n') {
             let Some(other) = value else {
                 return usage("declare", "-n needs the name it stands for: NAME=OTHER");

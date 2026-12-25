@@ -27,6 +27,8 @@ pub struct RcOptions {
     pub rcfile: Option<PathBuf>,
     /// `--login` / `-l`: also read `~/.ish_profile` (interactive only).
     pub login: bool,
+    /// `--sh`: start with `set -o sh`, after the startup files.
+    pub sh: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,6 +173,7 @@ pub fn load_from(
 
     shell.unchecked -= 1;
     shell.in_startup = false;
+    shell.options.sh |= opts.sh;
     // Startup files must not leak their exit status into `$?`.
     shell.last_status = 0;
     shell.rc_report = report;

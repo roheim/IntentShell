@@ -412,7 +412,7 @@ impl<'a> Parser<'a> {
         {
             // Without `in` it goes through the arguments.
             items.push(Word {
-                parts: vec![WordPart::Var("@".to_string())],
+                parts: vec![WordPart::DoubleQuoted(vec![WordPart::Var("@".to_string())])],
             });
         } else {
             return Err(ParseError {

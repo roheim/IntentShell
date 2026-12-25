@@ -618,6 +618,7 @@ fn cmd_set(shell: &mut Shell, args: &[String]) -> i32 {
                 "errtrace" => shell.options.errtrace = on,
                 "functrace" => shell.options.functrace = on,
                 "physical" => shell.options.physical = on,
+                "sh" => shell.options.sh = on,
                 "verbose" => shell.options.verbose = on,
                 "monitor" => {
                     if !crate::jobs::monitor(shell, on) {
@@ -647,6 +648,7 @@ fn print_options(shell: &Shell, table: bool) {
         ("nounset", shell.nounset),
         ("physical", o.physical),
         ("pipefail", shell.pipefail),
+        ("sh", o.sh),
         ("verbose", o.verbose),
         ("xtrace", shell.xtrace),
     ] {
@@ -869,6 +871,7 @@ fn pause(shell: &mut Shell) {
 
 /// `read [-r] [-p PROMPT] [-u FD] [-a NAME] [NAME...]`
 fn cmd_read(shell: &mut Shell, args: &[String]) -> i32 {
+    let mut raw = !shell.options.sh;
     let mut prompt = None;
     let mut list = None;
     let mut from = None;
@@ -876,8 +879,8 @@ fn cmd_read(shell: &mut Shell, args: &[String]) -> i32 {
     let mut args = args.iter();
     while let Some(a) = args.next() {
         match a.as_str() {
-            // Backslashes are always kept as they are.
-            "-r" => {}
+            // Without `set -o sh` backslashes are always kept as they are.
+            "-r" => raw = true,
             "-p" => prompt = args.next(),
             "-a" => list = args.next(),
             "-u" => match args.next().and_then(|n| n.parse().ok()) {
@@ -924,7 +927,26 @@ fn cmd_read(shell: &mut Shell, args: &[String]) -> i32 {
         Ok(0) | Err(_) => 1,
         Ok(_) => 0,
     };
+    // A backslash at the end of a line continues it.
+    while !raw && ends_escaped(&line) {
+        line.truncate(line.trim_end_matches(['\n', '\r']).len() - 1);
+        if !matches!(crate::ioctx::read_line(&mut line), Ok(n) if n > 0) {
+            break;
+        }
+    }
     let line = line.trim_end_matches(['\n', '\r']);
+    // Escaped characters are set aside, so that they do not separate.
+    let (line, escaped) = match raw {
+        true => (line.to_string(), Vec::new()),
+        false => set_escaped_aside(line),
+    };
+    let line = line.as_str();
+    let back = |text: &str| -> String {
+        let place = |c: char| (c as usize).checked_sub(ASIDE).and_then(|i| escaped.get(i));
+        text.chars()
+            .map(|c| place(c).copied().unwrap_or(c))
+            .collect()
+    };
     let separators = shell.get_var("IFS").unwrap_or_else(|| " \t\n".to_string());
     // White space in `IFS` runs together; each other character separates.
     let blank = |c: char| separators.contains(c) && c.is_whitespace();
@@ -945,21 +967,21 @@ fn cmd_read(shell: &mut Shell, args: &[String]) -> i32 {
         let mut items = Vec::new();
         while !rest.is_empty() {
             let (end, next) = field(rest);
-            items.push(rest[..end].to_string());
+            items.push(back(&rest[..end]));
             rest = &rest[next..];
         }
         shell.set_list(name, items);
         return status;
     }
     let Some((last, first)) = names.split_last() else {
-        shell.set_var("REPLY", line);
+        shell.set_var("REPLY", &back(line));
         return status;
     };
     // One word for each name, and what is left of the line for the last.
     let mut rest = line.trim_matches(blank);
     for name in first {
         let (end, next) = field(rest);
-        shell.set_var(name, &rest[..end]);
+        shell.set_var(name, &back(&rest[..end]));
         rest = &rest[next..];
     }
     // A separator that only ends the one field left is not part of it.
@@ -967,8 +989,42 @@ fn cmd_read(shell: &mut Shell, args: &[String]) -> i32 {
     if next == rest.len() {
         rest = &rest[..end];
     }
-    shell.set_var(last, rest);
+    shell.set_var(last, &back(rest));
     status
+}
+
+/// Where `read` keeps escaped characters: private code points from here on.
+const ASIDE: usize = 0xF_0000;
+
+/// Does the line end in a backslash that escapes the line end?
+fn ends_escaped(line: &str) -> bool {
+    let Some(text) = line.strip_suffix('\n') else {
+        return false;
+    };
+    let text = text.trim_end_matches('\r');
+    (text.len() - text.trim_end_matches('\\').len()) % 2 == 1
+}
+
+/// `line` with each `\c` as a private character, and what these stand for.
+fn set_escaped_aside(line: &str) -> (String, Vec<char>) {
+    let mut out = String::new();
+    let mut escaped = Vec::new();
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let Some(c) = chars.next() else { break };
+        match char::from_u32((ASIDE + escaped.len()) as u32).filter(|_| escaped.len() < 0xFFFE) {
+            Some(place) => {
+                escaped.push(c);
+                out.push(place);
+            }
+            None => out.push(c),
+        }
+    }
+    (out, escaped)
 }
 
 /// `snap prune [--days N] [--all] [--dry-run]`

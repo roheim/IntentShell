@@ -235,7 +235,7 @@ Each user's commands and sessions are logged to their own `~/.intentshell/logs/i
 | `~/.ish_profile` | interactive login shells |
 | `~/.ishrc` (or `~/.config/ish/ishrc`) | interactive shells |
 
-`ish --norc` reads none of them, `ish --rcfile FILE` uses `FILE` instead of `~/.ishrc`, and the `rc` builtin shows which ones loaded. Details: [configuration](docs/src/configuration.md#startup-files).
+`ish --sh` (or `set -o sh` in a script) follows `sh` for word splitting, patterns in variables and function variables: [running sh scripts](docs/src/language/sh-mode.md). `ish --norc` reads none of them, `ish --rcfile FILE` uses `FILE` instead of `~/.ishrc`, and the `rc` builtin shows which ones loaded. Details: [configuration](docs/src/configuration.md#startup-files).
 
 ### Named connections
 

@@ -8,12 +8,25 @@ use crate::shell::Shell;
 
 pub fn expand_words(shell: &mut Shell, words: &[Word]) -> Vec<String> {
     let mut out = Vec::new();
+    // `local x=$y` is an assignment, which is not split into words.
+    let declares = shell.options.sh
+        && words
+            .first()
+            .and_then(Word::as_literal)
+            .is_some_and(|w| DECLARING.contains(&w.as_str()));
     for w in words {
+        if declares && crate::parser::try_split_assignment(w).is_some() {
+            out.push(expand_word_single(shell, w));
+            continue;
+        }
         let expanded = expand_word_with_glob(shell, w);
         out.extend(expanded);
     }
     out
 }
+
+/// Builtins that take assignments as arguments.
+const DECLARING: &[&str] = &["declare", "export", "local", "readonly", "typeset"];
 
 /// A word as a regular expression: what was quoted matches as it is.
 pub(crate) fn expand_regex(shell: &mut Shell, word: &Word) -> String {
@@ -52,7 +65,13 @@ pub fn expand_word_with_glob(shell: &mut Shell, word: &Word) -> Vec<String> {
 /// [`expand_word_with_glob`] for a word without braces left to expand.
 fn expand_braced(shell: &mut Shell, word: &Word) -> Vec<String> {
     let mut out = Vec::new();
-    for f in expand_fields(shell, &word.parts) {
+    let mut fields = Fields::default();
+    if shell.options.sh {
+        let ifs = shell.get_var("IFS");
+        fields.separators = Some(ifs.unwrap_or_else(|| " \t\n".to_string()));
+    }
+    add_parts(shell, &word.parts, &mut fields);
+    for f in fields.finish() {
         let matches = if f.glob && !shell.noglob {
             expand_glob(&f.pattern)
         } else {
@@ -85,13 +104,23 @@ impl Value {
 /// Expand the right-hand side of an assignment. `[a b]` and an unquoted list
 /// variable on its own give a list, everything else text.
 pub fn expand_value(shell: &mut Shell, word: &Word) -> Value {
+    // Under `set -o sh` only a list written out is one.
+    let sh = shell.options.sh;
     match word.parts.as_slice() {
-        [WordPart::List(items)] => {
+        // `[a-z]` is a pattern there.
+        [WordPart::List {
+            items,
+            brackets: true,
+        }] if sh && items.len() < 2 => {
+            let inner = items.first().map(|w| expand_word_single(shell, w));
+            Value::Text(format!("[{}]", inner.unwrap_or_default()))
+        }
+        [WordPart::List { items, .. }] => {
             let mut out = Vec::new();
             for item in items {
                 match item.parts.as_slice() {
                     // One item per line of output.
-                    [WordPart::CmdSubst(cmd)] => {
+                    [WordPart::CmdSubst(cmd)] if !sh => {
                         out.extend(command_output(shell, cmd).lines().map(str::to_string));
                     }
                     _ => out.extend(expand_word_with_glob(shell, item)),
@@ -104,11 +133,11 @@ pub fn expand_value(shell: &mut Shell, word: &Word) -> Value {
             let texts = items.iter().map(|(_, v)| expand_word_single(shell, v));
             Value::List(texts.collect())
         }
-        [WordPart::Var(name)] if name != "@" => match shell.get_list(name) {
+        [WordPart::Var(name)] if name != "@" && !sh => match shell.get_list(name) {
             Some(items) => Value::List(items.to_vec()),
             None => Value::Text(expand_word_single(shell, word)),
         },
-        [WordPart::Param { name, op, .. }] if name != "@" => expand_param(shell, name, op),
+        [WordPart::Param { name, op, .. }] if name != "@" && !sh => expand_param(shell, name, op),
         _ => Value::Text(expand_word_single(shell, word)),
     }
 }
@@ -129,6 +158,8 @@ struct Field {
 struct Fields {
     done: Vec<Field>,
     cur: Option<Field>,
+    /// `set -o sh`: split what variables hold at these characters.
+    separators: Option<String>,
 }
 
 impl Fields {
@@ -141,6 +172,41 @@ impl Fields {
         let f = self.cur();
         f.text.push_str(s);
         f.pattern.push_str(&escape(s));
+    }
+
+    fn finish(mut self) -> Vec<Field> {
+        self.done.extend(self.cur.take());
+        self.done
+    }
+
+    /// Add what an unquoted expansion gave under `set -o sh`: patterns in it
+    /// count, and it may be split into words.
+    fn push_active(&mut self, s: &str) {
+        let Some(separators) = self.separators.clone() else {
+            let f = self.cur();
+            f.text.push_str(s);
+            f.pattern.push_str(s);
+            return;
+        };
+        // White space ended a word, so the next separator adds no empty one.
+        let mut ended = false;
+        for c in s.chars() {
+            if !separators.contains(c) {
+                ended = false;
+                let f = self.cur();
+                f.text.push(c);
+                f.pattern.push(c);
+                f.glob |= matches!(c, '*' | '?' | '[');
+            } else if let Some(field) = self.cur.take() {
+                self.done.push(field);
+                ended = c.is_whitespace();
+            } else if !c.is_whitespace() {
+                if !ended {
+                    self.done.push(Field::default());
+                }
+                ended = false;
+            }
+        }
     }
 
     /// The first item joins the text before it, the last the text after it.
@@ -163,6 +229,11 @@ impl Fields {
 
 fn expand_fields(shell: &mut Shell, parts: &[WordPart]) -> Vec<Field> {
     let mut f = Fields::default();
+    add_parts(shell, parts, &mut f);
+    f.finish()
+}
+
+fn add_parts(shell: &mut Shell, parts: &[WordPart], f: &mut Fields) {
     for (idx, part) in parts.iter().enumerate() {
         match part {
             WordPart::Literal(s) => {
@@ -220,14 +291,62 @@ fn expand_fields(shell: &mut Shell, parts: &[WordPart]) -> Vec<Field> {
                     }
                 }
             }
+            WordPart::Var(_)
+            | WordPart::Param { .. }
+            | WordPart::CmdSubst(_)
+            | WordPart::Arith(_)
+                if shell.options.sh =>
+            {
+                // `${1+"$@"}`: the word there has quotes of its own.
+                if let Some(word) = chosen_operand(shell, part) {
+                    for part in &word.parts {
+                        match part {
+                            // Blanks between its words split it.
+                            WordPart::Literal(s) => f.push_active(&expand_tilde(s)),
+                            part => add_parts(shell, std::slice::from_ref(part), f),
+                        }
+                    }
+                    continue;
+                }
+                match expand_part(shell, part) {
+                    Value::Text(s) => f.push_active(&s),
+                    Value::List(items) => {
+                        for (i, item) in items.iter().enumerate() {
+                            if i > 0 {
+                                let ended = f.cur.take();
+                                f.done.extend(ended);
+                            }
+                            f.push_active(item);
+                        }
+                    }
+                }
+            }
             _ => {
                 let v = expand_part(shell, part);
                 f.push_value(v);
             }
         }
     }
-    f.done.extend(f.cur.take());
-    f.done
+}
+
+/// The word that `${x:-word}` or `${x:+word}` comes to, if it does.
+fn chosen_operand<'a>(shell: &Shell, part: &'a WordPart) -> Option<&'a Word> {
+    let WordPart::Param { name, op, .. } = part else {
+        return None;
+    };
+    let value = match name.as_str() {
+        "@" | "*" => (!shell.positional_args.is_empty()).then(|| shell.positional_args.join(" ")),
+        _ => shell.get_var(name),
+    };
+    let (op, there) = match op {
+        ParamOp::IfUnset(op) => (&**op, value.is_some()),
+        op => (op, value.is_some_and(|v| !v.is_empty())),
+    };
+    match op {
+        ParamOp::Default(word) if !there => Some(word),
+        ParamOp::Alternative(word) if there => Some(word),
+        _ => None,
+    }
 }
 
 /// Expand anything but unquoted literals and double-quoted text.
@@ -241,12 +360,12 @@ fn expand_part(shell: &mut Shell, part: &WordPart) -> Value {
                 .collect::<Vec<_>>()
                 .join(" "),
         ),
-        WordPart::Var(name) => match shell.get_list(name) {
+        WordPart::Var(name) => match whole_list(shell, name) {
             Some(items) => Value::List(items.to_vec()),
             None => Value::Text(value_of(shell, name)),
         },
         WordPart::Param { name, op, .. } => expand_param(shell, name, op),
-        WordPart::List(_) | WordPart::Pairs(_) => expand_value(
+        WordPart::List { .. } | WordPart::Pairs(_) => expand_value(
             shell,
             &Word {
                 parts: vec![part.clone()],
@@ -275,8 +394,18 @@ fn expand_part(shell: &mut Shell, part: &WordPart) -> Value {
     }
 }
 
+/// The items that `$name` stands for, if it is a list. Under `set -o sh` it is
+/// the first item instead.
+fn whole_list<'a>(shell: &'a Shell, name: &str) -> Option<&'a [String]> {
+    let items = shell.get_list(name)?;
+    (name == "@" || !shell.options.sh).then_some(items)
+}
+
 /// The text of `$name`. Under `set -u` an unset one is an error.
 fn value_of(shell: &mut Shell, name: &str) -> String {
+    if shell.options.sh && shell.get_list(name).is_some_and(|_| name != "@") {
+        return shell.get_var(&format!("{name}[0]")).unwrap_or_default();
+    }
     shell.get_var(name).unwrap_or_else(|| {
         if shell.nounset {
             errln!("intentshell: {name}: unbound variable");
@@ -406,9 +535,11 @@ fn expand_param(shell: &mut Shell, name: &str, op: &ParamOp) -> Value {
         }
         _ => {}
     }
-    let base = match shell.get_list(name) {
+    let base = match whole_list(shell, name) {
         Some(items) => Value::List(items.to_vec()),
-        None if may_be_unset => Value::Text(shell.get_var(name).unwrap_or_default()),
+        None if may_be_unset && shell.get_list(name).is_none() => {
+            Value::Text(shell.get_var(name).unwrap_or_default())
+        }
         None => Value::Text(value_of(shell, name)),
     };
     apply(shell, name, base, op)
@@ -496,7 +627,7 @@ fn apply(shell: &mut Shell, name: &str, base: Value, op: &ParamOp) -> Value {
         }
         ParamOp::Indirect => {
             let other = base.into_text();
-            match shell.get_list(&other) {
+            match whole_list(shell, &other) {
                 Some(items) => Value::List(items.to_vec()),
                 None if crate::parser::is_valid_ident(&other) || other.parse::<usize>().is_ok() => {
                     Value::Text(value_of(shell, &other))

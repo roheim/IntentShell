@@ -282,6 +282,9 @@ struct Walker<'a> {
     /// Some definitions could not be read, so unknown names prove nothing.
     opaque: bool,
     visited: HashSet<PathBuf>,
+    /// The script turns on `set -o sh`, so variables are split and functions
+    /// share them.
+    sh: bool,
 }
 
 impl<'a> Walker<'a> {
@@ -304,6 +307,7 @@ impl<'a> Walker<'a> {
             outside: HashMap::new(),
             opaque: false,
             visited: HashSet::new(),
+            sh: shell.options.sh || turns_on_sh(text),
         }
     }
 
@@ -461,7 +465,7 @@ impl<'a> Walker<'a> {
                 self.warn(
                     0,
                     format!("this script says it is for {p}, and ish is a different language"),
-                    "for ish, start it with: #!/usr/bin/env ish",
+                    "for ish, start it with: #!/usr/bin/env ish, and with set -o sh for the rules of sh",
                 );
             }
         }
@@ -581,35 +585,7 @@ impl<'a> Walker<'a> {
     }
 
     fn statement(&mut self, s: &Statement, ctx: Ctx) {
-        if s.background {
-            self.background(s);
-        }
         self.kind(&s.kind, self.base + s.start, ctx);
-    }
-
-    fn background(&mut self, s: &Statement) {
-        let what = match &s.kind {
-            StmtKind::List(l) if !l.rest.is_empty() => "a list of commands",
-            StmtKind::List(l) => match l.first.commands.as_slice() {
-                [Command::Simple(c)] => {
-                    // `echo &` starts the program of that name, if there is one.
-                    match c.words.first().and_then(literal) {
-                        Some(w) if is_builtin(&w) && Shell::find_executable(&w).is_none() => {
-                            "a builtin"
-                        }
-                        _ => return,
-                    }
-                }
-                [_] => "a block",
-                _ => "a pipeline",
-            },
-            _ => "a block",
-        };
-        self.warn(
-            self.base + s.start,
-            format!("'&' has no effect here: {what} cannot run in the background"),
-            "only a single program can, for example: sh -c '...' &",
-        );
     }
 
     fn kind(&mut self, kind: &StmtKind, at: usize, ctx: Ctx) {
@@ -1165,12 +1141,17 @@ impl<'a> Walker<'a> {
         }
         // A variable is one word, unless it is a list, and then the test is
         // wrong in another way.
+        let sh = self.sh;
         let one = |w: &Word| {
             let var = |p: &WordPart| match p {
+                WordPart::Var(_) | WordPart::Param { .. } if sh => false,
                 WordPart::Var(n) | WordPart::Param { name: n, .. } => n != "@",
                 _ => false,
             };
             w.parts.iter().all(|p| {
+                if sh && matches!(p, WordPart::CmdSubst(_)) {
+                    return false;
+                }
                 var(p)
                     || is_one_word(&Word {
                         parts: vec![p.clone()],
@@ -1413,7 +1394,7 @@ impl<'a> Walker<'a> {
                         self.word(value, at, ctx, updates);
                     }
                 }
-                WordPart::List(items) => {
+                WordPart::List { items, .. } => {
                     for w in items {
                         self.word(w, at, ctx, updates);
                     }
@@ -1597,7 +1578,7 @@ impl<'a> Walker<'a> {
 
     /// `x=[a, b]` and `json=[1,2]`: commas and brackets that get lost.
     fn list_value(&mut self, name: &str, value: &Word, at: usize) {
-        let [WordPart::List(items)] = value.parts.as_slice() else {
+        let [WordPart::List { items, .. }] = value.parts.as_slice() else {
             return;
         };
         let bare = |w: &Word| -> String {
@@ -1632,7 +1613,7 @@ impl<'a> Walker<'a> {
     /// An item after `for x in` that looks like several but is one.
     fn loop_item(&mut self, w: &Word, at: usize) {
         match w.parts.as_slice() {
-            [WordPart::CmdSubst(cmd)] => {
+            [WordPart::CmdSubst(cmd)] if !self.sh => {
                 let pos = self.find(at, &format!("$({cmd})")).unwrap_or(at);
                 self.warn(
                     pos,
@@ -1653,8 +1634,10 @@ impl<'a> Walker<'a> {
     fn finish(&mut self) {
         self.check_calls();
         self.check_unset();
-        self.check_lost_assignments();
-        self.check_text_as_list();
+        if !self.sh {
+            self.check_lost_assignments();
+            self.check_text_as_list();
+        }
     }
 
     fn check_calls(&mut self) {
@@ -1677,10 +1660,9 @@ impl<'a> Walker<'a> {
                         format!("'{}' is called before it is defined", c.name),
                         "move the fn above the first call",
                     );
-                } else if let Some(n) = c
-                    .args
-                    .filter(|n| fixed && *n > max && c.vars.iter().all(|(v, _)| self.is_text(v)))
-                {
+                } else if let Some(n) = c.args.filter(|n| {
+                    fixed && *n > max && c.vars.iter().all(|(v, _)| !self.sh && self.is_text(v))
+                }) {
                     self.warn(
                         c.at,
                         format!(
@@ -1979,6 +1961,14 @@ fn without_keys(text: &str) -> String {
     out
 }
 
+/// Is there a `set -o sh` in the script?
+fn turns_on_sh(text: &str) -> bool {
+    text.split(['\n', ';', '&']).any(|command| {
+        let words: Vec<&str> = command.split_whitespace().collect();
+        words.first() == Some(&"set") && words.windows(2).any(|w| w == ["-o", "sh"])
+    })
+}
+
 /// Is this always exactly one word? Not if it may be a list or a pattern.
 fn is_one_word(w: &Word) -> bool {
     let is_args = |p: &WordPart| match p {
@@ -1999,7 +1989,7 @@ fn is_one_word(w: &Word) -> bool {
         | WordPart::Arith(_) => true,
         WordPart::DoubleQuoted(inner) => !inner.iter().any(is_args),
         WordPart::Var(n) => !is_valid_ident(n) && !is_args(p),
-        WordPart::Param { .. } | WordPart::List(_) | WordPart::Pairs(_) => false,
+        WordPart::Param { .. } | WordPart::List { .. } | WordPart::Pairs(_) => false,
     })
 }
 
@@ -2015,7 +2005,7 @@ fn flat_parts(w: &Word) -> Vec<&WordPart> {
 
 fn value_kind(w: &Word) -> Kind {
     match w.parts.as_slice() {
-        [WordPart::List(_) | WordPart::Pairs(_)] => Kind::List,
+        [WordPart::List { .. } | WordPart::Pairs(_)] => Kind::List,
         [WordPart::Var(n)] if n != "@" => Kind::Unknown,
         [WordPart::Param { .. }] => Kind::Unknown,
         _ => Kind::Text,
