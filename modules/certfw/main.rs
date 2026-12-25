@@ -329,22 +329,24 @@ fn cmd_show(a: Args) -> Outcome {
 
 fn cmd_match(a: Args) -> Outcome {
     let v = a.rest()?;
-    let [cert, key] = &v[..] else {
+    let [cert_file, key_file] = &v[..] else {
         return Err("usage: cert match CERT KEY".into());
     };
     if !have("openssl") {
         return Err("this needs openssl".into());
     }
     // An encrypted key would make openssl ask for its passphrase, and wait.
-    let of_key = capture(&["openssl", "pkey", "-in", key, "-pubout", "-passin", "pass:"])
-        .map_err(|_| format!("{key}: cannot read it as an unencrypted private key"))?;
-    let of_cert = capture(&["openssl", "x509", "-in", cert, "-noout", "-pubkey"])
-        .map_err(|_| format!("{cert}: cannot read it as a certificate"))?;
+    let of_key = capture(&[
+        "openssl", "pkey", "-in", key_file, "-pubout", "-passin", "pass:",
+    ])
+    .map_err(|_| format!("{key_file}: cannot read it as an unencrypted private key"))?;
+    let of_cert = capture(&["openssl", "x509", "-in", cert_file, "-noout", "-pubkey"])
+        .map_err(|_| format!("{cert_file}: cannot read it as a certificate"))?;
     if of_key.trim() == of_cert.trim() {
-        println!("yes, {key} belongs to {cert}");
+        println!("yes, {key_file} belongs to {cert_file}");
         Ok(0)
     } else {
-        println!("no, {key} belongs to another certificate");
+        println!("no, {key_file} belongs to another certificate");
         Ok(1)
     }
 }
