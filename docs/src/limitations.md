@@ -2,8 +2,7 @@
 
 `ish` looks like `sh` and `bash` for everyday command lines, but it is a
 different, smaller language. This page lists what differs, so that you can
-tell a deliberate design choice from a gap. Everything here is true of version
-0.8.0.
+tell a deliberate design choice from a gap.
 
 ## Deliberate differences
 
@@ -21,24 +20,52 @@ tell a deliberate design choice from a gap. Everything here is true of version
 | `test` | many options | the ones listed in [Builtin commands](builtins.md#tests-and-io) |
 | Natural language | none | a line that is not a command may be planned as an [intent](intent.md) |
 
+## Accepted but different
+
+These run without a parse error and do something other than `sh` or `bash`
+would, so check for them when you port a script.
+[`ish check`](language/scripts.md#checking-a-script) does not catch all of them.
+
+| You write | What `ish` does | Instead |
+|---|---|---|
+| `read a b` | takes one name: the last one gets the whole line | read one line, then take it apart |
+| `read -r`, `-a`, `-t` | the options have no effect | |
+| `IFS=:` | `IFS` has no effect | `cut`, or the [string operators](language/expansion.md#string-operators) |
+| `$'a\tb'` | prints the `$` and keeps `\t` as text | `printf` or `echo -e` |
+| `${@:2}`, `${*:2}` | cuts characters, not arguments | `shift` |
+| `printf -v name ...` | prints instead of setting `name` | `name=$(printf ...)` |
+| `unset -f name` | the function stays | |
+| `$LINENO`, `$-` | `$LINENO` is empty and `$-` is printed as typed | |
+
 ## Not supported
 
-These produce a parse error or "command not found", or are treated as plain
-text. [`ish check`](language/scripts.md#checking-a-script) finds most of them in a
-script:
+These produce an error or "command not found", or are treated as plain text.
+`ish check` finds most of them in a script:
 
 - `[[ ... ]]`, `((...))`, `~user`, process substitution
+- the `name() { ... }` form of a function (write `fn name() ... end`)
 - parameter expansion other than the listed
   [string operators](language/expansion.md#string-operators): no `${!NAME}` or
   `${NAME@Q}`, and `^^` and `,,` take no pattern
-- `NAME+=text` outside `$((...))`
-- redirection of file descriptors other than 0, 1 and 2 (`3>`)
-- `ulimit`, `declare`, `let`, `pushd` and `popd`
-- the `name() { ... }` form of a function (write `fn name() ... end`)
+- `NAME+=text` outside `$((...))`, and decimal numbers inside it
+- redirection of file descriptors other than 0, 1 and 2 (`3>`, `exec 3<file`),
+  `>|` and `<>`
+- `set` options other than `-e`, `-u`, `-x` and `-o pipefail`
+- the builtins `:`, `declare`, `let`, `select`, `mapfile`, `ulimit`, `pushd`,
+  `popd`, `disown`, `suspend`, `times` and `hash` (use `true` for `:`)
+- `cd -P`, `export -p` and `-n`, `wait -n` and `test -v`
 - `trap` for signals other than `HUP`, `INT` and `TERM`, and `ERR` or `DEBUG`
-- on Windows, job control and running anything but a single program in the
-  background
 - reading `/etc/profile` or `~/.profile` (see [Configuration](configuration.md))
+
+## Job control and platforms
+
+- At the prompt, `Ctrl+Z` does nothing for the programs of `$(...)`, or of a
+  pipeline that has a builtin, function or block in it.
+- On Windows there is no job control. Only a single program runs in the
+  background, and everything else runs in the foreground.
+- On Windows `trap` has only `EXIT`, `umask` is not available, `exec` runs the
+  program and then ends the shell, and `time` reports no CPU time. The
+  [`kernel`](builtins.md#kernel) settings are not available either.
 
 ## Behavior that surprises people
 
