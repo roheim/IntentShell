@@ -1,5 +1,5 @@
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Write, IsTerminal};
+use std::io::{self, IsTerminal, Read, Write};
 use std::process::{Command as Process, Stdio};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
@@ -605,11 +605,7 @@ fn run_command(
         shell.expand_failed = false;
         let status = with_redirects(redirs, || run_builtin(shell, bin, &args[1..]));
         // It tried to change a readonly variable.
-        return if expansion_failed(shell) {
-            1
-        } else {
-            status
-        };
+        return if expansion_failed(shell) { 1 } else { status };
     }
 
     // Command provided by a native (binary) module
@@ -1233,14 +1229,16 @@ fn exec_background(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
         return 1;
     }
     let mut started = None;
-    let status = with_redirects(&redirs, || match spawn_external(&args, &assigns, &[], true) {
-        Ok(run) => {
-            started = Some(run.child);
-            0
-        }
-        Err(e) => {
-            errln!("{} {}: {e}", paint("intentshell:", RED), args[0]);
-            126
+    let status = with_redirects(&redirs, || {
+        match spawn_external(&args, &assigns, &[], true) {
+            Ok(run) => {
+                started = Some(run.child);
+                0
+            }
+            Err(e) => {
+                errln!("{} {}: {e}", paint("intentshell:", RED), args[0]);
+                126
+            }
         }
     });
     if let Some(child) = started {
@@ -1489,7 +1487,12 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[Command]) -> i32 {
         statuses[i] = finish_running(run);
     }
     if shell.pipefail {
-        return statuses.iter().rev().copied().find(|s| *s != 0).unwrap_or(0);
+        return statuses
+            .iter()
+            .rev()
+            .copied()
+            .find(|s| *s != 0)
+            .unwrap_or(0);
     }
     statuses[total - 1]
 }
