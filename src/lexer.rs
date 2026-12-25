@@ -20,6 +20,8 @@ pub enum Token {
     GtAmpTwo,    // >&2
     AmpGt,       // &>
     AmpGtGt,     // &>>
+    HereDoc(Word), // <<WORD and the lines up to WORD
+    HereString,  // <<<
 }
 
 #[derive(Debug, Clone)]
@@ -41,6 +43,8 @@ pub enum LexError {
     BadExpansion(String),
     /// A redirection of a descriptor other than 0, 1 and 2, such as `3>`.
     BadDescriptor(String),
+    UnclosedHereDoc(String),
+    UnclosedBackquote,
 }
 
 impl std::fmt::Display for LexError {
@@ -54,6 +58,10 @@ impl std::fmt::Display for LexError {
             LexError::UnclosedList => write!(f, "unclosed '[' in list"),
             LexError::BadList(c) => write!(f, "unexpected '{c}' in list (quote it)"),
             LexError::BadExpansion(raw) => write!(f, "unsupported expansion '{raw}'"),
+            LexError::UnclosedHereDoc(word) => {
+                write!(f, "here-document is not closed by a line with '{word}'")
+            }
+            LexError::UnclosedBackquote => write!(f, "unclosed backquote"),
             LexError::BadDescriptor(raw) => write!(
                 f,
                 "'{raw}' is not supported: only descriptors 0, 1 and 2 can be redirected"
@@ -77,6 +85,8 @@ pub fn tokenize_at(input: &str) -> Result<Vec<SpannedToken>, (LexError, usize)> 
         .collect();
     let mut i = 0;
     let mut tokens: Vec<SpannedToken> = Vec::new();
+    // Here-documents whose text starts at the next line.
+    let mut pending: Vec<(usize, HereDoc)> = Vec::new();
 
     while i < chars.len() {
         let c = chars[i];
@@ -106,6 +116,11 @@ pub fn tokenize_at(input: &str) -> Result<Vec<SpannedToken>, (LexError, usize)> 
                 start,
                 end: byte_offsets[i],
             });
+            for (token, doc) in pending.drain(..) {
+                let at = tokens[token].start;
+                let body = doc.body(&chars, &mut i).map_err(|e| (e, at))?;
+                tokens[token].token = Token::HereDoc(body);
+            }
             continue;
         }
         // Operators
@@ -137,6 +152,18 @@ pub fn tokenize_at(input: &str) -> Result<Vec<SpannedToken>, (LexError, usize)> 
             continue;
         }
         if c == '|' {
+            // `a |& b` is short for `a 2>&1 | b`.
+            if peek(&chars, i + 1) == Some('&') {
+                for token in [Token::TwoGtAmpOne, Token::Pipe] {
+                    tokens.push(SpannedToken {
+                        token,
+                        start,
+                        end: byte_offsets[i + 2],
+                    });
+                }
+                i += 2;
+                continue;
+            }
             if peek(&chars, i + 1) == Some('|') {
                 i += 2;
                 tokens.push(SpannedToken {
@@ -251,6 +278,33 @@ pub fn tokenize_at(input: &str) -> Result<Vec<SpannedToken>, (LexError, usize)> 
             }
             continue;
         }
+        if c == '<' && peek(&chars, i + 1) == Some('<') {
+            let token = if peek(&chars, i + 2) == Some('<') {
+                i += 3;
+                Token::HereString
+            } else {
+                i += 2;
+                match HereDoc::open(&chars, &mut i) {
+                    Some(doc) => pending.push((tokens.len(), doc)),
+                    // No word follows, which the parser reports.
+                    None => {
+                        tokens.push(SpannedToken {
+                            token: Token::Lt,
+                            start,
+                            end: byte_offsets[i],
+                        });
+                        continue;
+                    }
+                }
+                Token::HereDoc(Word { parts: Vec::new() })
+            };
+            tokens.push(SpannedToken {
+                token,
+                start,
+                end: byte_offsets[i],
+            });
+            continue;
+        }
         if c == '<' {
             i += 1;
             tokens.push(SpannedToken {
@@ -311,7 +365,105 @@ pub fn tokenize_at(input: &str) -> Result<Vec<SpannedToken>, (LexError, usize)> 
         });
     }
 
+    if let Some((token, doc)) = pending.first() {
+        return Err((LexError::UnclosedHereDoc(doc.end.clone()), tokens[*token].start));
+    }
     Ok(tokens)
+}
+
+/// `<<WORD` or `<<-WORD`, waiting for its lines.
+struct HereDoc {
+    end: String,
+    /// `<<-`: leading tabs are removed.
+    strip: bool,
+    /// The word was quoted, so the text is taken as it is.
+    quoted: bool,
+}
+
+impl HereDoc {
+    /// Read what follows `<<`.
+    fn open(chars: &[char], i: &mut usize) -> Option<HereDoc> {
+        let strip = peek(chars, *i) == Some('-');
+        *i += usize::from(strip);
+        while matches!(peek(chars, *i), Some(' ' | '\t')) {
+            *i += 1;
+        }
+        let mut end = String::new();
+        let mut quoted = false;
+        while let Some(c) = peek(chars, *i).filter(|c| !is_delimiter(*c)) {
+            match c {
+                '\'' | '"' => {
+                    quoted = true;
+                    *i += 1;
+                    while let Some(d) = peek(chars, *i).filter(|d| *d != c && *d != '\n') {
+                        end.push(d);
+                        *i += 1;
+                    }
+                }
+                '\\' => {
+                    quoted = true;
+                    *i += 1;
+                    end.extend(peek(chars, *i));
+                }
+                _ => end.push(c),
+            }
+            *i += 1;
+        }
+        (!end.is_empty()).then_some(HereDoc { end, strip, quoted })
+    }
+
+    /// The text of the lines from `i` up to the closing word.
+    fn lines(&self, chars: &[char], i: &mut usize) -> Result<String, LexError> {
+        let mut text = String::new();
+        while *i < chars.len() {
+            let len = chars[*i..].iter().take_while(|c| **c != '\n').count();
+            let mut line: String = chars[*i..*i + len].iter().collect();
+            *i = (*i + len + 1).min(chars.len());
+            if self.strip {
+                line = line.trim_start_matches('\t').to_string();
+            }
+            if line.trim_end_matches('\r') == self.end {
+                return Ok(text);
+            }
+            text.push_str(&line);
+            text.push('\n');
+        }
+        Err(LexError::UnclosedHereDoc(self.end.clone()))
+    }
+
+    fn body(&self, chars: &[char], i: &mut usize) -> Result<Word, LexError> {
+        let text = self.lines(chars, i)?;
+        let part = if self.quoted {
+            WordPart::SingleQuoted(text)
+        } else {
+            let chars: Vec<char> = text.chars().collect();
+            WordPart::DoubleQuoted(lex_text(&chars, &mut 0, false)?)
+        };
+        Ok(Word { parts: vec![part] })
+    }
+}
+
+/// Text between backquotes: a command substitution.
+fn lex_backquote(chars: &[char], i: &mut usize) -> Result<WordPart, LexError> {
+    let mut cmd = String::new();
+    let mut j = *i + 1;
+    while let Some(c) = peek(chars, j) {
+        match (c, peek(chars, j + 1)) {
+            ('`', _) => {
+                *i = j + 1;
+                return Ok(WordPart::CmdSubst(cmd));
+            }
+            ('\\', Some(next @ ('`' | '$' | '\\'))) => {
+                cmd.push(next);
+                j += 2;
+            }
+            _ => {
+                cmd.push(c);
+                j += 1;
+            }
+        }
+    }
+    Err(LexError::UnclosedBackquote)
 }
 
 fn peek(chars: &[char], idx: usize) -> Option<char> {
@@ -354,7 +506,7 @@ fn starts_command(tokens: &[SpannedToken]) -> bool {
 pub(crate) fn opens_body(word: &str) -> bool {
     matches!(
         word,
-        "if" | "then" | "elif" | "else" | "while" | "do" | "try" | "catch" | "!" | "{"
+        "if" | "then" | "elif" | "else" | "while" | "until" | "do" | "try" | "catch" | "!" | "{"
     )
 }
 
@@ -453,7 +605,9 @@ fn lex_word(chars: &[char], i: &mut usize, mode: WordMode) -> Result<Word, LexEr
                     continue;
                 }
                 *i += 2;
-                if mode == WordMode::Operand || matches!(next, '*' | '?' | '[' | ']') {
+                if mode == WordMode::Operand
+                    || matches!(next, '*' | '?' | '[' | ']' | '{' | '}' | ',')
+                {
                     // Keep the character from acting as a pattern.
                     flush(&mut lit, &mut parts);
                     parts.push(WordPart::SingleQuoted(next.to_string()));
@@ -489,6 +643,10 @@ fn lex_word(chars: &[char], i: &mut usize, mode: WordMode) -> Result<Word, LexEr
                 let inner = lex_double_quoted(chars, i)?;
                 parts.push(WordPart::DoubleQuoted(inner));
             }
+            '`' => {
+                flush(&mut lit, &mut parts);
+                parts.push(lex_backquote(chars, i)?);
+            }
             '$' => {
                 if let Some(var_part) = lex_dollar(chars, i, false)? {
                     flush(&mut lit, &mut parts);
@@ -521,6 +679,11 @@ fn lex_double_quoted(chars: &[char], i: &mut usize) -> Result<Vec<WordPart>, Lex
 
 /// Text with double-quote rules, up to an unescaped `"` or the end of input.
 pub(crate) fn lex_quoted_text(chars: &[char], i: &mut usize) -> Result<Vec<WordPart>, LexError> {
+    lex_text(chars, i, true)
+}
+
+/// As [`lex_quoted_text`]; in a here-document `"` is an ordinary character.
+fn lex_text(chars: &[char], i: &mut usize, quoted: bool) -> Result<Vec<WordPart>, LexError> {
     let mut parts = Vec::new();
     let mut lit = String::new();
 
@@ -532,13 +695,18 @@ pub(crate) fn lex_quoted_text(chars: &[char], i: &mut usize) -> Result<Vec<WordP
 
     while *i < chars.len() {
         let c = chars[*i];
-        if c == '"' {
+        if c == '"' && quoted {
             break;
+        }
+        if c == '`' {
+            flush(&mut lit, &mut parts);
+            parts.push(lex_backquote(chars, i)?);
+            continue;
         }
         if c == '\\' && *i + 1 < chars.len() {
             let next = chars[*i + 1];
             match next {
-                '"' | '$' | '`' => {
+                '"' | '$' | '`' if quoted || next != '"' => {
                     lit.push(next);
                     *i += 2;
                     continue;
@@ -665,6 +833,21 @@ fn parse_braced(inner: &[char], quoted: bool) -> Result<WordPart, LexError> {
         (':', Some('-')) => ParamOp::Default(text(&rest[2..])?),
         (':', Some('=')) => ParamOp::Assign(text(&rest[2..])?),
         (':', Some('+')) => ParamOp::Alternative(text(&rest[2..])?),
+        (':', Some('?')) => ParamOp::Required(text(&rest[2..])?),
+        (':', Some(_)) => {
+            let body: String = rest[1..].iter().collect();
+            let cut = find_colon(&body);
+            ParamOp::Substring {
+                offset: body[..cut.unwrap_or(body.len())].to_string(),
+                length: cut.map(|c| body[c + 1..].to_string()),
+            }
+        }
+        ('^' | ',', next) if rest.len() == 1 + usize::from(next == Some(&rest[0])) => {
+            ParamOp::Case {
+                upper: rest[0] == '^',
+                all: rest.len() == 2,
+            }
+        }
         ('#' | '%', next) => {
             let longest = next == Some(&rest[0]);
             let pattern = pattern(&rest[if longest { 2 } else { 1 }..])?;
@@ -691,6 +874,21 @@ fn parse_braced(inner: &[char], quoted: bool) -> Result<WordPart, LexError> {
         _ => return Err(bad()),
     };
     Ok(param(name, op))
+}
+
+/// The `:` between offset and length, past any in parentheses or a `?:`.
+fn find_colon(s: &str) -> Option<usize> {
+    let mut depth = 0i32;
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' | '{' | '?' => depth += 1,
+            ')' | '}' => depth -= 1,
+            ':' if depth > 0 => depth -= 1,
+            ':' => return Some(i),
+            _ => {}
+        }
+    }
+    None
 }
 
 /// The `/` between pattern and replacement: the first one that is not quoted.
@@ -762,8 +960,33 @@ fn lex_dollar(chars: &[char], i: &mut usize, quoted: bool) -> Result<Option<Word
         let mut cmd = String::new();
         let mut in_single = false;
         let mut in_double = false;
+        let mut docs: Vec<HereDoc> = Vec::new();
         while *i < chars.len() {
             let c = chars[*i];
+            if !in_single && !in_double {
+                // Their text may hold quotes and parentheses that do not count.
+                if c == '<' && peek(chars, *i + 1) == Some('<') {
+                    let mut j = *i + 2;
+                    if peek(chars, j) != Some('<') {
+                        docs.extend(HereDoc::open(chars, &mut j));
+                    } else {
+                        j += 1;
+                    }
+                    cmd.extend(&chars[*i..j]);
+                    *i = j;
+                    continue;
+                }
+                if c == '\n' && !docs.is_empty() {
+                    cmd.push(c);
+                    *i += 1;
+                    let from = *i;
+                    for doc in docs.drain(..) {
+                        doc.lines(chars, i)?;
+                    }
+                    cmd.extend(&chars[from..*i]);
+                    continue;
+                }
+            }
             if in_single {
                 cmd.push(c);
                 if c == '\'' {
@@ -863,7 +1086,9 @@ pub fn needs_continuation(input: &str) -> bool {
             | LexError::UnclosedBrace
             | LexError::UnclosedCmdSubst
             | LexError::UnclosedList
-            | LexError::TrailingBackslash,
+            | LexError::TrailingBackslash
+            | LexError::UnclosedHereDoc(_)
+            | LexError::UnclosedBackquote,
         ) => true,
         Err(_) => false,
         Ok(tokens) => {
@@ -897,7 +1122,7 @@ pub fn needs_continuation(input: &str) -> bool {
                             if at_stmt_start
                                 && matches!(
                                     s.as_str(),
-                                    "if" | "for" | "while" | "fn" | "match" | "try" | "{"
+                                    "if" | "for" | "while" | "until" | "fn" | "match" | "try" | "{"
                                 )
                             {
                                 depth += 1;

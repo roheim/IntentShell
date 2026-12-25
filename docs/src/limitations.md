@@ -27,14 +27,11 @@ These produce a parse error or "command not found", or are treated as plain
 text. [`ish check`](language/scripts.md#checking-a-script) finds most of them in a
 script:
 
-- `until`, `[[ ... ]]`, `((...))`
-- here-documents (`<<`) and here-strings (`<<<`)
-- backquote command substitution (`` `cmd` ``), brace expansion (`{a,b}`),
-  `~user`, process substitution
+- `[[ ... ]]`, `((...))`, `~user`, process substitution
 - parameter expansion other than the listed
-  [string operators](language/expansion.md#string-operators): no `${NAME:1:2}`,
-  `${NAME^^}`, `${NAME:?message}` or `${!NAME}`
-- arithmetic assignment (`+=`, `++`), exponentiation, octal numbers
+  [string operators](language/expansion.md#string-operators): no `${!NAME}` or
+  `${NAME@Q}`, and `^^` and `,,` take no pattern
+- `NAME+=text` outside `$((...))`
 - redirection of file descriptors other than 0, 1 and 2 (`3>`)
 - builtins `eval`, `exec`, `local`, `trap`, `getopts`, `ulimit`,
   `umask`, `command`, `builtin` and `readonly`

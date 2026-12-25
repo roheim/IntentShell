@@ -87,8 +87,21 @@ echo "missing file" >&2
 
 The target word is
 expanded (variables, `~`, command substitution) but not globbed. Other file
-descriptor numbers (`3>`) are a parse error, and here-documents and
-here-strings are not supported.
+descriptor numbers (`3>`) are a parse error. `a |& b` pipes both outputs.
+
+### Here-documents and here-strings
+
+```ish
+cat <<EOF > config
+user = $USER
+EOF
+
+read first <<< "$line"
+```
+
+`<<WORD` feeds the following lines, up to a line that is just `WORD`, to the
+command. Variables and `$(...)` in them are expanded unless `WORD` is quoted
+(`<<'EOF'`). `<<-WORD` removes leading tabs. `<<< text` feeds one line.
 
 Redirections apply from left to right, as in POSIX: `cmd > out.txt 2>&1` sends
 both streams to the file (so does `cmd &> out.txt`), `cmd 2>&1 | less` pipes

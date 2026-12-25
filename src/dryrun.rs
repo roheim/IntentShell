@@ -157,6 +157,12 @@ fn preview_pipeline(shell: &mut Shell, pipe: &crate::ast::Pipeline, out: &mut St
                         target
                     ));
                 }
+                RedirectKind::HereDoc | RedirectKind::HereString => {
+                    out.push_str(&format!(
+                        "  {} Would read stdin from text in the command\n",
+                        paint("<", CYAN)
+                    ));
+                }
                 RedirectKind::StdoutToErr => {
                     out.push_str(&format!(
                         "  {} Would send stdout to stderr\n",

@@ -242,6 +242,19 @@ The same, and the variable is set to
 .BI ${ NAME :+ text }
 .I text
 if the variable is set and not empty, otherwise nothing.
+.TP
+.BI ${ NAME :? message }
+The value; if it is unset or empty, print the message and end the script.
+.TP
+.BI ${ NAME : offset : length }
+Part of the value, or items of a list; negative numbers count from the end.
+.TP
+.BR ${NAME^^} ", " ${NAME,,}
+The value in upper or lower case; a single
+.B ^
+or
+.B ,
+changes the first character.
 .PP
 Patterns are described under
 .BR Globbing ,
@@ -322,7 +335,8 @@ Substitutions nest and may contain pipelines and quotes.
 inside one ends only the substitution.
 A command that only assigns variables has the status of its last
 substitution, or 0 if there is none.
-Backquotes are not special.
+.BI ` command `
+means the same.
 .SS Arithmetic
 .BI $(( expression ))
 is replaced by the value of an integer expression.
@@ -370,11 +384,28 @@ and
 .B **
 never descends into hidden directories.
 A pattern that matches nothing is left unchanged.
-There is no brace expansion.
+.SS Braces
+Unquoted braces with a comma or a range, as in
+.B a{b,c}
+and
+.BR {1..5} ,
+make several words; other braces stay as they are.
 .SH ARITHMETIC
 Arithmetic uses signed 64-bit integers that wrap on overflow.
-Numbers are decimal or hexadecimal (\c
-.BR 0x1F ).
+Numbers are decimal, hexadecimal (\c
+.BR 0x1F )
+or, with a leading 0, octal.
+The assignment operators (\c
+.B =
+.B +=
+and so on),
+.BR ++ ,
+.BR \-\- ,
+.B **
+and
+.B ,
+work as in
+.BR sh .
 A bare name or a
 .BI $ name
 is replaced by the variable's value; an unset or non-numeric variable counts
@@ -409,15 +440,6 @@ Division or remainder by zero prints
 and the command that needed the value does not run (status 1).
 Any other syntax error is reported the same way.
 .PP
-There are no assignment operators (\c
-.BR += ),
-increments or exponentiation; assign the result instead:
-.PP
-.RS
-.nf
-i=$((i + 1))
-.fi
-.RE
 .SH PIPELINES AND LISTS
 .TP
 .IB cmd1 " | " cmd2
@@ -529,8 +551,20 @@ only standard output.
 Redirections work on builtins, functions, aliases and blocks as well.
 For a block they follow the closing word, as in
 .BR "while read l do echo $l end < file" .
-Other file descriptor numbers, here-documents and here-strings are not
-supported.
+Other file descriptor numbers are not supported.
+.BI << WORD
+feeds the following lines, up to
+.IR WORD ,
+to the command,
+.BI <<\- WORD
+removes leading tabs, and
+.BI <<< " text"
+feeds one line.
+Text is expanded unless
+.I WORD
+is quoted.
+.B "a |& b"
+pipes both outputs.
 The target word is expanded like any other, but is not globbed.
 .PP
 Writing redirections (\c
@@ -769,15 +803,12 @@ Blocks end with
 .BR end ;
 .B case
 is written
-.BR match ,
-and there is no
-.BR until .
+.BR match .
 .IP \(bu 3
 No word splitting: use quoting for glob safety, not for spaces.
 .IP \(bu 3
-No here-documents,
+No
 .BR [[ ,
-backquote substitution,
 .BR eval ,
 .BR local ,
 .B trap
@@ -793,8 +824,6 @@ and
 .BR \(dq${a[@]}\(dq .
 .IP \(bu 3
 Function variables are always local to the call.
-.IP \(bu 3
-Arithmetic has no assignment operators.
 .PP
 These differences make scripts written for
 .BR sh (1)

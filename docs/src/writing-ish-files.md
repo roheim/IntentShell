@@ -319,7 +319,6 @@ source "$here/lib.ish"
 | `name() { ...; }` | `fn name(a, b) ... end` |
 | `case $f in *.jpg) ... ;; esac` | `match $f *.jpg then ... end` |
 | `a=(x y)`, `"${a[@]}"`, `${#a[@]}` | `a=[x y]`, `$a`, `${#a}` |
-| `<<EOF` here-documents | `printf` or several `echo` lines |
 
 More in [Differences from POSIX sh](limitations.md). If a script must also run
 where `ish` is not installed, write it for `sh` instead.

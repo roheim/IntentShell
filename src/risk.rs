@@ -606,7 +606,7 @@ fn split_blocks(segments: Vec<&str>) -> Vec<String> {
             in_block |= command.is_empty()
                 && matches!(
                     word.as_str(),
-                    "if" | "for" | "while" | "match" | "try" | "!"
+                    "if" | "for" | "while" | "until" | "match" | "try" | "!"
                 );
             if in_block
                 && (crate::lexer::opens_body(&word)
@@ -635,7 +635,8 @@ fn split_rough_segments(cmd: &str) -> Vec<&str> {
             b'"' if !in_single => in_double = !in_double,
             b'|' | b';' if !in_single && !in_double => {
                 parts.push(cmd[start..i].trim());
-                if i + 1 < bytes.len() && bytes[i + 1] == b'|' {
+                // `||` and `|&` are one operator.
+                if i + 1 < bytes.len() && matches!(bytes[i + 1], b'|' | b'&') {
                     i += 1;
                 }
                 start = i + 1;

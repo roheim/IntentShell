@@ -347,7 +347,8 @@ impl<'a> Parser<'a> {
 
     fn parse_while(&mut self) -> Result<StmtKind, ParseError> {
         let opener = self.offset();
-        self.next_tok(); // consume 'while'
+        let until = self.peek_word().as_deref() == Some("until");
+        self.next_tok(); // consume 'while' or 'until'
         let saved = self.block_stops.clone();
         self.block_stops = vec!["do", "end", "done"];
         let condition = Box::new(self.parse_list()?);
@@ -363,12 +364,19 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 return Err(ParseError {
-                    message: "expected 'end' (or 'done') to close 'while'".to_string(),
+                    message: format!(
+                        "expected 'end' (or 'done') to close '{}'",
+                        if until { "until" } else { "while" }
+                    ),
                     at: opener,
                 });
             }
         }
-        Ok(StmtKind::While { condition, body })
+        Ok(StmtKind::While {
+            until,
+            condition,
+            body,
+        })
     }
 
     fn parse_fn(&mut self) -> Result<StmtKind, ParseError> {
@@ -594,7 +602,7 @@ impl<'a> Parser<'a> {
             Some("{") => self.parse_group()?,
             Some("if") => self.parse_if()?,
             Some("for") => self.parse_for()?,
-            Some("while") => self.parse_while()?,
+            Some("while" | "until") => self.parse_while()?,
             Some("match") => self.parse_match()?,
             Some("try") => self.parse_try()?,
             Some("return") => self.parse_return()?,
@@ -633,6 +641,15 @@ impl<'a> Parser<'a> {
             Some(Token::TwoGtGt) => RedirectKind::StderrAppend,
             Some(Token::AmpGt) => RedirectKind::BothTrunc,
             Some(Token::AmpGtGt) => RedirectKind::BothAppend,
+            Some(Token::HereString) => RedirectKind::HereString,
+            Some(Token::HereDoc(body)) => {
+                let target = body.clone();
+                self.pos += 1;
+                return Ok(Some(Redirect {
+                    kind: RedirectKind::HereDoc,
+                    target,
+                }));
+            }
             _ => return Ok(None),
         };
         self.pos += 1;

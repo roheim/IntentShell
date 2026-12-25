@@ -35,6 +35,7 @@ From lowest to highest precedence:
 | `<<` `>>` | shifts |
 | `+` `-` | addition, subtraction |
 | `*` `/` `%` | multiplication, division, remainder |
+| `**` | exponentiation (right to left) |
 | `-` `+` `!` `~` | unary minus, plus, logical not, bitwise not |
 | `( )` | grouping |
 
@@ -51,11 +52,18 @@ $ echo $((1 / 0))
 intentshell: arithmetic: division by zero
 ```
 
-## What is missing
+## Assignment
 
-There are no assignment operators (`+=`), increments (`i++`), exponentiation or
-octal numbers. Assign the result instead:
+`=`, `+=`, `-=`, `*=`, `/=`, `%=`, `<<=`, `>>=`, `&=`, `^=` and `|=` set a
+variable, `++` and `--` change it by one before or after its value is used, and
+`,` separates expressions:
 
 ```ish
-i=$((i + 1))
+i=0
+echo $((i++)) $i        # 0 1
+echo $((i += 10))       # 11
+echo $((2 ** 10))       # 1024
 ```
+
+A number with a leading `0` is octal. The value of a variable is always read as
+decimal, so `$((month + 1))` works when `month=08`.

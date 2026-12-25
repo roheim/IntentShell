@@ -63,7 +63,7 @@ impl Handover {
 }
 
 /// A pipe that delivers `bytes`, filled by a helper thread.
-fn feed(bytes: Vec<u8>) -> io::Result<File> {
+pub(crate) fn feed(bytes: Vec<u8>) -> io::Result<File> {
     let (r, mut w) = crate::sys::pipe_pair()?;
     std::thread::spawn(move || {
         let _ = w.write_all(&bytes);

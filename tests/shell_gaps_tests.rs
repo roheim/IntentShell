@@ -224,3 +224,92 @@ fn risk_rating_looks_inside_parentheses_and_braces() {
         assert_eq!(assess_command(line).level, RiskLevel::Dangerous, "{line}");
     }
 }
+
+// ---- script syntax --------------------------------------------------------
+
+#[test]
+fn here_documents_and_strings() {
+    let script = "x=world
+cat <<EOF
+hello $x $((1+1)) \"quoted\" \\$x
+  indented
+EOF
+cat <<'END'
+$x `no`
+END
+cat <<-TAB | tr a-z A-Z
+\tpiped
+\tTAB
+cat <<< \"here $x\"
+read a <<< one; echo $a
+cat <<A; cat <<B
+first
+A
+second
+B
+y=$(cat <<E
+it's (fine)
+E
+); echo $y";
+    assert_eq!(
+        stdout(script),
+        "hello world 2 \"quoted\" $x\n  indented\n$x `no`\nPIPED\nhere world\none\nfirst\nsecond\nit's (fine)\n"
+    );
+    assert_eq!(run("cat <<EOF\nno end").2, 2);
+    assert!(intentshell::lexer::needs_continuation("cat <<EOF\n"));
+}
+
+#[test]
+fn until_pipe_both_and_backquotes() {
+    assert_eq!(
+        stdout("i=0; until test $i -ge 3; do echo $i; i=$((i+1)); done"),
+        "0\n1\n2\n"
+    );
+    assert_eq!(stdout("ls /no-such-file |& grep -c no-such"), "1\n");
+    assert_eq!(
+        stdout("echo `echo one` \"two `echo three`\" '`four`'"),
+        "one two three `four`\n"
+    );
+}
+
+#[test]
+fn parameter_operators() {
+    let script = "s=hello; l=[a b c d]
+echo ${s:1:3} ${s:2} ${s: -3} ${s:0:-1}
+echo ${l:1:2}
+echo ${s^^} ${s^} ${u:-X}
+U=ABC; echo ${U,,} ${U,}";
+    assert_eq!(
+        stdout(script),
+        "ell llo llo hell\nb c\nHELLO Hello X\nabc aBC\n"
+    );
+    let (out, err, status) = run("echo ${nope:?give a name}; echo after");
+    assert_eq!((out.as_str(), status), ("", 1));
+    assert!(err.contains("nope: give a name"), "{err}");
+}
+
+#[test]
+fn arithmetic_assigns_raises_and_reads_octal() {
+    let script = "i=5; echo $((i++)) $((++i)) $((i--)) $((--i)) $i
+echo $((i += 3)) $((i *= 2)) $i
+echo $((2 ** 3 ** 2)) $((-2 ** 2)) $((010)) $((0x1f))
+echo $((0 && (i = 99))) $((1 || 1/0)) $i
+echo $((a = 1, b = a + 1)) $a $b
+d=08; echo $((d + 1)) $(( $(echo 09) + 1 ))";
+    assert_eq!(
+        stdout(script),
+        "5 7 7 5 5\n8 16 16\n512 4 8 31\n0 1 16\n2 1 2\n9 10\n"
+    );
+}
+
+#[test]
+fn braces_expand_lists_and_ranges() {
+    assert_eq!(
+        stdout("echo a{b,c}d {1..4} {c..a} {08..10} {1..9..3} x{1,2}{3,4}"),
+        "abd acd 1 2 3 4 c b a 08 09 10 1 4 7 x13 x14 x23 x24\n"
+    );
+    assert_eq!(
+        stdout("v=1; echo {} {a} '{a,b}' \\{a,b} {$v,2} {a, b}"),
+        "{} {a} {a,b} {a,b} 1 2 {a, b}\n"
+    );
+}
