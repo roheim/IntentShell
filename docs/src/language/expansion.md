@@ -223,7 +223,9 @@ while read line do echo $line end < <(git branch)
 make 2>&1 | tee >(grep -i warning > warnings.txt)
 ```
 
-The command runs at the same time, in a subshell. Not on Windows.
+The command runs at the same time, in a subshell. On Windows the file is a
+temporary one: the command of `<(command)` runs to its end first, and that of
+`>(command)` runs after the one that writes.
 
 ## Arithmetic
 

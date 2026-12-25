@@ -49,6 +49,20 @@ fn main() {
             "check" => {
                 std::process::exit(intentshell::check::run(&args[2..], rc_opts.norc));
             }
+            option if option == intentshell::copy::OPTION => {
+                // Another `ish` asks for a copy of itself (see `copy`).
+                let text = args.get(2).map(|f| intentshell::copy::receive(f.as_ref()));
+                let Some(Ok(text)) = text else {
+                    std::process::exit(2);
+                };
+                let mut shell = Shell::new(false);
+                shell.subshell_depth = 1;
+                shell.pid = args.get(3).and_then(|p| p.parse().ok()).unwrap_or(0);
+                let code = eval_script(&mut shell, &text);
+                let code = shell.should_exit.unwrap_or(code);
+                let code = intentshell::exec::run_exit_trap(&mut shell, code);
+                std::process::exit(code);
+            }
             "-c" => {
                 let mut shell = Shell::new(false);
                 start_logging(&mut shell, &rc_opts);

@@ -435,7 +435,7 @@ of one that
 .I command
 reads.
 The command runs at the same time, in a subshell.
-Not on Windows.
+On Windows the file is a temporary one, and the commands run one after another.
 .SS Globbing
 A word containing an unquoted
 .BR * ,
@@ -622,8 +622,9 @@ job that reads from the terminal is stopped until
 .B fg
 resumes it.
 In scripts a job reads nothing from the terminal.
-Windows has no job control, and only a single program runs in the background
-there.
+Windows has no job control. What is not a program runs there in the background
+in a new
+.BR ish .
 .SH REDIRECTION
 .TP
 .BI > " file"

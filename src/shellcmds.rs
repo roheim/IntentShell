@@ -253,7 +253,11 @@ pub fn watch_signals(shell: &Shell) -> bool {
         ok &= match shell.traps.get(*name) {
             Some(command) if command.is_empty() => sys::ignore_signal(name),
             Some(_) => sys::catch_signal(name),
-            None if cleanup && matches!(*name, "HUP" | "INT" | "TERM") => sys::catch_signal(name),
+            None if cleanup && matches!(*name, "HUP" | "INT" | "TERM") => {
+                // As far as the system has them.
+                sys::catch_signal(name);
+                true
+            }
             None => {
                 sys::release_signal(name);
                 true

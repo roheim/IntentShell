@@ -6,10 +6,10 @@
 use std::ffi::c_void;
 use std::fs::{self, File, Metadata};
 use std::io;
-use std::os::windows::io::{AsHandle, FromRawHandle, RawHandle};
+use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, RawHandle};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 type Handle = *mut c_void;
 type Bool = i32;
@@ -40,6 +40,14 @@ extern "system" {
     fn SetConsoleOutputCP(cp: u32) -> Bool;
     fn SetConsoleCP(cp: u32) -> Bool;
     fn FlushConsoleInputBuffer(h: Handle) -> Bool;
+    fn GetCurrentProcess() -> Handle;
+    fn GetProcessTimes(
+        process: Handle,
+        created: *mut [u32; 2],
+        ended: *mut [u32; 2],
+        kernel: *mut [u32; 2],
+        user: *mut [u32; 2],
+    ) -> Bool;
     fn CreatePipe(read: *mut Handle, write: *mut Handle, attrs: *mut c_void, size: Dword) -> Bool;
 }
 
@@ -174,13 +182,34 @@ pub fn unwatch_interrupt(_trapped: bool) {
     WATCHING.store(false, Ordering::Relaxed);
 }
 
+/// The two console events that `trap` knows, by the names of the signals that
+/// the same keys send elsewhere.
+const EVENTS: [(&str, i32, Dword); 2] = [("INT", 2, CTRL_C_EVENT), ("QUIT", 3, CTRL_BREAK_EVENT)];
+
+/// Bits by event: caught by a trap, ignored by one, and arrived.
+static CAUGHT: AtomicU32 = AtomicU32::new(0);
+static IGNORED: AtomicU32 = AtomicU32::new(0);
+static PENDING: AtomicU32 = AtomicU32::new(0);
+/// The shell is interactive, and neither key ends it.
+static STAYS: AtomicBool = AtomicBool::new(false);
+
 unsafe extern "system" fn ctrl_handler(event: Dword) -> Bool {
+    if event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT {
+        return 0;
+    }
+    if CAUGHT.load(Ordering::Relaxed) & (1 << event) != 0 {
+        PENDING.fetch_or(1 << event, Ordering::Relaxed);
+        return 1;
+    }
+    if IGNORED.load(Ordering::Relaxed) & (1 << event) != 0 {
+        return 1;
+    }
     // Swallow Ctrl-C / Ctrl-Break in the shell itself; the foreground child
     // sharing the console still receives the event and terminates.
     if WATCHING.load(Ordering::Relaxed) {
         INTERRUPTED.store(true, Ordering::Relaxed);
     }
-    (event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT) as Bool
+    STAYS.load(Ordering::Relaxed) as Bool
 }
 
 /// Forget keys that were typed but not read yet.
@@ -192,9 +221,16 @@ pub fn discard_typed_input() {
 
 /// Keep Ctrl-C from terminating the shell.
 pub fn ignore_sigint_in_shell() {
-    unsafe {
-        SetConsoleCtrlHandler(Some(ctrl_handler), 1);
-    }
+    STAYS.store(true, Ordering::Relaxed);
+    handle_events();
+}
+
+fn handle_events() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: the handler only touches atomics.
+        unsafe { SetConsoleCtrlHandler(Some(ctrl_handler), 1) };
+    });
 }
 
 /// Children keep the default Ctrl-C behaviour (a console handler is not
@@ -378,6 +414,45 @@ pub fn start_job_control() {}
 
 pub fn stop_job_control() {}
 
+/// Can the shell make a copy of itself? See `crate::copy` for what is done
+/// instead.
+pub const CAN_FORK: bool = false;
+
+/// CPU time of the programs that have ended, in units of 100 ns: user, system.
+static ENDED: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+
+/// Wait until a program has ended, and count the CPU time it used.
+pub fn wait_for(child: &mut Child) -> io::Result<ExitStatus> {
+    let status = child.wait()?;
+    count_times(child);
+    Ok(status)
+}
+
+fn count_times(child: &Child) {
+    let times = process_times(child.as_raw_handle() as Handle);
+    for (total, time) in ENDED.iter().zip(times) {
+        total.fetch_add(time, Ordering::Relaxed);
+    }
+}
+
+/// CPU time of a process, in units of 100 ns: user, system.
+fn process_times(process: Handle) -> [u64; 2] {
+    let (mut created, mut ended, mut kernel, mut user) =
+        ([0u32; 2], [0u32; 2], [0u32; 2], [0u32; 2]);
+    // SAFETY: each pointer is to a FILETIME, which is two 32-bit halves.
+    let ok = unsafe { GetProcessTimes(process, &mut created, &mut ended, &mut kernel, &mut user) };
+    let number = |t: [u32; 2]| u64::from(t[0]) | u64::from(t[1]) << 32;
+    if ok == 0 {
+        [0, 0]
+    } else {
+        [number(user), number(kernel)]
+    }
+}
+
+fn seconds(times: [u64; 2]) -> (f64, f64) {
+    (times[0] as f64 / 1e7, times[1] as f64 / 1e7)
+}
+
 pub fn job_control() -> bool {
     false
 }
@@ -409,7 +484,10 @@ pub fn wait_member(_pid: u32, child: Option<&mut Child>, block: bool) -> Waited 
     };
     match ended {
         Ok(None) => Waited::Running,
-        Ok(Some(status)) => Waited::Exited(exit_status_code(status)),
+        Ok(Some(status)) => {
+            count_times(child);
+            Waited::Exited(exit_status_code(status))
+        }
         Err(_) => Waited::Exited(127),
     }
 }
@@ -473,23 +551,56 @@ pub fn umask(_mode: Option<u32>) -> Option<u32> {
     None
 }
 
-/// `trap` handles only EXIT on Windows.
-pub fn catch_signal(_name: &str) -> bool {
-    false
+fn event_bit(name: &str) -> Option<u32> {
+    let (_, _, event) = EVENTS.iter().find(|(n, _, _)| *n == name)?;
+    Some(1 << event)
 }
 
-pub fn ignore_signal(_name: &str) -> bool {
-    false
+/// `trap` handles Ctrl-C (`INT`) and Ctrl-Break (`QUIT`) on Windows.
+pub fn catch_signal(name: &str) -> bool {
+    let Some(bit) = event_bit(name) else {
+        return false;
+    };
+    IGNORED.fetch_and(!bit, Ordering::Relaxed);
+    CAUGHT.fetch_or(bit, Ordering::Relaxed);
+    handle_events();
+    true
 }
 
-pub fn release_signal(_name: &str) {}
+pub fn ignore_signal(name: &str) -> bool {
+    let Some(bit) = event_bit(name) else {
+        return false;
+    };
+    CAUGHT.fetch_and(!bit, Ordering::Relaxed);
+    IGNORED.fetch_or(bit, Ordering::Relaxed);
+    handle_events();
+    true
+}
 
-pub fn signal_number(_name: &str) -> Option<i32> {
-    None
+pub fn release_signal(name: &str) {
+    if let Some(bit) = event_bit(name) {
+        CAUGHT.fetch_and(!bit, Ordering::Relaxed);
+        IGNORED.fetch_and(!bit, Ordering::Relaxed);
+    }
+}
+
+pub fn signal_number(name: &str) -> Option<i32> {
+    let (_, number, _) = EVENTS.iter().find(|(n, _, _)| *n == name)?;
+    Some(*number)
 }
 
 pub fn signal_waiting() -> Option<&'static str> {
-    None
+    let pending = PENDING.load(Ordering::Relaxed);
+    let found = EVENTS.iter().find(|(_, _, e)| pending & (1 << e) != 0);
+    found.map(|(name, _, _)| *name)
+}
+
+pub fn take_signal() -> Option<(&'static str, i32)> {
+    let (name, number, event) = EVENTS
+        .iter()
+        .find(|(_, _, e)| PENDING.load(Ordering::Relaxed) & (1 << e) != 0)?;
+    PENDING.fetch_and(!(1 << event), Ordering::Relaxed);
+    Some((name, *number))
 }
 
 pub fn suspend(_force: bool) -> io::Result<()> {
@@ -499,12 +610,10 @@ pub fn suspend(_force: bool) -> io::Result<()> {
     ))
 }
 
+/// CPU seconds `(user, system)` used by this process.
 pub fn own_times() -> (f64, f64) {
-    (0.0, 0.0)
-}
-
-pub fn take_signal() -> Option<(&'static str, i32)> {
-    None
+    // SAFETY: gives a constant that stands for this process.
+    seconds(process_times(unsafe { GetCurrentProcess() }))
 }
 
 /// Windows cannot replace a process: run the program and leave with its status.
@@ -513,8 +622,12 @@ pub fn replace_process(mut command: Command) -> io::Result<()> {
     std::process::exit(exit_status_code(status))
 }
 
+/// CPU seconds `(user, system)` used by the programs that have ended.
 pub fn children_times() -> (f64, f64) {
-    (0.0, 0.0)
+    seconds([
+        ENDED[0].load(Ordering::Relaxed),
+        ENDED[1].load(Ordering::Relaxed),
+    ])
 }
 
 fn no_substitution() -> io::Error {

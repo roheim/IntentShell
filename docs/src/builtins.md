@@ -46,11 +46,11 @@ syntax highlighting colors as a builtin.
 | `readonly [NAME[=value] ...]` | Protect variables. A later change is an error that ends the script. With no arguments, list them. |
 | `ulimit [-S\|-H] [-a\|-RESOURCE] [LIMIT]` | Show or set a resource limit: `-c`, `-d`, `-f` (the default), `-l`, `-m`, `-s` and `-v` in kbytes, `-n` open files, `-t` seconds, `-u` processes. `LIMIT` is a number, `unlimited`, `hard` or `soft`. Without `-S` or `-H` both limits are set; inside `( )` only the soft one, which is put back afterwards. Not on Windows. |
 | `umask [MODE]` | Show or set the octal mask for the permissions of new files. Not on Windows. |
-| `trap COMMAND EVENT ...`, `trap - EVENT ...`, `trap` | Run `COMMAND` on an event, stop doing so, or list the traps. An event is `EXIT`, a signal by name or number (`trap -l` lists them), `ERR` for a command that fails where `set -e` would end the script, `DEBUG` before every command, or `RETURN` when `source` or the function that set the trap ends (`set -T`: every function). An empty command ignores the signal. A trap runs when the command that was running has finished; a signal also ends `wait`. In a trap `$BASH_COMMAND` is the command that was running. Windows has no signals. |
+| `trap COMMAND EVENT ...`, `trap - EVENT ...`, `trap` | Run `COMMAND` on an event, stop doing so, or list the traps. An event is `EXIT`, a signal by name or number (`trap -l` lists them), `ERR` for a command that fails where `set -e` would end the script, `DEBUG` before every command, or `RETURN` when `source` or the function that set the trap ends (`set -T`: every function). An empty command ignores the signal. A trap runs when the command that was running has finished; a signal also ends `wait`. In a trap `$BASH_COMMAND` is the command that was running. Windows has only `INT` (`Ctrl+C`) and `QUIT` (`Ctrl+Break`). |
 | `getopts OPTSTRING NAME [ARG ...]` | Read the next option of `ARG ...` (default `$1 ...`) into `NAME`, its value into `OPTARG`. A `:` after a letter means it takes a value; a leading `:` turns off the messages. Status 1 when the options are done; `OPTIND` is the first argument left. |
 | `hash [-t] [NAME ...]` | Status 1 if there is no such command; `-t` prints its path. `ish` looks programs up each time, so there is nothing to forget with `-r`. |
-| `times` | The CPU time, user and system, of the shell and then of the programs it ran. Zero on Windows. |
-| `time PIPELINE` | Run it and print the elapsed and CPU time to standard error. CPU time covers programs, not builtins, and is zero on Windows. |
+| `times` | The CPU time, user and system, of the shell and then of the programs it ran. |
+| `time PIPELINE` | Run it and print the elapsed and CPU time to standard error. CPU time covers programs, not builtins. |
 | `true`, `false`, `:` | Return 0, 1 and 0. |
 | `shift [n]` | Drop the first `n` (default 1) positional parameters. Status 1 if there are fewer. |
 

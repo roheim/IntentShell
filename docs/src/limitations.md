@@ -45,14 +45,14 @@ These produce an error or "command not found", or are treated as plain text.
 ## Job control and platforms
 
 - At the prompt, `Ctrl+Z` does nothing for the programs of `$(...)`, or of a
-  pipeline that has a builtin, function or block in it.
-- On Windows there is no job control. Only a single program runs in the
-  background, and everything else runs in the foreground.
-- On Windows `trap` has only `EXIT`, `umask` is not available, `exec` runs the
-  program and then ends the shell, `time` reports no CPU time, there
-  is no `ulimit` or process substitution, and programs do not get descriptors
-  from 3 on. The
-  [`kernel`](builtins.md#kernel) settings are not available either.
+  pipeline that has a function, a block or a builtin such as `read` in it. The
+  shell runs those itself, so that they can set variables, and cannot stop.
+- Windows cannot copy a running process and has no signals. So there is no job
+  control, `exec` runs the program and then ends the shell, and
+  `<(command)` has to end before the command that reads it starts. `trap` has only
+  `EXIT`, `ERR`, `DEBUG`, `RETURN`, `INT` and `QUIT`.
+- Windows also has no `umask`, no `ulimit` and no [`kernel`](builtins.md#kernel)
+  settings, and programs there do not get descriptors from 3 on.
 
 ## Behavior that surprises people
 
