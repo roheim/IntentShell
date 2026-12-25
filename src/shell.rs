@@ -275,6 +275,7 @@ pub fn split_item(name: &str) -> Option<(&str, &str)> {
 
 impl Shell {
     pub fn new(interactive: bool) -> Self {
+        crate::printf::started();
         let intentshell_home = env::var_os("INTENTSHELL_HOME")
             .map(PathBuf::from)
             .or_else(|| crate::sys::home_dir().map(|h| h.join(".intentshell")))
@@ -887,8 +888,19 @@ impl Shell {
             }
             return None;
         }
-        let path_var = env::var_os("PATH")?;
-        for dir in env::split_paths(&path_var) {
+        Self::find_in(cmd, &env::var_os("PATH")?)
+    }
+
+    /// The program that the system came with, for `command -p`.
+    pub fn find_standard(cmd: &str) -> Option<PathBuf> {
+        if cfg!(windows) || crate::sys::is_path_like(cmd) {
+            return Self::find_executable(cmd);
+        }
+        Self::find_in(cmd, "/usr/bin:/bin:/usr/sbin:/sbin".as_ref())
+    }
+
+    fn find_in(cmd: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
+        for dir in env::split_paths(path) {
             for candidate in crate::sys::executable_candidates(&dir, cmd) {
                 if is_executable(&candidate) {
                     return Some(candidate);

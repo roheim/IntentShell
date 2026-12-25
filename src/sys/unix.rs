@@ -11,6 +11,9 @@ use std::path::Path;
 use libc::c_int;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::time::Duration;
+
+use super::Ready;
 
 // ---- pipes and standard streams ---------------------------------------------
 
@@ -98,6 +101,127 @@ impl Drop for RawModeGuard {
         unsafe {
             let _ = libc::tcsetattr(self.fd, libc::TCSAFLUSH, &self.orig);
         }
+    }
+}
+
+/// How the terminal behaves while `read` waits for keys.
+pub struct TypingMode {
+    fd: c_int,
+    orig: libc::termios,
+    /// Ctrl-C would have ended the shell, and is only noted meanwhile.
+    ends: bool,
+}
+
+impl TypingMode {
+    /// Show what is typed or not, and hand over whole lines or single keys.
+    pub fn enter(terminal: &File, echo: bool, by_key: bool) -> Option<Self> {
+        if echo && !by_key {
+            return None;
+        }
+        let fd = terminal.as_raw_fd();
+        // SAFETY: tcgetattr fills the struct, and `fd` is open during both calls.
+        unsafe {
+            let mut orig: libc::termios = std::mem::zeroed();
+            if libc::tcgetattr(fd, &mut orig) != 0 {
+                return None;
+            }
+            let handler: extern "C" fn(c_int) = note_interrupt;
+            let before = libc::signal(libc::SIGINT, handler as libc::sighandler_t);
+            let ends = before == libc::SIG_DFL;
+            if ends {
+                INTERRUPTED.store(false, Ordering::Relaxed);
+            } else {
+                libc::signal(libc::SIGINT, before);
+            }
+            let mut mode = orig;
+            if !echo {
+                mode.c_lflag &= !libc::ECHO;
+            }
+            if by_key {
+                mode.c_lflag &= !libc::ICANON;
+                mode.c_cc[libc::VMIN] = 1;
+                mode.c_cc[libc::VTIME] = 0;
+            }
+            libc::tcsetattr(fd, libc::TCSADRAIN, &mode);
+            Some(Self { fd, orig, ends })
+        }
+    }
+
+    /// The character that a key stands for.
+    pub fn typed(&self, c: char) -> char {
+        c
+    }
+
+    /// Put the terminal back. True if Ctrl-C has to end the shell now.
+    pub fn leave(self) -> bool {
+        self.ends && interrupted()
+    }
+}
+
+impl Drop for TypingMode {
+    fn drop(&mut self) {
+        // SAFETY: the mode was read from this terminal.
+        unsafe {
+            libc::tcsetattr(self.fd, libc::TCSADRAIN, &self.orig);
+            if self.ends {
+                libc::signal(libc::SIGINT, libc::SIG_DFL);
+            }
+        }
+    }
+}
+
+/// End the shell as Ctrl-C does.
+pub fn end_by_interrupt() {
+    // SAFETY: raise has no preconditions.
+    unsafe {
+        libc::raise(libc::SIGINT);
+    }
+}
+
+/// Wait until `file` has something to read or is at its end, for as long as
+/// it takes with no `limit`.
+pub fn wait_readable(file: &File, limit: Option<Duration>) -> io::Result<Ready> {
+    let mut poll = libc::pollfd {
+        fd: file.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let limit = limit.map_or(-1, |t| {
+        // Rounded up, so that a short time does not become none.
+        t.as_micros().div_ceil(1000).min(c_int::MAX as u128) as c_int
+    });
+    // SAFETY: one descriptor, which `file` keeps open.
+    match unsafe { libc::poll(&mut poll, 1, limit) } {
+        0 => Ok(Ready::No),
+        n if n > 0 => Ok(Ready::Yes),
+        _ => match io::Error::last_os_error() {
+            e if e.kind() == io::ErrorKind::Interrupted => Ok(Ready::Interrupted),
+            e => Err(e),
+        },
+    }
+}
+
+/// The local time `seconds` after 1970, written as `strftime` does.
+pub fn format_time(format: &str, seconds: i64) -> String {
+    extern "C" {
+        fn tzset();
+    }
+    let Ok(format) = std::ffi::CString::new(format) else {
+        return String::new();
+    };
+    // SAFETY: localtime_r fills `time`, and strftime writes at most as much as
+    // the buffer holds.
+    unsafe {
+        let mut time: libc::tm = std::mem::zeroed();
+        tzset();
+        let seconds = seconds as libc::time_t;
+        if libc::localtime_r(&seconds, &mut time).is_null() {
+            return String::new();
+        }
+        let mut text = vec![0u8; 256 + 64 * format.as_bytes().len()];
+        let len = libc::strftime(text.as_mut_ptr().cast(), text.len(), format.as_ptr(), &time);
+        text.truncate(len);
+        String::from_utf8_lossy(&text).into_owned()
     }
 }
 
@@ -856,6 +980,27 @@ pub fn is_fifo(meta: &Metadata) -> bool {
 pub fn is_socket(meta: &Metadata) -> bool {
     use std::os::unix::fs::FileTypeExt;
     meta.file_type().is_socket()
+}
+
+/// The tests of a file that only Unix knows: `b` and `c` for devices, `g`, `u`
+/// and `k` for mode bits, `G` for the group of this process.
+pub fn file_test(test: char, meta: &Metadata) -> bool {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    match test {
+        'b' => meta.file_type().is_block_device(),
+        'c' => meta.file_type().is_char_device(),
+        'g' => meta.mode() & 0o2000 != 0,
+        'u' => meta.mode() & 0o4000 != 0,
+        'k' => meta.mode() & 0o1000 != 0,
+        // SAFETY: getegid has no preconditions and cannot fail.
+        'G' => meta.gid() == unsafe { libc::getegid() },
+        _ => false,
+    }
+}
+
+/// Start a program under another name (`exec -a`).
+pub fn set_arg0(command: &mut Command, name: &str) {
+    command.arg0(name);
 }
 
 /// Are these two names for the same file? (`test -ef`)

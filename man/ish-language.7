@@ -497,8 +497,9 @@ make several words; other braces stay as they are.
 .SH ARITHMETIC
 Arithmetic uses signed 64-bit integers that wrap on overflow.
 Numbers are decimal, hexadecimal (\c
-.BR 0x1F )
-or, with a leading 0, octal.
+.BR 0x1F ),
+octal with a leading 0, or in a base from 2 to 64, as in
+.BR 16#ff .
 The assignment operators (\c
 .B =
 .B +=
@@ -972,7 +973,8 @@ The
 .BR sh (1)
 form
 .IB name "() { " commands "; }"
-works too, without named parameters.
+works too, also after the word
+.BR function , without named parameters.
 .RS
 .nf
 fn \fIname\fR(\fIparam\fR, \fIparam\fR)
@@ -1058,18 +1060,9 @@ and other variables that
 .BR bash (1)
 sets are empty.
 .IP \(bu 3
-.BR "function name" ,
-.BR shopt ,
-extended patterns such as
-.BR @(a|b) ,
-and all options of
-.B read
-but
-.BR \-r ,
-.BR \-p ,
-.B \-a
-and
-.B \-u
+.B shopt
+and extended patterns such as
+.B @(a|b)
 are not supported.
 .PP
 .B "set \-o sh"

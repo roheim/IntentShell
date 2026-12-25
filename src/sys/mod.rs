@@ -6,6 +6,16 @@
 //! `std::os::unix` directly. `unix.rs` covers Linux and macOS, `windows.rs` covers native Windows
 //! (declaring the few kernel32 functions it needs, so no extra crate).
 
+/// Is there something to read?
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ready {
+    Yes,
+    /// Not in the time given.
+    No,
+    /// A signal came first.
+    Interrupted,
+}
+
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]

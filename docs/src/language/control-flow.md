@@ -116,7 +116,8 @@ variable keeps its last value after the loop. `done` is accepted in place of
 `end`. `for a in "$@"` visits each argument. Without `in`, it goes
 through the arguments. There is also [`for ((i = 0; i < 3; i++))`](arithmetic.md#commands). Because there is no word splitting, `for w in $text` iterates once. To
 loop over lines, put them in a [list](expansion.md#lists) or read them with
-`while read`:
+`while read`. The body can also be in braces on the same line, as in
+`for x in a b; { echo $x; }`:
 
 ```ish
 branches=[$(git branch)]
@@ -201,6 +202,7 @@ no effect at the interactive prompt or while startup files run.
 
 The `sh` form `name() { ...; }` works too. It has no named parameters, so it
 reads `$1`, `$2` and so on, and `name() ( ... )` runs in a subshell.
+`function name { ...; }` is the same.
 
 ```ish
 fn greet(name, greeting)

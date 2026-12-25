@@ -14,7 +14,8 @@ echo $((0x10 + 1))         # 17
 ```
 
 Whole numbers are signed 64-bit integers that wrap on overflow. They are written
-in decimal or hexadecimal (`0x1F`). A variable that is unset, empty or not a number counts as
+in decimal, hexadecimal (`0x1F`), octal (`017`) or any base from 2 to 64 (`2#101`,
+`16#$digits`). A variable that is unset, empty or not a number counts as
 0. `$?` may be used. Whitespace is ignored.
 
 ## Decimal numbers

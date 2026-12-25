@@ -270,8 +270,14 @@ Like
 .BR command ,
 for builtins only.
 .TP
-.BR exec " \fICOMMAND\fR..."
+.BR exec " [" \-a " \fINAME\fR] [" \-c "] [" \-l "] \fICOMMAND\fR..."
 Replace the shell with a program.
+.B \-a
+gives it another name,
+.B \-c
+an empty environment, and
+.B \-l
+makes it a login shell.
 With only redirections, they stay for the rest of the script.
 Inside
 .B ( )
@@ -307,8 +313,14 @@ both limits are set; inside
 only the soft one, which is put back afterwards.
 Not on Windows.
 .TP
-.BR umask " [\fIMODE\fR]"
-Show or set the octal mask for the permissions of new files.
+.BR umask " [" \-S "] [" \-p "] [\fIMODE\fR]"
+Show or set the mask for the permissions of new files, in octal or as what to
+allow:
+.BR "umask u=rwx,g=rx,o=" .
+.B \-S
+shows it that way and
+.B \-p
+as a command.
 .TP
 .BR trap " [\fICOMMAND\fR \fIEVENT\fR...]"
 Run
@@ -365,6 +377,20 @@ exists and is not empty
 has an execute permission bit set
 .IP "\fB\-v\fR \fIname\fR" 12
 is the name of a variable that is set
+.IP "\fB\-t\fR \fIfd\fR" 12
+is a descriptor of a terminal
+.IP "\fB\-o\fR \fIoption\fR" 12
+is an option of
+.B "set \-o"
+that is on
+.IP "\fB\-O\fR, \fB\-G\fR \fIfile\fR" 12
+belongs to you, to your group
+.IP "\fB\-N\fR \fIfile\fR" 12
+was changed since it was last read
+.IP "\fB\-b\fR, \fB\-c\fR \fIfile\fR" 12
+is a block or character device
+.IP "\fB\-g\fR, \fB\-u\fR, \fB\-k\fR \fIfile\fR" 12
+has its set-group-ID, set-user-ID or sticky bit set
 .IP "\fB\-z\fR \fIstring\fR" 12
 is empty
 .IP "\fB\-n\fR \fIstring\fR" 12
@@ -430,15 +456,21 @@ Print
 after interpreting the same escapes as
 .BR "echo \-e" ,
 filling in
-.B "%s %b %c %d %i %u %o %x %X %e %f %%"
+.B "%s %b %c %d %i %u %o %x %X %e %f %g %%"
 with the usual flags, width and precision.
+.B %q
+quotes the argument for the shell, and
+.B %(\fIformat\fP)T
+prints a time in seconds since 1970 as
+.BR date (1)
+does; \-1 is now.
 The format is used again while arguments are left.
 No newline is added.
 .B "printf \-v"
 .I name
 puts the text into a variable instead.
 .TP
-.BR read " [" \-r "] [" \-p " \fIprompt\fR] [" \-a " \fIname\fR] [\fINAME\fR ...]"
+.BR read " [\fIoption\fR ...] [\fINAME\fR ...]"
 Read one line from standard input.
 Each
 .I NAME
@@ -447,14 +479,34 @@ line; with no
 .I NAME
 the line goes into
 .BR REPLY .
-.B \-a
-puts the words into the list
-.IR name .
-.B \-p
-prints a prompt first.
-.B "\-u \fIn\fP"
-reads from descriptor
-.IR n .
+Options, which can be written together:
+.RS
+.IP "\fB\-a\fR \fIname\fR" 12
+put the words into a list
+.IP "\fB\-d\fR \fIchar\fR" 12
+read up to this character, or up to a zero byte if it is empty
+.IP "\fB\-e\fR" 12
+edit the line with the keys of the prompt;
+.BI \-i " text"
+starts with a text
+.IP "\fB\-n\fR \fIcount\fR" 12
+read at most so many characters, without waiting for Enter
+.IP "\fB\-N\fR \fIcount\fR" 12
+read exactly so many characters, and do not split them
+.IP "\fB\-p\fR \fIprompt\fR" 12
+print a prompt first
+.IP "\fB\-r\fR" 12
+keep backslashes, which matters only after
+.B "set \-o sh"
+.IP "\fB\-s\fR" 12
+do not show what is typed
+.IP "\fB\-t\fR \fIseconds\fR" 12
+give up after that time, with status 142
+.IP "\fB\-u\fR \fIn\fR" 12
+read from descriptor
+.I n
+.RE
+.IP
 A set
 .B IFS
 gives the separating characters instead.

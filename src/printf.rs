@@ -1,5 +1,5 @@
-//! The `printf` builtin: `%s %b %c %d %i %u %o %x %X %e %E %f %F %%` with
-//! the usual flags, width and precision.
+//! The `printf` builtin: `%s %b %c %d %i %u %o %x %X %e %E %f %F %g %G %q
+//! %(FORMAT)T %%` with the usual flags, width and precision.
 
 /// The formatted text and the first problem found, if any. As in `sh`, the
 /// format is used again until every argument has been printed.
@@ -65,11 +65,34 @@ pub fn format(
                 break;
             };
             i += 1;
+            if conv == '(' {
+                let rest = &fmt[i..];
+                let close = rest.windows(2).position(|w| w == [')', 'T']);
+                if let Some(close) = close {
+                    let form: String = rest[..close].iter().collect();
+                    i += close + 2;
+                    let arg = next();
+                    let seconds = match arg.as_deref().map(str::trim) {
+                        // -1 is now, and so is nothing at all.
+                        None | Some("" | "-1") => crate::history::now_unix() as i64,
+                        Some("-2") => started() as i64,
+                        Some(s) => integer(s).unwrap_or_else(|| {
+                            problem.get_or_insert_with(|| format!("'{s}' is not a number"));
+                            0
+                        }),
+                    };
+                    let form = if form.is_empty() { "%X" } else { &form };
+                    let text = crate::sys::format_time(form, seconds);
+                    spec.zero = false;
+                    spec.pad(&mut out, "", &cut(&text, spec.precision));
+                    continue;
+                }
+            }
             if conv == '%' {
                 out.push('%');
                 continue;
             }
-            if !"sbcdiuoxXeEfF".contains(conv) {
+            if !"sbcdiuoxXeEfFgGq".contains(conv) {
                 problem.get_or_insert_with(|| {
                     format!(
                         "unsupported conversion '{}'",
@@ -87,8 +110,9 @@ pub fn format(
             let (prefix, body) = match conv {
                 's' => (String::new(), cut(&text, spec.precision)),
                 'b' => (String::new(), cut(&unescape(&text), spec.precision)),
+                'q' => (String::new(), cut(&quote(&text), spec.precision)),
                 'c' => (String::new(), text.chars().take(1).collect()),
-                'e' | 'E' | 'f' | 'F' => {
+                'e' | 'E' | 'f' | 'F' | 'g' | 'G' => {
                     let v: f64 = match arg.as_deref().map(str::trim) {
                         None | Some("") => 0.0,
                         Some(s) => s.parse().unwrap_or_else(|_| {
@@ -99,6 +123,7 @@ pub fn format(
                     let p = spec.precision.unwrap_or(6);
                     let digits = match conv {
                         'f' | 'F' => format!("{:.p$}", v.abs()),
+                        'g' | 'G' => general(v.abs(), p, conv == 'G', spec.alternate),
                         _ => exponent(v.abs(), p, conv == 'E'),
                     };
                     let sign = if v.is_sign_negative() { "-" } else { spec.sign };
@@ -135,7 +160,7 @@ pub fn format(
                     (prefix.to_string(), digits)
                 }
             };
-            spec.zero &= !matches!(conv, 's' | 'b' | 'c');
+            spec.zero &= !matches!(conv, 's' | 'b' | 'c' | 'q');
             spec.pad(&mut out, &prefix, &body);
         }
         if used >= args.len() || used == before {
@@ -213,4 +238,74 @@ fn exponent(v: f64, precision: usize, upper: bool) -> String {
     let sign = if exp < 0 { '-' } else { '+' };
     let e = if upper { 'E' } else { 'e' };
     format!("{mantissa}{e}{sign}{:02}", exp.abs())
+}
+
+/// C's `%g`: whichever of `%e` and `%f` is shorter, without zeros at the end.
+fn general(v: f64, precision: usize, upper: bool, zeros: bool) -> String {
+    if !v.is_finite() {
+        return v.to_string();
+    }
+    let digits = precision.max(1);
+    let written = exponent(v, digits - 1, upper);
+    let power: i32 = written
+        .rsplit(['e', 'E'])
+        .next()
+        .and_then(|e| e.parse().ok())
+        .unwrap_or(0);
+    let trim = |s: &str| match s.contains('.') && !zeros {
+        true => s.trim_end_matches('0').trim_end_matches('.').to_string(),
+        false => s.to_string(),
+    };
+    if power < -4 || power >= digits as i32 {
+        let at = written.find(['e', 'E']).unwrap_or(written.len());
+        return trim(&written[..at]) + &written[at..];
+    }
+    let decimals = (digits as i32 - 1 - power).max(0) as usize;
+    trim(&format!("{v:.decimals$}"))
+}
+
+/// When the shell started, for `%(...)T` with -2.
+pub fn started() -> u64 {
+    static STARTED: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *STARTED.get_or_init(crate::history::now_unix)
+}
+
+/// `text` so that the shell reads it back as one word.
+pub fn quote(text: &str) -> String {
+    if text.is_empty() {
+        return "''".to_string();
+    }
+    if text.chars().any(char::is_control) {
+        let mut out = "$'".to_string();
+        for c in text.chars() {
+            match c {
+                '\n' => out.push_str("\\n"),
+                '\t' => out.push_str("\\t"),
+                '\r' => out.push_str("\\r"),
+                '\x1b' => out.push_str("\\E"),
+                '\\' | '\'' => out.extend(['\\', c]),
+                c if c.is_control() => out.push_str(&format!("\\{:03o}", c as u32)),
+                c => out.push(c),
+            }
+        }
+        out.push('\'');
+        return out;
+    }
+    let plain = |c: char| c.is_alphanumeric() || "%+-./:=@_".contains(c);
+    if cfg!(windows) && !text.chars().all(plain) {
+        // The backslash is for paths there.
+        return format!("'{}'", text.replace('\'', "'\\''"));
+    }
+    let mut out = String::new();
+    for (i, c) in text.chars().enumerate() {
+        let special = match c {
+            '~' | '#' => i == 0,
+            _ => " !\"$&'()*,;<>?[\\]^`{|}".contains(c),
+        };
+        if special {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }

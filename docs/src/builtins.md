@@ -41,12 +41,12 @@ syntax highlighting colors as a builtin.
 | `source FILE`, `. FILE` | Run `FILE` in the current shell, so its definitions and variables stay. `return` ends the file early. |
 | `exit [n]` | Exit with status `n` (default: the last status). |
 | `eval ARG ...` | Join the arguments and run them as a script in the current shell. |
-| `command NAME ...`, `builtin NAME ...` | Run `NAME` without looking at aliases and functions; `builtin` accepts only builtins. `command -v NAME` prints what would run, `command -V NAME` describes it, both with status 1 when there is nothing. |
-| `exec COMMAND ...` | Replace the shell with a program. With only redirections, as in `exec >log 2>&1`, they stay for the rest of the script. Inside `( )` and `$( )`, and on Windows, the program runs and then that shell ends. |
+| `command NAME ...`, `builtin NAME ...` | Run `NAME` without looking at aliases and functions; `builtin` accepts only builtins. `command -p NAME` finds a program where the system keeps its own, whatever `PATH` says. `command -v NAME` prints what would run, `command -V NAME` describes it, both with status 1 when there is nothing. |
+| `exec [-a NAME] [-c] [-l] COMMAND ...` | Replace the shell with a program. `-a` gives it another name, `-c` an empty environment, and `-l` makes it a login shell. With only redirections, as in `exec >log 2>&1`, they stay for the rest of the script. Inside `( )` and `$( )`, and on Windows, the program runs and then that shell ends. |
 | `local NAME[=value] ...` | Give a variable a value inside a function. Everything a function changes is discarded when it returns, with or without `local`. |
 | `readonly [NAME[=value] ...]` | Protect variables. A later change is an error that ends the script. With no arguments, list them. |
 | `ulimit [-S\|-H] [-a\|-RESOURCE] [LIMIT]` | Show or set a resource limit: `-c`, `-d`, `-f` (the default), `-l`, `-m`, `-s` and `-v` in kbytes, `-n` open files, `-t` seconds, `-u` processes. `LIMIT` is a number, `unlimited`, `hard` or `soft`. Without `-S` or `-H` both limits are set; inside `( )` only the soft one, which is put back afterwards. Not on Windows. |
-| `umask [MODE]` | Show or set the octal mask for the permissions of new files. Not on Windows. |
+| `umask [-S] [-p] [MODE]` | Show or set the mask for the permissions of new files: octal, as in `umask 022`, or what to allow, as in `umask u=rwx,g=rx,o=`. `-S` shows it that way and `-p` as a command. Not on Windows. |
 | `trap COMMAND EVENT ...`, `trap - EVENT ...`, `trap` | Run `COMMAND` on an event, stop doing so, or list the traps. An event is `EXIT`, a signal by name or number (`trap -l` lists them), `ERR` for a command that fails where `set -e` would end the script, `DEBUG` before every command, or `RETURN` when `source` or the function that set the trap ends (`set -T`: every function). An empty command ignores the signal. A trap runs when the command that was running has finished; a signal also ends `wait`. In a trap `$BASH_COMMAND` is the command that was running. Windows has only `INT` (`Ctrl+C`) and `QUIT` (`Ctrl+Break`). |
 | `getopts OPTSTRING NAME [ARG ...]` | Read the next option of `ARG ...` (default `$1 ...`) into `NAME`, its value into `OPTARG`. A `:` after a letter means it takes a value; a leading `:` turns off the messages. Status 1 when the options are done; `OPTIND` is the first argument left. |
 | `hash [-t] [NAME ...]` | Status 1 if there is no such command; `-t` prints its path. `ish` looks programs up each time, so there is nothing to forget with `-r`. |
@@ -77,11 +77,18 @@ for `cd ../..`.
 | `-x FILE` | any execute permission bit is set |
 | `A -nt B`, `A -ot B` | `A` is newer, older than `B` (a missing file is the oldest) |
 | `A -ef B` | both names are the same file |
+| `-t FD` | descriptor `FD` is a terminal, as in `test -t 1` |
+| `-o OPTION` | the option of `set -o` is on |
+| `-O FILE`, `-G FILE` | it belongs to you, to your group |
+| `-N FILE` | it was changed since it was last read |
+| `-b FILE`, `-c FILE` | it is a block or character device |
+| `-g FILE`, `-u FILE`, `-k FILE` | its set-group-ID, set-user-ID or sticky bit is set |
 | `-z STRING` | the string is empty |
 | `-n STRING` | the string is not empty |
 | `-v NAME` | the variable is set, also when it is empty |
 | `! STRING` | the string is empty |
 | `A = B`, `A == B`, `A != B` | string comparison |
+| `A '<' B`, `A '>' B` | the order of two strings; quoted, because `<` alone is a redirection (not in `[[ ]]`) |
 | `A -eq B`, `-ne`, `-lt`, `-le`, `-gt`, `-ge` | integer comparison |
 | `! EXPR...` | a longer expression is false |
 
@@ -98,9 +105,26 @@ if test -f a && test -f b then echo both end
 | Command | What it does |
 |---|---|
 | `echo [-n] [-e] ARG ...` | Print the arguments separated by spaces, plus a newline. `-n` omits the newline; `-e` interprets `\n`, `\t`, `\r`, `\\` and `\0`. `-ne` and `-en` work. Options are recognized only before the first other argument. |
-| `printf FORMAT [ARG ...]` | Print `FORMAT` with the same escapes as `echo -e`, filling in `%s %b %c %d %i %u %o %x %X %e %f %%` with the usual flags, width and precision (`%-5s`, `%03d`, `%.2f`). The format is used again while arguments are left. A missing argument is empty or 0; a bad number gives status 1. No newline is added. `printf -v NAME FORMAT ...` puts the text into `NAME` instead. |
-| `read [-r] [-p PROMPT] [-u FD] [-a NAME] [NAME ...]` | Read one line from standard input. Each `NAME` gets one word, split at spaces and tabs, and the last gets the rest of the line; with no `NAME` the line goes into `REPLY`. `-a` puts the words into the list `NAME`. `-p` prints a prompt first. `-u` reads from [descriptor](language/pipelines.md#other-descriptors) `FD`. A set `IFS` gives the separating characters instead, as in `IFS=: read user rest`. Backslashes are kept, so `-r` only matters after `set -o sh`. Status 1 at end of file. |
+| `printf FORMAT [ARG ...]` | Print `FORMAT` with the same escapes as `echo -e`, filling in `%s %b %c %d %i %u %o %x %X %e %f %g %%` with the usual flags, width and precision (`%-5s`, `%03d`, `%.2f`). The format is used again while arguments are left. A missing argument is empty or 0; a bad number gives status 1. `%q` quotes the argument for the shell. `%(FORMAT)T` prints a time in seconds since 1970 as `date` does, as in `printf '%(%Y-%m-%d)T\n' -1`; -1 or nothing is now, -2 is when the shell started. No newline is added. `printf -v NAME FORMAT ...` puts the text into `NAME` instead. |
+| `read [OPTION ...] [NAME ...]` | Read one line from standard input. Each `NAME` gets one word, split at spaces and tabs, and the last gets the rest of the line; with no `NAME` the line goes into `REPLY`. A set `IFS` gives the separating characters instead, as in `IFS=: read user rest`. Status 1 at end of file. The options are [below](#options-of-read). |
 | `mapfile [-t] [-n COUNT] [-s SKIP] [-u FD] [NAME]`, `readarray` | Read all lines of standard input into the list `NAME` (default `MAPFILE`), as in `ls \| mapfile -t rows`. `-t` removes the line ends, `-n` stops after `COUNT` lines and `-s` leaves out the first ones. |
+
+#### Options of read
+
+| Option | What it does |
+|---|---|
+| `-a NAME` | Put the words into the list `NAME`. |
+| `-d CHAR` | Read up to `CHAR` instead of the end of the line; `-d ''` reads up to a zero byte, so all of a text file. |
+| `-e` | Edit the line with the keys of the prompt, when it is typed. `-i TEXT` starts with `TEXT`. |
+| `-n COUNT` | Read at most `COUNT` characters. Keys count at once, without `Enter`: `read -n 1 key`. |
+| `-N COUNT` | Read exactly `COUNT` characters, also line ends, and do not split them. |
+| `-p PROMPT` | Print a prompt first. |
+| `-r` | Keep backslashes. They are kept anyway, except after `set -o sh`. |
+| `-s` | Do not show what is typed, as for a password. |
+| `-t SECONDS` | Give up after that time, which may be `0.5`, with status 142 and what was there. `-t 0` only asks whether there is input. |
+| `-u FD` | Read from [descriptor](language/pipelines.md#other-descriptors) `FD`. |
+
+Options can be written together, as in `read -rsn1 key`.
 
 ## Job control
 

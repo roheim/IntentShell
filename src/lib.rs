@@ -38,6 +38,7 @@ pub mod pattern;
 pub mod printf;
 pub mod procsub;
 pub mod rc;
+pub mod readcmd;
 pub mod regex;
 pub mod risk;
 pub mod scrub;

@@ -50,20 +50,10 @@ would, so check for them when you port a script.
 These produce an error or "command not found", or are treated as plain text.
 `ish check` finds most of them in a script:
 
-- the options `-t`, `-s`, `-n`, `-N`, `-d`, `-i` and `-e` of `read`, and options written
-  together, as in `read -ra`: write `read -a`
-- `function name { ... }`: write `name() { ... }` or `fn name() ... end`
-- `for x in a b; { ... }` with braces
 - parameter expansion other than the listed
   [string operators](language/expansion.md#string-operators), such as
   `${NAME@A}`, `${NAME@E}` and `${NAME@a}`
 - extended patterns such as `@(a|b)` and `!(a)`, and `shopt`
-- numbers in another base, `$((16#ff))`: `0x` and a leading `0` work
-- `%q`, `%g` and `%(...)T` in `printf`
-- the tests `-t`, `-o OPTION`, `-O`, `-G`, `-N`, `-g`, `-u`, `-k`, `-b` and `-c`, and `<` and `>`
-  in `test` and `[` (`[[ a < b ]]` works)
-- `exec -a NAME`, `command -p`, and letters in `umask`, as in `umask -S` and
-  `umask u=rwx`
 - `coproc`, `caller`, `enable`, `complete`, `compgen`, `bind`, `fc` and `logout`
 - `set` options that `set -o` does not list, such as `-h`, `-k` and `-o vi`
 - reading `/etc/profile` and `~/.profile` at login, unless you
@@ -78,7 +68,8 @@ These produce an error or "command not found", or are treated as plain text.
   control, `exec` runs the program and then ends the shell, and
   `<(command)` has to end before the command that reads it starts. `trap` has only
   `EXIT`, `ERR`, `DEBUG`, `RETURN`, `INT` and `QUIT`.
-- Windows also has no `umask`, no `ulimit` and no [`kernel`](builtins.md#kernel)
+- Windows also has no `umask`, no `ulimit`, none of the tests `-b`, `-c`, `-g`, `-u`,
+  `-k` and `-G` (they are false) and no [`kernel`](builtins.md#kernel)
   settings, and programs there do not get descriptors from 3 on.
 
 ## Behavior that surprises people

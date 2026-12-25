@@ -109,10 +109,17 @@ Object.assign(repository, {
   },
 
   // -- blocks --
-  blocks: { patterns: include('if', 'for', 'select', 'while', 'match', 'try', 'fn') },
+  blocks: { patterns: include('if', 'for-braces', 'for', 'select', 'while', 'match', 'try', 'fn', 'function') },
   if: block('if', 'if', ['end', 'fi']),
   while: block('while', 'loop', ['end', 'done']),
   try: block('try', 'try', ['end']),
+  // `for x in a b; { ... }` has no `end`, so nothing may stay open.
+  'for-braces': {
+    match:
+      `(${word('for', 'select')})(?:[ \\t]+(${NAME})(?:[ \\t]+(${word('in')}))?)?` +
+      `(?=(?:[^;\\n]*;|[ \\t]*\\(\\([^\\n]*\\)\\)[ \\t]*;?)[ \\t]*\\{(?:[ \\t]|$))`,
+    captures: caps({ 1: BLOCK, 2: 'variable.other.assignment.ish', 3: BLOCK }),
+  },
   for: {
     ...block('for', 'loop', ['end', 'done'], [
       {
@@ -169,6 +176,12 @@ Object.assign(repository, {
     ]),
     begin: `(${word('fn')})(?:[ \\t]+([^${DELIM}#]+))?`,
     beginCaptures: caps({ 1: 'storage.type.function.ish', 2: 'entity.name.function.ish' }),
+  },
+
+  // `function name { ... }`, as in bash.
+  function: {
+    match: `(${word('function')})[ \\t]+([^${DELIM}#]+)`,
+    captures: caps({ 1: 'storage.type.function.ish', 2: 'entity.name.function.ish' }),
   },
 
   flow: {
@@ -381,7 +394,7 @@ Object.assign(repository, {
     patterns: [
       { begin: '\\(', end: '\\)', patterns: include('arithmetic-expression') },
       ...include('expansion'),
-      { name: 'constant.numeric.ish', match: '\\b(?:0[xX][0-9A-Fa-f]+|[0-9]+)\\b' },
+      { name: 'constant.numeric.ish', match: '\\b(?:[0-9]+#[0-9A-Za-z@_]+|0[xX][0-9A-Fa-f]+|[0-9]+)\\b' },
       { name: 'variable.other.ish', match: NAME },
       { name: 'keyword.operator.arithmetic.ish', match: '<<|>>|[<>=!]=|&&|\\|\\||[-+*/%<>!~&|^?:]' },
     ],

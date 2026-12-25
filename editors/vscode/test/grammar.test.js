@@ -36,6 +36,16 @@ test('blocks', () => {
   assert.deepEqual(texts('fn add(a, b) echo $a end', 'entity.name.function.ish'), ['add']);
 });
 
+test('function NAME and loops with braces', () => {
+  assert.deepEqual(texts('function add { echo $1; }', 'entity.name.function.ish'), ['add']);
+  assert.deepEqual(texts('function add() { echo $1; }', 'storage.type.function.ish'), ['function']);
+  assert.deepEqual(keywords('for x in a b; { echo $x; }'), ['for', 'in']);
+  closed('for x in a b; { echo $x; }');
+  closed('for ((i = 0; i < 3; i++)) { echo $i; }');
+  closed('for x in a b; do { echo $x; }; done');
+  assert.deepEqual(texts('echo $((16#ff + 1))', 'constant.numeric'), ['16#ff', '1']);
+});
+
 test('reserved words are ordinary arguments outside their block', () => {
   assert.deepEqual(keywords('echo done; echo if end'), []);
   assert.deepEqual(keywords('if a then echo done do end'), ['if', 'then', 'end']);

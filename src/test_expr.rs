@@ -8,41 +8,31 @@ use crate::sys;
 
 /// Operators that take one operand.
 pub const UNARY: &[&str] = &[
-    "-e", "-f", "-d", "-z", "-n", "-s", "-L", "-h", "-x", "-r", "-w", "-p", "-S",
+    "-e", "-f", "-d", "-z", "-n", "-s", "-L", "-h", "-x", "-r", "-w", "-p", "-S", "-v", "-o", "-t",
+    "-b", "-c", "-g", "-u", "-k", "-O", "-G", "-N",
 ];
 /// Operators between two operands.
 pub const BINARY: &[&str] = &[
-    "=", "==", "!=", "-eq", "-ne", "-lt", "-le", "-gt", "-ge", "-nt", "-ot", "-ef",
+    "=", "==", "!=", "-eq", "-ne", "-lt", "-le", "-gt", "-ge", "-nt", "-ot", "-ef", "<", ">",
 ];
 
 /// Evaluate the words of a `test`. An `Err` is a mistake in the expression,
 /// which is status 2 and neither true nor false.
-/// [`eval`] with `-v NAME`, which asks the shell whether a variable is set.
-pub fn eval_in(shell: &Shell, args: &[String]) -> Result<bool, String> {
-    match args {
-        [op, name] if op == "-v" => {
-            Ok(shell.get_list(name).is_some() || shell.get_var(name).is_some())
-        }
-        [not, op, name] if not == "!" && op == "-v" => {
-            Ok(!eval_in(shell, &[op.clone(), name.clone()])?)
-        }
-        _ => eval(args),
-    }
-}
-
-pub fn eval(args: &[String]) -> Result<bool, String> {
+pub fn eval(shell: &Shell, args: &[String]) -> Result<bool, String> {
     // Up to three words the number of words decides what they are, so that
     // `test "$x" = -a` works whatever `$x` holds.
     match args {
         [] => Ok(false),
         [a] => Ok(!a.is_empty()),
         [not, a] if not == "!" => Ok(a.is_empty()),
-        [op, a] => unary(op, a),
+        // `-a FILE` is an old way to write `-e FILE`.
+        [op, a] if op == "-a" => unary(shell, "-e", a),
+        [op, a] => unary(shell, op, a),
         [a, op, b] if BINARY.contains(&op.as_str()) => binary(a, op, b),
-        [not, rest @ ..] if not == "!" && rest.len() == 2 => Ok(!eval(rest)?),
+        [not, rest @ ..] if not == "!" && rest.len() == 2 => Ok(!eval(shell, rest)?),
         _ => {
             let mut at = 0;
-            let value = or(args, &mut at)?;
+            let value = or(shell, args, &mut at)?;
             match args.get(at) {
                 None => Ok(value),
                 Some(word) => Err(format!("unexpected '{word}'")),
@@ -51,25 +41,25 @@ pub fn eval(args: &[String]) -> Result<bool, String> {
     }
 }
 
-fn or(args: &[String], at: &mut usize) -> Result<bool, String> {
-    let mut value = and(args, at)?;
+fn or(shell: &Shell, args: &[String], at: &mut usize) -> Result<bool, String> {
+    let mut value = and(shell, args, at)?;
     while args.get(*at).is_some_and(|a| a == "-o") {
         *at += 1;
-        value |= and(args, at)?;
+        value |= and(shell, args, at)?;
     }
     Ok(value)
 }
 
-fn and(args: &[String], at: &mut usize) -> Result<bool, String> {
-    let mut value = term(args, at)?;
+fn and(shell: &Shell, args: &[String], at: &mut usize) -> Result<bool, String> {
+    let mut value = term(shell, args, at)?;
     while args.get(*at).is_some_and(|a| a == "-a") {
         *at += 1;
-        value &= term(args, at)?;
+        value &= term(shell, args, at)?;
     }
     Ok(value)
 }
 
-fn term(args: &[String], at: &mut usize) -> Result<bool, String> {
+fn term(shell: &Shell, args: &[String], at: &mut usize) -> Result<bool, String> {
     let rest = &args[*at..];
     match rest {
         [] => Err("an expression is missing".to_string()),
@@ -79,11 +69,11 @@ fn term(args: &[String], at: &mut usize) -> Result<bool, String> {
         }
         [not, _, ..] if not == "!" => {
             *at += 1;
-            Ok(!term(args, at)?)
+            Ok(!term(shell, args, at)?)
         }
         [open, ..] if open == "(" && rest.len() > 1 => {
             *at += 1;
-            let value = or(args, at)?;
+            let value = or(shell, args, at)?;
             if args.get(*at).map(String::as_str) != Some(")") {
                 return Err("missing ')'".to_string());
             }
@@ -92,7 +82,7 @@ fn term(args: &[String], at: &mut usize) -> Result<bool, String> {
         }
         [op, a, ..] if UNARY.contains(&op.as_str()) => {
             *at += 2;
-            unary(op, a)
+            unary(shell, op, a)
         }
         [a, ..] => {
             *at += 1;
@@ -101,7 +91,7 @@ fn term(args: &[String], at: &mut usize) -> Result<bool, String> {
     }
 }
 
-fn unary(op: &str, a: &str) -> Result<bool, String> {
+fn unary(shell: &Shell, op: &str, a: &str) -> Result<bool, String> {
     let path = Path::new(a);
     let meta = || fs::metadata(path);
     Ok(match op {
@@ -117,6 +107,22 @@ fn unary(op: &str, a: &str) -> Result<bool, String> {
         "-w" => sys::can_write(path),
         "-p" => meta().is_ok_and(|m| sys::is_fifo(&m)),
         "-S" => meta().is_ok_and(|m| sys::is_socket(&m)),
+        "-v" => shell.get_list(a).is_some() || shell.get_var(a).is_some(),
+        "-o" => crate::builtins::option_is_on(shell, a).unwrap_or(false),
+        "-t" => match a.trim().parse() {
+            Ok(fd) => crate::ioctx::is_terminal(fd),
+            Err(_) => return Err(format!("{op}: '{a}' is not a whole number")),
+        },
+        "-O" => path.exists() && sys::owned_by_me(path),
+        // Changed since it was last read.
+        "-N" => meta().is_ok_and(|m| match (m.modified(), m.accessed()) {
+            (Ok(modified), Ok(read)) => modified >= read,
+            _ => false,
+        }),
+        "-b" | "-c" | "-g" | "-u" | "-k" | "-G" => {
+            let test = op.chars().nth(1).unwrap_or('-');
+            meta().is_ok_and(|m| sys::file_test(test, &m))
+        }
         _ => return Err(format!("unknown operator '{op}'")),
     })
 }
@@ -131,6 +137,8 @@ fn binary(a: &str, op: &str, b: &str) -> Result<bool, String> {
     Ok(match op {
         "=" | "==" => a == b,
         "!=" => a != b,
+        "<" => a < b,
+        ">" => a > b,
         "-eq" => number(a)? == number(b)?,
         "-ne" => number(a)? != number(b)?,
         "-lt" => number(a)? < number(b)?,

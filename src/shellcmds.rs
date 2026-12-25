@@ -25,9 +25,9 @@ pub fn eval(shell: &mut Shell, args: &[String]) -> i32 {
 /// `command NAME` is handled by the evaluator.
 pub fn command(shell: &mut Shell, args: &[String]) -> i32 {
     let (verbose, names) = match args.first().map(String::as_str) {
-        None => return 0,
-        Some("-v") => (false, &args[1..]),
-        Some("-V") => (true, &args[1..]),
+        None | Some("-p") => return 0,
+        Some("-v" | "-pv") => (false, &args[1..]),
+        Some("-V" | "-pV") => (true, &args[1..]),
         Some(other) => {
             errln!("intentshell: command: unsupported option '{other}'");
             return 2;
@@ -133,33 +133,95 @@ pub fn readonly(shell: &mut Shell, args: &[String]) -> i32 {
     0
 }
 
-/// `umask [MODE]`, in octal.
+/// `umask [-p] [-S] [MODE]`, with the mode in octal or as in `u=rwx,g-w`.
 pub fn umask(shell: &mut Shell, args: &[String]) -> i32 {
-    let mode = match args.first() {
-        None => None,
-        Some(a) => match u32::from_str_radix(a, 8).ok().filter(|m| *m <= 0o777) {
-            Some(m) => Some(m),
+    let (mut letters, mut command) = (false, false);
+    let mut args = args;
+    while let [option, rest @ ..] = args {
+        match option.as_str() {
+            "-S" => letters = true,
+            "-p" => command = true,
+            "-pS" | "-Sp" => (letters, command) = (true, true),
+            _ => break,
+        }
+        args = rest;
+    }
+    let Some(now) = sys::umask(None) else {
+        errln!("intentshell: umask: not supported on this system");
+        return 1;
+    };
+    let mut mask = now;
+    if let Some(mode) = args.first() {
+        let octal = u32::from_str_radix(mode, 8).ok().filter(|m| *m <= 0o777);
+        match octal.or_else(|| symbolic_mask(mode, now)) {
+            Some(new) => mask = new,
             None => {
-                errln!("intentshell: umask: '{a}' is not an octal mode such as 022");
+                errln!("intentshell: umask: '{mode}' is not a mode such as 022 or u=rwx,g=rx");
                 return 1;
             }
-        },
-    };
-    match sys::umask(mode) {
-        Some(old) => {
-            if mode.is_some() {
-                shell.changed_mask.get_or_insert(old);
-            }
-            if mode.is_none() {
-                outln!("{old:04o}");
-            }
-            0
         }
-        None => {
-            errln!("intentshell: umask: not supported on this system");
-            1
+        sys::umask(Some(mask));
+        shell.changed_mask.get_or_insert(now);
+        if !letters {
+            return 0;
         }
     }
+    let text = match letters {
+        true => symbolic(mask),
+        false => format!("{mask:04o}"),
+    };
+    match command {
+        true if letters => outln!("umask -S {text}"),
+        true => outln!("umask {text}"),
+        false => outln!("{text}"),
+    }
+    0
+}
+
+/// What the mask lets through: `u=rwx,g=rx,o=rx`.
+fn symbolic(mask: u32) -> String {
+    let part = |(who, shift): (char, u32)| {
+        let letters = [(4, 'r'), (2, 'w'), (1, 'x')];
+        let given = letters.iter().filter(|(bit, _)| mask >> shift & bit == 0);
+        format!("{who}={}", given.map(|(_, c)| *c).collect::<String>())
+    };
+    [('u', 6), ('g', 3), ('o', 0)].map(part).join(",")
+}
+
+/// The mask after `u=rwx,g+w,o-x`, which names what is let through.
+fn symbolic_mask(mode: &str, mask: u32) -> Option<u32> {
+    let mut given = !mask & 0o777;
+    for clause in mode.split(',') {
+        let at = clause.find(['=', '+', '-'])?;
+        let mut who = 0;
+        for c in clause[..at].chars() {
+            who |= match c {
+                'u' => 0o700,
+                'g' => 0o070,
+                'o' => 0o007,
+                'a' => 0o777,
+                _ => return None,
+            };
+        }
+        if at == 0 {
+            who = 0o777;
+        }
+        let mut bits = 0;
+        for c in clause[at + 1..].chars() {
+            bits |= match c {
+                'r' => 0o444,
+                'w' => 0o222,
+                'x' => 0o111,
+                _ => return None,
+            };
+        }
+        match clause.as_bytes()[at] {
+            b'=' => given = given & !who | bits & who,
+            b'+' => given |= bits & who,
+            _ => given &= !(bits & who),
+        }
+    }
+    Some(!given & 0o777)
 }
 
 /// The signals that `trap` can catch.
