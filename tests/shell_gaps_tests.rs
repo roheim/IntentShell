@@ -391,3 +391,71 @@ fn exec_umask_and_time() {
     assert_eq!(out, "a\n");
     assert!(err.contains("real"), "{err}");
 }
+
+// ---- snapshot gaps ----------------------------------------------------------
+
+/// Run each command on a file holding `old`, undo it, and check the file.
+#[cfg(unix)]
+#[test]
+fn more_commands_can_be_undone() {
+    for change in [
+        "echo new | tee f",
+        "echo new | tee f | cat",
+        "sed -i s/old/new/ f",
+        "sed -i.bak -e s/old/new/ f",
+        "ls /nonexistent_dir_ish 2>f",
+        "sed -i s/old/new/ f &\nwait",
+        "ln -sf other f",
+    ] {
+        let d = dir();
+        std::fs::write(d.join("f"), "old\n").unwrap();
+        std::fs::write(d.join("other"), "other\n").unwrap();
+        run_in(&d, change);
+        let meta = std::fs::symlink_metadata(d.join("f")).unwrap();
+        let now = std::fs::read_to_string(d.join("f")).unwrap_or_default();
+        assert!(meta.file_type().is_symlink() || now != "old\n", "{change}");
+        run_in(&d, "undo");
+        let meta = std::fs::symlink_metadata(d.join("f")).unwrap();
+        assert!(meta.is_file(), "{change}");
+        assert_eq!(std::fs::read_to_string(d.join("f")).unwrap(), "old\n", "{change}");
+        assert!(!d.join("f.bak").exists(), "{change}");
+        // Restoring a file must not write through a link that replaced it.
+        let other = std::fs::read_to_string(d.join("other")).unwrap();
+        assert_eq!(other, "other\n", "{change}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn writing_through_a_link_saves_the_file_behind_it() {
+    let d = dir();
+    std::fs::write(d.join("real"), "old\n").unwrap();
+    std::os::unix::fs::symlink("real", d.join("link")).unwrap();
+    run_in(&d, "echo new > link");
+    run_in(&d, "undo");
+    assert_eq!(std::fs::read_to_string(d.join("real")).unwrap(), "old\n");
+}
+
+#[test]
+fn prune_removes_records_and_unused_contents() {
+    use intentshell::snapshot::{SnapshotStore, TxKind};
+    let d = dir();
+    std::fs::write(d.join("auto"), "a").unwrap();
+    std::fs::write(d.join("manual"), "m").unwrap();
+    let store = SnapshotStore::new(d.join("store"));
+    for (file, kind) in [("auto", TxKind::Auto), ("manual", TxKind::Snapshot)] {
+        store
+            .capture_paths(&[d.join(file)], kind, file, file, &d, 1024)
+            .unwrap();
+    }
+    let none = std::time::Duration::ZERO;
+    let later = u64::MAX;
+    assert_eq!(store.prune(0, true, none, false).unwrap().transactions, 0);
+    let dry = store.prune(later, false, none, true).unwrap();
+    assert_eq!((dry.transactions, store.list_transactions().len()), (1, 2));
+    // The dry run counts no contents as free that a record still holds.
+    let done = store.prune(later, false, none, false).unwrap();
+    assert_eq!((done.transactions, done.blobs), (1, 1));
+    assert_eq!(store.total_store_size().0, 1);
+    assert_eq!(store.prune(later, true, none, false).unwrap().blobs, 1);
+}

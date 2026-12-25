@@ -1,5 +1,5 @@
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Write, IsTerminal};
 use std::process::{Command as Process, Stdio};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
@@ -15,7 +15,7 @@ use crate::ioctx::{self, Dest, ErrSink, Handover, Scope, Sink, Source};
 use crate::parser::parse_script;
 use crate::pattern::Pattern;
 use crate::shell::{FunctionDef, Job, LoopSignal, Shell};
-use crate::snapshot::{extract_mutated_paths, TxKind};
+use crate::snapshot::{extract_mutated_paths, TxKind, OVER_LIMIT};
 use crate::sys;
 use crate::tunnel::{SshSettings, Tunnel, VIA_VAR};
 
@@ -439,7 +439,9 @@ fn exec_redirected_block(shell: &mut Shell, kind: &StmtKind, redirs: &[Redir], r
     if redirs.is_empty() {
         return exec_kind(shell, kind);
     }
-    maybe_auto_snapshot(shell, &[], &written_files(redirs), raw);
+    if !maybe_auto_snapshot(shell, &[], &written_files(redirs), raw) {
+        return 1;
+    }
     with_redirects(redirs, || exec_kind(shell, kind))
 }
 
@@ -482,7 +484,9 @@ fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
         if redirs.is_empty() {
             return status;
         }
-        maybe_auto_snapshot(shell, &[], &written_files(&redirs), &cmd.raw);
+        if !maybe_auto_snapshot(shell, &[], &written_files(&redirs), &cmd.raw) {
+            return 1;
+        }
         return with_redirects(&redirs, || status);
     }
 
@@ -564,7 +568,9 @@ fn run_command(
     let bin = &args[0];
 
     if bin == "exec" && (plain || !shell.functions.contains_key(bin)) {
-        maybe_auto_snapshot(shell, &args[1..], &written_files(redirs), raw);
+        if !maybe_auto_snapshot(shell, &args[1..], &written_files(redirs), raw) {
+            return 1;
+        }
         return exec_replace(shell, &args[1..], assigns, redirs);
     }
 
@@ -574,18 +580,24 @@ fn run_command(
             expanded.push(' ');
             expanded.push_str(&quote_if_needed(a));
         }
-        maybe_auto_snapshot(shell, &[], &written_files(redirs), raw);
+        if !maybe_auto_snapshot(shell, &[], &written_files(redirs), raw) {
+            return 1;
+        }
         return with_redirects(redirs, || eval_script(shell, &expanded));
     }
 
     // Shell function call
     if let Some(fdef) = shell.functions.get(bin).cloned().filter(|_| !plain) {
-        maybe_auto_snapshot(shell, &[], &written_files(redirs), raw);
+        if !maybe_auto_snapshot(shell, &[], &written_files(redirs), raw) {
+            return 1;
+        }
         return with_redirects(redirs, || call_function(shell, &fdef, &args[1..], assigns));
     }
 
     // Check auto-snapshot before mutating commands or output redirections
-    maybe_auto_snapshot(shell, args, &written_files(redirs), raw);
+    if !maybe_auto_snapshot(shell, args, &written_files(redirs), raw) {
+        return 1;
+    }
 
     // Builtins
     let piped_file = redirs.iter().any(|(k, _)| feeds_stdin(*k));
@@ -987,6 +999,8 @@ fn written_files(redirs: &[Redir]) -> Vec<String> {
                 kind,
                 RedirectKind::StdoutTrunc
                     | RedirectKind::StdoutAppend
+                    | RedirectKind::StderrTrunc
+                    | RedirectKind::StderrAppend
                     | RedirectKind::BothTrunc
                     | RedirectKind::BothAppend
             )
@@ -1215,6 +1229,9 @@ fn exec_background(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
         return 1;
     }
     trace_command(shell, &args, &assigns);
+    if !maybe_auto_snapshot(shell, &args, &written_files(&redirs), &cmd.raw) {
+        return 1;
+    }
     let mut started = None;
     let status = with_redirects(&redirs, || match spawn_external(&args, &assigns, &[], true) {
         Ok(run) => {
@@ -1407,7 +1424,13 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[Command]) -> i32 {
             continue;
         };
         trace_command(shell, args, assigns);
-        maybe_auto_snapshot(shell, args, &written_files(&stage.redirs), stage.raw);
+        if !maybe_auto_snapshot(shell, args, &written_files(&stage.redirs), stage.raw) {
+            // Closing its ends of the pipes lets the neighbours finish.
+            stdins[i] = None;
+            stdouts[i] = None;
+            statuses[i] = 1;
+            continue;
+        }
         let scope = Scope::push(
             stdouts[i].take().map(Sink::Pipe),
             None,
@@ -1479,7 +1502,9 @@ fn run_internal_stage(shell: &mut Shell, stage: &Stage) -> i32 {
         Work::Block(kind) => exec_redirected_block(shell, kind, &stage.redirs, stage.raw),
         Work::Assignments(cmd) => exec_simple(shell, cmd),
         Work::NotFound(bin) => {
-            maybe_auto_snapshot(shell, &[], &written_files(&stage.redirs), stage.raw);
+            if !maybe_auto_snapshot(shell, &[], &written_files(&stage.redirs), stage.raw) {
+                return 1;
+            }
             with_redirects(&stage.redirs, || command_not_found(bin))
         }
         Work::External { .. } | Work::Failed => 1,
@@ -1516,14 +1541,22 @@ fn spool(mut from: File) -> io::Result<File> {
     Ok(r)
 }
 
-fn maybe_auto_snapshot(shell: &Shell, args: &[String], redir_targets: &[String], raw_cmd: &str) {
+/// Save what the command is about to change. `false` means do not run it:
+/// there is no way back and the user did not accept that.
+#[must_use]
+fn maybe_auto_snapshot(
+    shell: &Shell,
+    args: &[String],
+    redir_targets: &[String],
+    raw_cmd: &str,
+) -> bool {
     if !shell.config.auto_snapshot {
-        return;
+        return true;
     }
     let cwd = shell.cwd();
     let paths = extract_mutated_paths(args, redir_targets, &cwd);
     if paths.is_empty() {
-        return;
+        return true;
     }
     let label = if raw_cmd.is_empty() {
         args.join(" ")
@@ -1554,10 +1587,27 @@ fn maybe_auto_snapshot(shell: &Shell, args: &[String], redir_targets: &[String],
             }
         }
         Ok(None) => {}
+        Err(msg) if msg.starts_with(OVER_LIMIT) && at_the_prompt(shell) => {
+            errln!("{} {msg}", paint("!", YELLOW));
+            eprint!("Run it anyway, with no way to undo? [y/N] ");
+            let _ = io::stderr().flush();
+            let mut answer = String::new();
+            let read = io::stdin().read_line(&mut answer);
+            if read.is_err() || !matches!(answer.trim(), "y" | "Y" | "yes") {
+                errln!("intentshell: not run");
+                return false;
+            }
+        }
         Err(msg) => {
             errln!("{} auto-snap skipped: {msg}", paint("!", YELLOW));
         }
     }
+    true
+}
+
+/// Is someone there to answer? Scripts and startup files are not asked.
+fn at_the_prompt(shell: &Shell) -> bool {
+    shell.config.interactive && io::stdin().is_terminal() && io::stderr().is_terminal()
 }
 
 /// Quote an argument unless it reads back as the same word without quotes.

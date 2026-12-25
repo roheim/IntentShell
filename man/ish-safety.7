@@ -292,15 +292,23 @@ Commands
 (the files after the mode).
 The program may be named with a path.
 .TP
+.BR tee ", " ln ", " "sed \-i"
+The files written, the names created or replaced, and the files edited.
+.TP
 Redirections
 The targets of
 .BR > ,
 .BR >> ,
+.BR 2> ,
+.BR 2>> ,
 .B &>
 and
 .BR &>> ,
-except
-.IR /dev/null .
+except anything under
+.IR /dev .
+Writing through a symbolic link also saves the file it points at.
+.PP
+Every program in a pipeline and background commands are covered too.
 .PP
 A path that does not exist yet is recorded as missing, so rolling back removes
 what the command created.
@@ -310,13 +318,10 @@ saves every file under
 .IR dir .
 .PP
 Not covered: commands that change files in other ways (\c
-.BR tee ,
-.BR ln ,
-.BR "sed \-i" ,
 .BR tar ,
 .BR rsync ,
 .BR git ,
-package managers, editors, scripts), and background commands.
+package managers, editors, scripts).
 Ownership, extended attributes and hard links are not preserved; file contents,
 permission bits and symbolic link targets are.
 .PP
@@ -329,9 +334,9 @@ All files in one transaction together may not exceed
 megabytes (default 50).
 If they do, a warning
 .RB \(lq "auto-snap skipped: snapshot size limit exceeded ..." \(rq
-is printed and the command
-.I still runs
-without a snapshot.
+is printed.
+At the interactive prompt the shell then asks before running the command;
+scripts run it without a snapshot.
 .SS Switching on and off
 .B "snap off"
 and
@@ -393,6 +398,13 @@ Files that were created after the snapshot are not deleted.
 .BI "snap drop " id
 Forget a snapshot.
 .TP
+.BR "snap prune" " [\-\-days \fIN\fR] [\-\-all] [\-\-dry\-run]"
+Delete automatic transactions older than
+.I N
+days (default 30), with
+.B \-\-all
+manual snapshots too, then the stored contents that nothing uses any more.
+.TP
 .B snap status
 Show the on/off state, the number of transactions, and the number and size of
 stored blobs.
@@ -418,9 +430,8 @@ command and a list of paths with their kind, mode, size, digest and link target.
 The store is not cleaned up automatically, and
 .B "snap drop"
 removes only the record, not the blobs.
-To reclaim the space, remove the
-.I store
-directory; this also discards all undo history.
+To reclaim the space, run
+.BR "snap prune" .
 The store sits on the same disk as the files it protects, so it is a safety net
 for mistakes and not a backup.
 .SH SEE ALSO

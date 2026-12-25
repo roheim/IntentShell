@@ -38,7 +38,7 @@ For a shorter overview with links to every guide, see [FEATURES.md](FEATURES.md)
   - Previews exact files, counts, byte totals, overwrites, and permission changes for `rm`, `mv`, `cp`, `chmod`, `touch`, `mkdir`, `truncate`, and `>`/`>>` redirections without touching disk.
 
 - **Transactional Undo & Content-Addressed Snapshots (`snap`, `undo`, `tx`)**
-  - Automatically snapshots targeted files before mutating commands (`rm`, `mv`, `cp`, `chmod`, `touch`, `mkdir`, `truncate`, `>`/`>>`) in `~/.intentshell/store/` using SHA-256 deduplicated blobs.
+  - Automatically snapshots targeted files before mutating commands (`rm`, `mv`, `cp`, `chmod`, `touch`, `mkdir`, `truncate`, `tee`, `ln`, `sed -i`, `>`/`>>`/`2>`) in `~/.intentshell/store/` using SHA-256 deduplicated blobs.
   - Run `undo` to roll back the latest transaction (or `undo <tx-id>` for a specific one).
   - Create manual directory checkpoints with `snap save "before refactor"`, inspect with `snap list`, and restore with `snap restore <id>`.
 

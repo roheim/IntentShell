@@ -19,7 +19,8 @@ printed in the interactive shell only.
 
 ## What is covered
 
-Automatic snapshots are taken, for a single command, in these cases:
+Automatic snapshots are taken before each command, including every program in a
+pipeline and background commands, in these cases:
 
 | Case | Paths recorded |
 |---|---|
@@ -27,7 +28,12 @@ Automatic snapshots are taken, for a single command, in these cases:
 | `mv` | the sources and the destination (or the destination directory plus the file name) |
 | `cp` | the destination |
 | `chmod` | the files after the mode argument |
-| `>`, `>>`, `&>`, `&>>` | the redirection target (but not `/dev/null`) |
+| `tee` | every file it writes |
+| `ln` | the names it creates or replaces |
+| `sed -i` | the files it edits, and the backups it makes |
+| `>`, `>>`, `2>`, `2>>`, `&>`, `&>>` | the redirection target (nothing under `/dev`) |
+
+Writing through a symbolic link also saves the file the link points at.
 
 The program may be named with a path (`/bin/rm`). A path that does not exist
 yet is recorded as *missing*, so rolling back removes what the command
@@ -36,10 +42,8 @@ under `project`.
 
 **Not covered:**
 
-- commands that change files by other means: `tee`, `ln`, `sed -i`, `tar`,
-  `rsync`, `git`, package managers, editors, your own scripts
-- background commands (`a &`)
-- standard-error redirections (`2>`, `2>>`) on their own
+- commands that change files by other means: `tar`, `rsync`, `git`, package
+  managers, editors, your own scripts
 - ownership, extended attributes and hard links. Contents, permission bits and
   symbolic link targets are saved.
 
@@ -108,6 +112,7 @@ $ snap restore snap-0004
 | `snap save [label]` | Record the current directory tree. The directories `.git`, `target`, `node_modules` and `.intentshell` are skipped. |
 | `snap list [--json]` | List manual snapshots (the default for `snap` alone). |
 | `snap restore ID` | Write every recorded file back and recreate recorded directories. Files created after the snapshot are **not** deleted. |
+| `snap prune [--days N] [--all] [--dry-run]` | Delete automatic transactions older than `N` days (default 30), with `--all` manual snapshots too, then the stored contents nothing uses any more. |
 | `snap drop ID` | Forget a snapshot (removes its record, not the stored contents). |
 | `snap on` / `snap off` | Switch automatic snapshots for this session. |
 | `snap status` | On/off state, number of transactions, number and size of stored blobs. |
@@ -119,8 +124,9 @@ use `dryrun` to check first.
 ## Limits and switches
 
 All files in a single transaction together may not exceed
-`INTENTSHELL_SNAP_MAX_MB` megabytes (default 50). When the limit is hit, a
-warning is printed and the command still runs, with no snapshot:
+`INTENTSHELL_SNAP_MAX_MB` megabytes (default 50). When the limit is hit at the
+interactive prompt, the shell asks before running the command without a way to
+undo it. Scripts print a warning and go on:
 
 ```text
 ! auto-snap skipped: snapshot size limit exceeded (50 MB cap; raise with INTENTSHELL_SNAP_MAX_MB)
@@ -145,6 +151,6 @@ permission bits, size, digest, link target). File contents are stored once per
 distinct digest, no matter how many transactions mention them.
 
 The store is **not cleaned up automatically**, and `snap drop` removes only the
-record. To reclaim the space, delete `~/.intentshell/store`; this also discards
-all undo history. Because the store lives on the same disk as the files it
+record. To reclaim the space, run `snap prune`; `snap prune --days 0 --all`
+discards all undo history. Contents written in the last minute are kept. Because the store lives on the same disk as the files it
 protects, treat it as a safety net for slips, not as a backup.

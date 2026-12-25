@@ -605,6 +605,48 @@ fn cmd_read(shell: &mut Shell, args: &[String]) -> i32 {
     }
 }
 
+/// `snap prune [--days N] [--all] [--dry-run]`
+fn snap_prune(shell: &mut Shell, args: &[String]) -> i32 {
+    let (mut days, mut manual, mut dry_run) = (30u64, false, false);
+    let mut args = args.iter();
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--all" => manual = true,
+            "--dry-run" => dry_run = true,
+            "--days" => match args.next().and_then(|d| d.parse().ok()) {
+                Some(d) => days = d,
+                None => {
+                    errln!("intentshell: snap prune: --days needs a number");
+                    return 2;
+                }
+            },
+            _ => {
+                errln!("intentshell: snap prune [--days N] [--all] [--dry-run]");
+                return 2;
+            }
+        }
+    }
+    // One past now, so that `--days 0` includes what was just recorded.
+    let before = (crate::history::now_unix() + 1).saturating_sub(days.saturating_mul(86_400));
+    let grace = std::time::Duration::from_secs(60);
+    match shell.snapshots.prune(before, manual, grace, dry_run) {
+        Ok(p) => {
+            outln!(
+                "{} {} record(s) and {} stored file(s), {}",
+                if dry_run { "Would remove" } else { "Removed" },
+                p.transactions,
+                p.blobs,
+                format_bytes(p.bytes)
+            );
+            0
+        }
+        Err(e) => {
+            errln!("intentshell: snap prune: {e}");
+            1
+        }
+    }
+}
+
 fn cmd_snap(shell: &mut Shell, args: &[String]) -> i32 {
     let sub = args.first().map(|s| s.as_str()).unwrap_or("list");
     match sub {
@@ -706,6 +748,7 @@ fn cmd_snap(shell: &mut Shell, args: &[String]) -> i32 {
                 }
             }
         }
+        "prune" => snap_prune(shell, &args[1..]),
         "drop" | "rm" | "delete" => {
             let Some(id) = args.get(1) else {
                 errln!("intentshell: snap drop <id>");
