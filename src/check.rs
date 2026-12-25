@@ -1867,6 +1867,12 @@ pub fn table_columns(cmd: &str, args: &[Option<String>]) -> Option<&'static [&'s
         "procs" => &["pid", "cpu", "mem", "command"],
         "disk" => &["filesystem", "size", "used", "avail", "use%", "mounted"],
         "env" => &["variable", "value"],
+        "kernel" => match first {
+            None | Some("info" | "--json") => &["fact", "value"],
+            Some("modules") => &["name", "size", "used by"],
+            Some("params") => &["name", "value"],
+            _ => return None,
+        },
         "rc" => &["file", "kind", "status"],
         "history" if args.is_empty() => &["#", "when", "exit", "command"],
         "tx" if args.is_empty() => &["id", "kind", "state", "when", "items", "command"],

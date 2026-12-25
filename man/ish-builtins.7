@@ -336,6 +336,28 @@ the last one named.
 .TP
 .BR bg " [" %\fIid\fR ]
 Let a stopped job go on in the background.
+.SH KERNEL
+.TP
+.BR kernel " [" info | modules "] [\-\-json]"
+Show facts about the running kernel, or its loaded modules (kernel extensions
+on macOS, drivers on Windows).
+.TP
+.BR "kernel params" " [\fIPATTERN\fR] [\-\-json]"
+List the kernel settings whose name contains or matches
+.IR PATTERN .
+Not on Windows.
+.TP
+.BR "kernel get" " \fINAME\fR"
+Print one setting.
+.TP
+.BR "kernel set" " \fINAME\fR=\fIVALUE\fR"
+Change a setting until the next boot and print the old value.
+Needs root;
+.B undo
+does not reverse it.
+.TP
+.BR "kernel log" " [\-n \fILINES\fR]"
+Print the kernel log.
 .SH SAFETY AND INTENT
 These are described in detail in
 .BR ish\-safety (7)

@@ -25,6 +25,7 @@ pub mod hooks;
 pub mod http;
 pub mod info;
 pub mod jobs;
+pub mod kernel;
 pub mod intent;
 pub mod lexer;
 pub mod logging;

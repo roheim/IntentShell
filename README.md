@@ -48,6 +48,7 @@ For a shorter overview with links to every guide, see [FEATURES.md](FEATURES.md)
   - `disk [--json]`
   - `env [filter] [--json]` (automatically masks `KEY`, `TOKEN`, `SECRET`, `PASS`)
   - `tx [show <id>] [--json]`
+  - `kernel [modules|params] [--json]`: the running kernel, its modules and settings (also `kernel get`, `kernel set`, `kernel log`)
   - `snap list [--json]`
   - `history [query] [--json]`
   - `theme [list] [--json]`

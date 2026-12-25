@@ -115,6 +115,7 @@ fn complete_subcommand(cmd: &str, prefix: &str) -> Vec<String> {
             "switch", "tag",
         ],
         "snap" => &["save", "list", "restore", "drop", "prune", "on", "off", "status"],
+        "kernel" => &["info", "modules", "params", "get", "set", "log"],
         "ai" => &[
             "status", "setup", "test", "chat", "ask", "provider", "model", "auto",
         ],
