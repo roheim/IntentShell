@@ -212,6 +212,10 @@ fn describe_binary(bin: &str, args: &[String]) -> &'static str {
         "files" | "ll" => "IntentShell structured directory listing with sizes & metadata",
         "procs" => "IntentShell structured process table",
         "disk" => "IntentShell disk usage overview",
+        "kernel" if args.first().is_some_and(|a| a == "set") => {
+            "change a kernel setting until the next boot"
+        }
+        "kernel" => "show the kernel, its modules, settings or log",
         // `where git` can also be the Windows program.
         "where"
             if args

@@ -283,6 +283,14 @@ pub fn assess_command(cmd_line: &str) -> RiskAssessment {
                 }
                 undoable = true;
             }
+            "kernel" if args.first().is_some_and(|a| *a == "set") => {
+                bump(
+                    &mut level,
+                    RiskLevel::Dangerous,
+                    &mut reasons,
+                    "Changes a setting of the running kernel.",
+                );
+            }
             "chown" => {
                 bump(
                     &mut level,

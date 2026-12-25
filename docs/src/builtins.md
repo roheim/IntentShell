@@ -99,6 +99,22 @@ if test -f a && test -f b then echo both end
 | `wait [%id\|PID ...]` | Wait until the named jobs, or all of them, have ended. The status is that of the last one named, 0 with no argument, 127 for a job there is none of. |
 | `bg [%id]` | Let a stopped job go on in the background. |
 
+## Kernel
+
+`kernel` looks at the kernel of the system `ish` runs on.
+
+| Command | What it does |
+|---|---|
+| `kernel` or `kernel info` | A table of facts: name, release, architecture and, on Linux and macOS, the build and boot command line. |
+| `kernel modules` | The loaded modules (kernel extensions on macOS, drivers on Windows). |
+| `kernel params [PATTERN]` | The settings `sysctl` knows, those whose name contains `PATTERN` or matches it as a glob. Not on Windows. |
+| `kernel get NAME` | Print one setting, such as `net.ipv4.ip_forward`. |
+| `kernel set NAME=VALUE` | Change a setting until the next boot, and print the old value. It needs root and is rated dangerous. `undo` does not reverse it. |
+| `kernel log [-n LINES]` | The kernel log (`dmesg`; the System event log on Windows, the last 50 by default). Reading it may need root. |
+
+`info`, `modules` and `params` take `--json` and work with `where` and
+`sort-by`, as in `kernel modules | sort-by size`.
+
 ## Safety and intent
 
 These are described in [Risk levels, explain and dry run](safety.md),

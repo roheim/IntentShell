@@ -64,6 +64,7 @@ const BUILTINS: &[&str] = &[
     "files",
     "procs",
     "disk",
+    "kernel",
     "env",
     "where",
     "sort-by",
@@ -189,6 +190,7 @@ pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
         "files" => cmd_files(args),
         "procs" => cmd_procs(args),
         "disk" => cmd_disk(args),
+        "kernel" => crate::kernel::cmd(args),
         "env" => cmd_env(args),
         "where" => crate::filter::cmd_where(args),
         "sort-by" => crate::filter::cmd_sort_by(args),
@@ -1461,6 +1463,10 @@ fn cmd_help() -> i32 {
     outln!(
         "  {} [--json]       Structured disk space overview",
         paint("disk", CYAN)
+    );
+    outln!(
+        "  {} [...]        Kernel facts, modules, settings and log",
+        paint("kernel", CYAN)
     );
     outln!(
         "  {} [filter]        Structured environment table (masks secrets)",
