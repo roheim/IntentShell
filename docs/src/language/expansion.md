@@ -29,7 +29,8 @@ environment.
 | `$#` | number of positional parameters |
 | `$-` | the letters of the options in effect: `e`, `i`, `u`, `x` |
 | `$@` | all positional parameters, each as its own word, quoted or not; none at all when there are none |
-| `$*` | all positional parameters joined by single spaces, as one word |
+| `$*` | all positional parameters as one word, joined by the first character of `$IFS` or by spaces |
+| `$LINENO` | the line of the script that is running |
 | `$0` | the script name, or the name given to `ish -c` (otherwise `intentshell`) |
 | `$1`, `$2`, ... | positional parameters of the script, or of the running function |
 | `$PWD` | the current directory |
@@ -53,6 +54,10 @@ environment.
 | `${NAME:offset}`, `${NAME:offset:length}` | part of the value (items of a list), counting from 0; negative numbers count from the end, written `${NAME: -3}` |
 | `${NAME^^}`, `${NAME,,}` | the value in upper or lower case |
 | `${NAME^}`, `${NAME,}` | the same for the first character only |
+| `${NAME^^pattern}`, `${NAME,,pattern}` | the same for the characters that match the pattern |
+| `${!NAME}` | the value of the variable whose name is in `NAME` |
+| `${NAME@Q}` | the value in quotes, so that the shell reads it back unchanged |
+| `${NAME@U}`, `${NAME@L}`, `${NAME@u}` | upper case, lower case, first character in upper case |
 
 ```ish
 file=/srv/photos/cat.jpeg
@@ -127,8 +132,10 @@ first; `export hosts=[a b]` is an error.
 
 ## Tilde
 
-A word that starts with `~` or `~/` expands to `$HOME`. `~user` is not
-supported, and a quoted `"~"` stays literal.
+A word that starts with `~` or `~/` expands to `$HOME`. `~user` is the home
+directory of that user (not on Windows), `~+` the current directory and `~-`
+the previous one. A quoted `"~"` stays literal, and so does the name of a user
+who does not exist.
 
 ## Command substitution
 
@@ -168,7 +175,7 @@ The command runs at the same time, in a subshell. Not on Windows.
 
 ## Arithmetic
 
-`$((expression))` is replaced by the value of an integer expression. See
+`$((expression))` is replaced by the value of an expression. See
 [Arithmetic](arithmetic.md).
 
 ## Globbing

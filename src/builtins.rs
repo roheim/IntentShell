@@ -119,7 +119,7 @@ pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
         }
         "true" | ":" => 0,
         "false" => 1,
-        "test" | "[" => cmd_test(name, args),
+        "test" | "[" => cmd_test(shell, name, args),
         "jobs" => cmd_jobs(shell),
         "fg" => cmd_fg(shell, args),
         "wait" => cmd_wait(shell, args),
@@ -506,7 +506,7 @@ fn cmd_source(shell: &mut Shell, args: &[String]) -> i32 {
     }
 }
 
-fn cmd_test(name: &str, args: &[String]) -> i32 {
+fn cmd_test(shell: &Shell, name: &str, args: &[String]) -> i32 {
     let mut slice = args;
     if name == "[" {
         if slice.last().map(|s| s.as_str()) == Some("]") {
@@ -516,7 +516,7 @@ fn cmd_test(name: &str, args: &[String]) -> i32 {
             return 2;
         }
     }
-    match crate::test_expr::eval(slice) {
+    match crate::test_expr::eval_in(shell, slice) {
         Ok(true) => 0,
         Ok(false) => 1,
         Err(e) => {

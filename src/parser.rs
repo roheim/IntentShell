@@ -57,6 +57,7 @@ pub fn parse_script_to(input: &str) -> Result<(Script, usize), ParseError> {
         pos: 0,
         block_stops: Vec::new(),
         in_case: false,
+        newlines: input.match_indices('\n').map(|(i, _)| i).collect(),
     };
     let statements = parser.parse_statements(&[])?;
     let end = parser.offset();
@@ -70,6 +71,8 @@ struct Parser<'a> {
     block_stops: Vec<&'static str>,
     /// In the arm of a `case`, which `;;` ends.
     in_case: bool,
+    /// Where the lines of the source end.
+    newlines: Vec<usize>,
 }
 
 impl<'a> Parser<'a> {
@@ -202,7 +205,10 @@ impl<'a> Parser<'a> {
                     kind, redirects, ..
                 }) if lone
                     && redirects.is_empty()
-                    && !matches!(*kind, StmtKind::Subshell(_) | StmtKind::Cond(_)) =>
+                    && !matches!(
+                        *kind,
+                        StmtKind::Subshell(_) | StmtKind::Cond(_) | StmtKind::Arith(_)
+                    ) =>
                 {
                     *kind
                 }
@@ -235,9 +241,6 @@ impl<'a> Parser<'a> {
             })
         };
         self.next_tok(); // consume '('
-        if matches!(self.peek(), Some(Token::LParen)) && self.offset() == opener + 1 {
-            return error("'((' is not supported; use $(( )) for arithmetic, or test");
-        }
         let body = self.parse_statements(&[])?;
         if !matches!(self.peek(), Some(Token::RParen)) {
             return error("expected ')' to close '('");
@@ -314,9 +317,46 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// The rest of `for ((init; condition; step)) ... end`.
+    fn parse_for_arithmetic(&mut self, opener: usize) -> Result<StmtKind, ParseError> {
+        let error = |message: &str| {
+            Err(ParseError {
+                message: message.to_string(),
+                at: opener,
+            })
+        };
+        let Some(Token::Arith(head)) = self.next_tok().map(|t| t.token) else {
+            return error("expected '((' after 'for'");
+        };
+        let mut parts = head.split(';');
+        let (Some(init), Some(condition), Some(step), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return error("expected 'for ((init; condition; step))'");
+        };
+        self.skip_separators();
+        if self.peek_word().as_deref() == Some("do") {
+            self.next_tok();
+        }
+        let body = self.parse_statements(&["end", "done"])?;
+        if !matches!(self.peek_word().as_deref(), Some("end" | "done")) {
+            return error("expected 'end' (or 'done') to close 'for'");
+        }
+        self.next_tok();
+        Ok(StmtKind::ForArith {
+            init: init.to_string(),
+            condition: condition.to_string(),
+            step: step.to_string(),
+            body,
+        })
+    }
+
     fn parse_for(&mut self) -> Result<StmtKind, ParseError> {
         let opener = self.offset();
         self.next_tok(); // consume 'for'
+        if matches!(self.peek(), Some(Token::Arith(_))) {
+            return self.parse_for_arithmetic(opener);
+        }
         let var = match self.next_tok() {
             Some(SpannedToken {
                 token: Token::Word(w),
@@ -653,12 +693,6 @@ impl<'a> Parser<'a> {
             }),
         };
         if let Some(op) = op {
-            if op == "=~" {
-                return self.cond_error(
-                    "'=~' is not supported (there are no regular expressions); \
-                     use == with a pattern",
-                );
-            }
             self.pos += 1;
             let second = self.cond_word()?;
             return Ok(CondExpr::Binary(first, op, second));
@@ -880,6 +914,12 @@ impl<'a> Parser<'a> {
         let start = self.tokens.get(self.pos).map(|t| t.start).unwrap_or(0);
         let kind = match self.peek_word().as_deref() {
             _ if matches!(self.peek(), Some(Token::LParen)) => self.parse_subshell()?,
+            _ if matches!(self.peek(), Some(Token::Arith(_))) => {
+                match self.next_tok().map(|t| t.token) {
+                    Some(Token::Arith(text)) => StmtKind::Arith(text),
+                    _ => unreachable!("the token was just seen"),
+                }
+            }
             Some("{") => self.parse_group()?,
             Some("if") => self.parse_if()?,
             Some("for") => self.parse_for()?,
@@ -1054,6 +1094,7 @@ impl<'a> Parser<'a> {
             words,
             redirects,
             start: start_byte,
+            line: self.newlines.partition_point(|n| *n < start_byte) + 1,
             raw,
         })
     }

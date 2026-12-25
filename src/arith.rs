@@ -1,19 +1,87 @@
-//! Integer arithmetic for `$((...))` expansion.
+//! Arithmetic for `$((...))` and `((...))`.
 //!
 //! Supports decimal, hex (`0x`) and octal (leading `0`) integers, variables
 //! (`x` or `$x`, unset or non-numeric counts as 0), `++` and `--`, unary
 //! `+ - ! ~`, binary `** * / % + - << >> < <= > >= == != & ^ | && ||`, the
 //! ternary `?:`, assignments (`=`, `+=`, ...), `,` and parentheses.
-//! Arithmetic is 64-bit and wrapping; division by zero is an error.
+//! Whole numbers are 64-bit and wrapping; division by zero is an error. A
+//! number with a decimal point, as `1.5`, makes the result decimal too.
+
+use std::cmp::Ordering::{Equal, Greater, Less};
 
 use crate::shell::Shell;
 
-pub fn eval(shell: &Shell, expr: &str) -> Result<i64, String> {
+/// A whole or a decimal number.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Num {
+    Int(i64),
+    Float(f64),
+}
+
+impl std::fmt::Display for Num {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Num::Int(n) => write!(f, "{n}"),
+            // `3`, not `3.0`, so that whole results work with `test -eq`.
+            Num::Float(n) => write!(f, "{n}"),
+        }
+    }
+}
+
+impl Num {
+    pub fn truth(self) -> bool {
+        match self {
+            Num::Int(n) => n != 0,
+            Num::Float(n) => n != 0.0,
+        }
+    }
+
+    fn float(self) -> f64 {
+        match self {
+            Num::Int(n) => n as f64,
+            Num::Float(n) => n,
+        }
+    }
+
+    /// The number where only a whole one makes sense.
+    pub fn int(self) -> Result<i64, String> {
+        match self {
+            Num::Int(n) => Ok(n),
+            Num::Float(n) if n.fract() == 0.0 => Ok(n as i64),
+            Num::Float(n) => Err(format!("'{n}' is not a whole number")),
+        }
+    }
+
+    fn parse(text: &str) -> Option<Num> {
+        let text = text.trim();
+        if let Ok(n) = text.parse() {
+            return Some(Num::Int(n));
+        }
+        // Not `inf`, `nan` or `1e5`.
+        let digits = text.strip_prefix('-').unwrap_or(text);
+        (digits.contains('.') && digits.chars().all(|c| c.is_ascii_digit() || c == '.'))
+            .then(|| text.parse().ok().map(Num::Float))
+            .flatten()
+    }
+}
+
+fn flag(value: bool) -> Num {
+    Num::Int(i64::from(value))
+}
+
+fn order(l: Num, r: Num) -> Option<std::cmp::Ordering> {
+    match (l, r) {
+        (Num::Int(a), Num::Int(b)) => Some(a.cmp(&b)),
+        _ => l.float().partial_cmp(&r.float()),
+    }
+}
+
+pub fn eval(shell: &Shell, expr: &str) -> Result<Num, String> {
     eval_assigning(shell, expr).map(|(value, _)| value)
 }
 
 /// The value of `expr` and the variables it assigned, which the caller sets.
-pub fn eval_assigning(shell: &Shell, expr: &str) -> Result<(i64, Vec<(String, i64)>), String> {
+pub fn eval_assigning(shell: &Shell, expr: &str) -> Result<(Num, Vec<(String, Num)>), String> {
     let mut p = Parser {
         chars: expr.chars().collect(),
         pos: 0,
@@ -38,7 +106,7 @@ struct Parser<'a> {
     pos: usize,
     shell: &'a Shell,
     /// Assignments made so far, in order.
-    assigned: Vec<(String, i64)>,
+    assigned: Vec<(String, Num)>,
     /// Above 0 in a branch that is not taken: no effects, no division errors.
     skip: usize,
 }
@@ -50,7 +118,7 @@ impl Parser<'_> {
         }
     }
 
-    fn comma(&mut self) -> Result<i64, String> {
+    fn comma(&mut self) -> Result<Num, String> {
         let mut v = self.assignment()?;
         while self.eat(",", &[]) {
             v = self.assignment()?;
@@ -58,7 +126,7 @@ impl Parser<'_> {
         Ok(v)
     }
 
-    fn assignment(&mut self) -> Result<i64, String> {
+    fn assignment(&mut self) -> Result<Num, String> {
         const OPS: &[&str] = &[
             "<<=", ">>=", "+=", "-=", "*=", "/=", "%=", "&=", "^=", "|=", "=",
         ];
@@ -100,53 +168,65 @@ impl Parser<'_> {
         Some(self.chars[start..self.pos].iter().collect())
     }
 
-    fn lookup(&self, name: &str) -> Result<i64, String> {
+    fn lookup(&self, name: &str) -> Result<Num, String> {
         if let Some((_, v)) = self.assigned.iter().rev().find(|(n, _)| n == name) {
             return Ok(*v);
         }
         match self.shell.get_var(name) {
-            Some(v) => Ok(v.trim().parse::<i64>().unwrap_or(0)),
+            Some(v) => Ok(Num::parse(&v).unwrap_or(Num::Int(0))),
             None if self.shell.nounset && self.skip == 0 => {
                 Err(format!("{name}: unbound variable"))
             }
-            None => Ok(0),
+            None => Ok(Num::Int(0)),
         }
     }
 
-    fn assign(&mut self, name: &str, value: i64) {
+    fn assign(&mut self, name: &str, value: Num) {
         if self.skip == 0 {
             self.assigned.push((name.to_string(), value));
         }
     }
 
-    fn apply(&self, op: &str, l: i64, r: i64) -> Result<i64, String> {
-        Ok(match op {
-            "+" => l.wrapping_add(r),
-            "-" => l.wrapping_sub(r),
-            "*" => l.wrapping_mul(r),
-            "/" | "%" if r == 0 => {
-                if self.skip > 0 {
-                    0
-                } else {
-                    return Err("division by zero".into());
-                }
-            }
-            "/" => l.wrapping_div(r),
-            "%" => l.wrapping_rem(r),
-            "<<" => l.wrapping_shl(r as u32),
-            ">>" => l.wrapping_shr(r as u32),
-            "&" => l & r,
-            "^" => l ^ r,
-            _ => l | r,
-        })
+    fn apply(&self, op: &str, l: Num, r: Num) -> Result<Num, String> {
+        if matches!(op, "/" | "%") && !r.truth() {
+            return if self.skip > 0 {
+                Ok(Num::Int(0))
+            } else {
+                Err("division by zero".into())
+            };
+        }
+        if let (Num::Int(l), Num::Int(r)) = (l, r) {
+            return Ok(Num::Int(match op {
+                "+" => l.wrapping_add(r),
+                "-" => l.wrapping_sub(r),
+                "*" => l.wrapping_mul(r),
+                "/" => l.wrapping_div(r),
+                "%" => l.wrapping_rem(r),
+                "<<" => l.wrapping_shl(r as u32),
+                ">>" => l.wrapping_shr(r as u32),
+                "&" => l & r,
+                "^" => l ^ r,
+                _ => l | r,
+            }));
+        }
+        let (a, b) = (l.float(), r.float());
+        Ok(Num::Float(match op {
+            "+" => a + b,
+            "-" => a - b,
+            "*" => a * b,
+            "/" => a / b,
+            "%" => a % b,
+            _ if self.skip > 0 => 0.0,
+            _ => return Err(format!("'{op}' needs whole numbers")),
+        }))
     }
 
     /// Parse with `branch`, without effects unless it is `taken`.
     fn when(
         &mut self,
         taken: bool,
-        branch: fn(&mut Self) -> Result<i64, String>,
-    ) -> Result<i64, String> {
+        branch: fn(&mut Self) -> Result<Num, String>,
+    ) -> Result<Num, String> {
         self.skip += usize::from(!taken);
         let v = branch(self);
         self.skip -= usize::from(!taken);
@@ -165,120 +245,125 @@ impl Parser<'_> {
         }
     }
 
-    fn ternary(&mut self) -> Result<i64, String> {
+    fn ternary(&mut self) -> Result<Num, String> {
         let cond = self.logical_or()?;
         if self.eat("?", &[]) {
-            let a = self.when(cond != 0, Self::assignment)?;
+            let a = self.when(cond.truth(), Self::assignment)?;
             if !self.eat(":", &[]) {
                 return Err("expected ':' in conditional".into());
             }
-            let b = self.when(cond == 0, Self::ternary)?;
-            return Ok(if cond != 0 { a } else { b });
+            let b = self.when(!cond.truth(), Self::ternary)?;
+            return Ok(if cond.truth() { a } else { b });
         }
         Ok(cond)
     }
 
-    fn logical_or(&mut self) -> Result<i64, String> {
+    fn logical_or(&mut self) -> Result<Num, String> {
         let mut l = self.logical_and()?;
         while self.eat("||", &[]) {
-            let r = self.when(l == 0, Self::logical_and)?;
-            l = (l != 0 || r != 0) as i64;
+            let r = self.when(!l.truth(), Self::logical_and)?;
+            l = flag(l.truth() || r.truth());
         }
         Ok(l)
     }
 
-    fn logical_and(&mut self) -> Result<i64, String> {
+    fn logical_and(&mut self) -> Result<Num, String> {
         let mut l = self.bit_or()?;
         while self.eat("&&", &[]) {
-            let r = self.when(l != 0, Self::bit_or)?;
-            l = (l != 0 && r != 0) as i64;
+            let r = self.when(l.truth(), Self::bit_or)?;
+            l = flag(l.truth() && r.truth());
         }
         Ok(l)
     }
 
-    fn bit_or(&mut self) -> Result<i64, String> {
+    fn bit_or(&mut self) -> Result<Num, String> {
         let mut l = self.bit_xor()?;
         while self.eat("|", &["||", "|="]) {
-            l |= self.bit_xor()?;
+            let r = self.bit_xor()?;
+            l = self.apply("|", l, r)?;
         }
         Ok(l)
     }
 
-    fn bit_xor(&mut self) -> Result<i64, String> {
+    fn bit_xor(&mut self) -> Result<Num, String> {
         let mut l = self.bit_and()?;
         while self.eat("^", &[]) {
-            l ^= self.bit_and()?;
+            let r = self.bit_and()?;
+            l = self.apply("^", l, r)?;
         }
         Ok(l)
     }
 
-    fn bit_and(&mut self) -> Result<i64, String> {
+    fn bit_and(&mut self) -> Result<Num, String> {
         let mut l = self.equality()?;
         while self.eat("&", &["&&", "&="]) {
-            l &= self.equality()?;
+            let r = self.equality()?;
+            l = self.apply("&", l, r)?;
         }
         Ok(l)
     }
 
-    fn equality(&mut self) -> Result<i64, String> {
+    fn equality(&mut self) -> Result<Num, String> {
         let mut l = self.relational()?;
         loop {
             if self.eat("==", &[]) {
-                l = (l == self.relational()?) as i64;
+                l = flag(order(l, self.relational()?) == Some(Equal));
             } else if self.eat("!=", &[]) {
-                l = (l != self.relational()?) as i64;
+                l = flag(order(l, self.relational()?) != Some(Equal));
             } else {
                 return Ok(l);
             }
         }
     }
 
-    fn relational(&mut self) -> Result<i64, String> {
+    fn relational(&mut self) -> Result<Num, String> {
         let mut l = self.shift()?;
         loop {
             if self.eat("<=", &[]) {
-                l = (l <= self.shift()?) as i64;
+                l = flag(matches!(order(l, self.shift()?), Some(Less | Equal)));
             } else if self.eat(">=", &[]) {
-                l = (l >= self.shift()?) as i64;
+                l = flag(matches!(order(l, self.shift()?), Some(Greater | Equal)));
             } else if self.eat("<", &["<<"]) {
-                l = (l < self.shift()?) as i64;
+                l = flag(order(l, self.shift()?) == Some(Less));
             } else if self.eat(">", &[">>"]) {
-                l = (l > self.shift()?) as i64;
+                l = flag(order(l, self.shift()?) == Some(Greater));
             } else {
                 return Ok(l);
             }
         }
     }
 
-    fn shift(&mut self) -> Result<i64, String> {
+    fn shift(&mut self) -> Result<Num, String> {
         let mut l = self.additive()?;
         loop {
             if self.eat("<<", &[]) {
                 let r = self.additive()?;
-                l = l.wrapping_shl(r as u32);
+                l = self.apply("<<", l, r)?;
             } else if self.eat(">>", &[]) {
                 let r = self.additive()?;
-                l = l.wrapping_shr(r as u32);
+                l = self.apply(">>", l, r)?;
             } else {
                 return Ok(l);
             }
         }
     }
 
-    fn additive(&mut self) -> Result<i64, String> {
+    fn additive(&mut self) -> Result<Num, String> {
         let mut l = self.multiplicative()?;
         loop {
             if self.eat("+", &[]) {
-                l = l.wrapping_add(self.multiplicative()?);
+                let r = self.multiplicative()?;
+                l = self.apply("+", l, r)?;
             } else if self.eat("-", &[]) {
-                l = l.wrapping_sub(self.multiplicative()?);
+                let r = self.multiplicative()?;
+                l = self.apply("-", l, r)?;
             } else {
                 return Ok(l);
             }
         }
     }
 
-    fn multiplicative(&mut self) -> Result<i64, String> {
+    fn multiplicative(&mut self) -> Result<Num, String> {
         let mut l = self.power()?;
         loop {
             let op = if self.eat("*", &["**"]) {
@@ -295,37 +380,41 @@ impl Parser<'_> {
         }
     }
 
-    fn power(&mut self) -> Result<i64, String> {
+    fn power(&mut self) -> Result<Num, String> {
         let base = self.unary()?;
         if !self.eat("**", &[]) {
             return Ok(base);
         }
-        let mut exponent = self.power()?;
-        if exponent < 0 {
+        let exponent = self.power()?;
+        let (Num::Int(base_int), Num::Int(mut exponent_int)) = (base, exponent) else {
+            return Ok(Num::Float(base.float().powf(exponent.float())));
+        };
+        if exponent_int < 0 {
             if self.skip > 0 {
-                return Ok(0);
+                return Ok(Num::Int(0));
             }
             return Err("negative exponent".into());
         }
-        let (mut base, mut out) = (base, 1i64);
-        while exponent > 0 {
-            if exponent & 1 == 1 {
-                out = out.wrapping_mul(base);
+        let (mut factor, mut out) = (base_int, 1i64);
+        while exponent_int > 0 {
+            if exponent_int & 1 == 1 {
+                out = out.wrapping_mul(factor);
             }
-            base = base.wrapping_mul(base);
-            exponent >>= 1;
+            factor = factor.wrapping_mul(factor);
+            exponent_int >>= 1;
         }
-        Ok(out)
+        Ok(Num::Int(out))
     }
 
-    fn unary(&mut self) -> Result<i64, String> {
+    fn unary(&mut self) -> Result<Num, String> {
         // `++x` and `--x`; before anything but a name they are two signs.
         let start = self.pos;
         for (op, step) in [("++", 1), ("--", -1)] {
             if self.eat(op, &[]) {
                 self.skip_ws();
                 if let Some(name) = self.name() {
-                    let value = self.lookup(&name)?.wrapping_add(step);
+                    let old = self.lookup(&name)?;
+                    let value = self.apply("+", old, Num::Int(step))?;
                     self.assign(&name, value);
                     return Ok(value);
                 }
@@ -333,21 +422,25 @@ impl Parser<'_> {
             }
         }
         if self.eat("-", &[]) {
-            return Ok(self.unary()?.wrapping_neg());
+            return Ok(match self.unary()? {
+                Num::Int(n) => Num::Int(n.wrapping_neg()),
+                Num::Float(n) => Num::Float(-n),
+            });
         }
         if self.eat("+", &[]) {
             return self.unary();
         }
         if self.eat("!", &["!="]) {
-            return Ok((self.unary()? == 0) as i64);
+            return Ok(flag(!self.unary()?.truth()));
         }
         if self.eat("~", &[]) {
-            return Ok(!self.unary()?);
+            let value = self.unary()?.int()?;
+            return Ok(Num::Int(!value));
         }
         self.primary()
     }
 
-    fn primary(&mut self) -> Result<i64, String> {
+    fn primary(&mut self) -> Result<Num, String> {
         self.skip_ws();
         let c = match self.chars.get(self.pos) {
             Some(c) => *c,
@@ -363,16 +456,23 @@ impl Parser<'_> {
         }
         if c.is_ascii_digit() {
             let start = self.pos;
-            while self.pos < self.chars.len() && self.chars[self.pos].is_ascii_alphanumeric() {
+            while self.pos < self.chars.len()
+                && (self.chars[self.pos].is_ascii_alphanumeric() || self.chars[self.pos] == '.')
+            {
                 self.pos += 1;
             }
             let tok: String = self.chars[start..self.pos].iter().collect();
+            if tok.contains('.') {
+                return Num::parse(&tok).ok_or_else(|| format!("invalid number '{tok}'"));
+            }
             let parsed = match tok.strip_prefix("0x").or_else(|| tok.strip_prefix("0X")) {
                 Some(hex) => i64::from_str_radix(hex, 16),
                 None if tok.len() > 1 && tok.starts_with('0') => i64::from_str_radix(&tok[1..], 8),
                 None => tok.parse::<i64>(),
             };
-            return parsed.map_err(|_| format!("invalid number '{tok}'"));
+            return parsed
+                .map(Num::Int)
+                .map_err(|_| format!("invalid number '{tok}'"));
         }
         if c == '$' || c == '_' || c.is_ascii_alphabetic() {
             let start = self.pos;
@@ -407,7 +507,8 @@ impl Parser<'_> {
                         {
                             self.pos = after;
                         } else {
-                            self.assign(&name, value.wrapping_add(step));
+                            let next = self.apply("+", value, Num::Int(step))?;
+                            self.assign(&name, next);
                         }
                         break;
                     }

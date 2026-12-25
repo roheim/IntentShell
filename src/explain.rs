@@ -1,5 +1,5 @@
 use crate::ansi::{paint, BOLD, BRIGHT_CYAN, CYAN, DIM, GRAY, GREEN, MAGENTA, YELLOW};
-use crate::risk::assess_command;
+use crate::risk::{assess_command, conceal, reveal};
 
 pub fn explain_command(input: &str) -> String {
     let trimmed = input.trim();
@@ -36,20 +36,7 @@ pub fn explain_command(input: &str) -> String {
     out.push_str(&format!("  {}\n", paint(trimmed, BOLD)));
     out.push_str(&paint(&format!("  {}\n", "─".repeat(56)), GRAY));
 
-    let stages = split_pipeline_stages(trimmed);
-    for (idx, (conn, stage)) in stages.iter().enumerate() {
-        if idx > 0 {
-            let conn_desc = match conn.as_str() {
-                "|" => "pipes stdout into →",
-                "&&" => "if previous succeeds, runs →",
-                "||" => "if previous fails, runs →",
-                ";" => "then runs →",
-                _ => "→",
-            };
-            out.push_str(&format!("  {}\n", paint(conn_desc, YELLOW)));
-        }
-        explain_stage(stage, &mut out);
-    }
+    explain_stages(trimmed, &mut out);
 
     if !risk.reasons.is_empty() {
         out.push_str(&format!(
@@ -62,6 +49,30 @@ pub fn explain_command(input: &str) -> String {
     }
 
     out
+}
+
+fn explain_stages(line: &str, out: &mut String) {
+    let (line, substitutions) = conceal(line);
+    let mut shown = String::new();
+    let stages = split_pipeline_stages(&line);
+    for (idx, (conn, stage)) in stages.iter().enumerate() {
+        if idx > 0 {
+            let conn_desc = match conn.as_str() {
+                "|" => "pipes stdout into →",
+                "&&" => "if previous succeeds, runs →",
+                "||" => "if previous fails, runs →",
+                ";" => "then runs →",
+                _ => "→",
+            };
+            shown.push_str(&format!("  {}\n", paint(conn_desc, YELLOW)));
+        }
+        explain_stage(stage, &mut shown);
+    }
+    out.push_str(&reveal(&shown));
+    for command in &substitutions {
+        out.push_str(&format!("  {}\n", paint("a substitution runs →", YELLOW)));
+        explain_stages(command, out);
+    }
 }
 
 fn explain_stage(stage: &str, out: &mut String) {
@@ -90,6 +101,14 @@ fn explain_stage(stage: &str, out: &mut String) {
         ));
     }
     if idx >= tokens.len() {
+        return;
+    }
+    if !tokens[idx].starts_with('(') && reveal(&tokens[idx]).starts_with("((") {
+        out.push_str(&format!(
+            "  {} {} — evaluate arithmetic; succeeds unless the result is 0\n",
+            paint("•", CYAN),
+            paint(&tokens[idx], &format!("{BOLD}{GREEN}"))
+        ));
         return;
     }
     let mut sudo = false;

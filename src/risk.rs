@@ -90,7 +90,17 @@ pub fn assess_command(cmd_line: &str) -> RiskAssessment {
         bump(&mut level, RiskLevel::Dangerous, &mut reasons, msg);
     }
 
-    for segment in split_blocks(split_rough_segments(trimmed)) {
+    // What `$(...)` and `<(...)` run counts as if it stood on its own.
+    let (line, substitutions) = conceal(trimmed);
+    for command in &substitutions {
+        let inner = assess_command(command);
+        for r in &inner.reasons {
+            bump(&mut level, inner.level, &mut reasons, r);
+        }
+        undoable |= inner.undoable;
+    }
+
+    for segment in split_blocks(split_rough_segments(&line)) {
         let tokens: Vec<&str> = segment.split_whitespace().collect();
         if tokens.is_empty() {
             continue;
@@ -110,6 +120,7 @@ pub fn assess_command(cmd_line: &str) -> RiskAssessment {
             idx += 1;
         }
         if tokens[idx] == "eval" {
+            let segment = reveal(&segment);
             let args = crate::explain::split_words_simple(&segment).split_off(idx + 1);
             let line = args
                 .iter()
@@ -123,6 +134,7 @@ pub fn assess_command(cmd_line: &str) -> RiskAssessment {
             continue;
         }
         if tokens[idx] == "conn" {
+            let segment = reveal(&segment);
             let args: Vec<String> = crate::explain::split_words_simple(&segment).split_off(idx + 1);
             if let Some((line, end)) = remote_command("conn", &args) {
                 let remote = assess_remote(&line);
@@ -602,6 +614,187 @@ fn only_reads(line: &str) -> bool {
             _ => false,
         }
     })
+}
+
+/// Private characters that stand for ASCII ones in a concealed line.
+const CONCEALED: u32 = 0xE000;
+
+fn hide(text: &[char], out: &mut String) {
+    out.extend(text.iter().map(|c| match c {
+        c if c.is_ascii() => char::from_u32(CONCEALED + *c as u32).unwrap_or(*c),
+        c => *c,
+    }));
+}
+
+/// Undoes [`conceal`].
+pub(crate) fn reveal(line: &str) -> String {
+    line.chars()
+        .map(|c| match (c as u32).checked_sub(CONCEALED) {
+            Some(n) if n < 128 => n as u8 as char,
+            _ => c,
+        })
+        .collect()
+}
+
+/// `line` with arithmetic, the inside of `[[ ... ]]` and substitutions made
+/// unreadable, because `>` or `;` in them is not an operator of the line. Also
+/// returns the commands that the substitutions run.
+pub(crate) fn conceal(line: &str) -> (String, Vec<String>) {
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = String::with_capacity(line.len());
+    let mut commands = Vec::new();
+    let mut in_double = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let rest = &chars[i..];
+        // Arithmetic, `$((` or `((`: what is between the parentheses.
+        let arithmetic = match rest {
+            ['$', '(', '(', ..] => Some(3),
+            ['(', '(', ..] if !in_double && at_command(&out, true) => Some(2),
+            _ => None,
+        };
+        let arithmetic =
+            arithmetic.and_then(|start| Some((start, crate::lexer::arithmetic_end(rest, start)?)));
+        if let Some((start, end)) = arithmetic {
+            hide(&rest[..end + 2], &mut out);
+            let inside: String = rest[start..end].iter().collect();
+            commands.extend(conceal(&inside).1);
+            i += end + 2;
+            continue;
+        }
+        match rest {
+            ['\\', _, ..] => {
+                out.extend(&rest[..2]);
+                i += 2;
+            }
+            ['[', '[', c, ..] if !in_double && c.is_whitespace() && at_command(&out, false) => {
+                out.push_str("[[ ");
+                match condition_end(&rest[3..]) {
+                    Some(end) => {
+                        hide(&rest[3..3 + end], &mut out);
+                        let inside: String = rest[3..3 + end].iter().collect();
+                        commands.extend(conceal(&inside).1);
+                        i += 3 + end;
+                    }
+                    None => i += 3,
+                }
+            }
+            ['$', '(', ..] | ['<' | '>', '(', ..] if rest[0] == '$' || !in_double => {
+                match closing_paren(&rest[2..]) {
+                    Some(end) => {
+                        hide(&rest[..end + 3], &mut out);
+                        commands.push(rest[2..2 + end].iter().collect());
+                        i += end + 3;
+                    }
+                    None => {
+                        out.extend(&rest[..2]);
+                        i += 2;
+                    }
+                }
+            }
+            ['`', ..] if rest[1..].contains(&'`') => {
+                let end = 1 + quoted_end(&rest[1..], '`', true).unwrap_or(0);
+                hide(&rest[..=end], &mut out);
+                commands.push(rest[1..end.max(1)].iter().collect());
+                i += end + 1;
+            }
+            ['\'', ..] if !in_double => {
+                let ansi = out.ends_with('$');
+                let len = quoted_end(&rest[1..], '\'', ansi).map_or(rest.len(), |n| n + 2);
+                out.extend(&rest[..len]);
+                i += len;
+            }
+            ['#', ..] if !in_double && (out.is_empty() || out.ends_with(char::is_whitespace)) => {
+                let len = rest.iter().position(|c| *c == '\n').unwrap_or(rest.len());
+                out.extend(&rest[..len]);
+                i += len;
+            }
+            _ => {
+                in_double ^= rest[0] == '"';
+                out.push(rest[0]);
+                i += 1;
+            }
+        }
+    }
+    (out, commands)
+}
+
+/// Is a command expected after `before`? `for ((` counts for arithmetic.
+fn at_command(before: &str, arithmetic: bool) -> bool {
+    let trimmed = before.trim_end_matches([' ', '\t']);
+    let word = trimmed.rsplit(char::is_whitespace).next().unwrap_or("");
+    trimmed.is_empty()
+        || trimmed.ends_with([';', '|', '&', '(', ')', '\n'])
+        || (trimmed.len() < before.len()
+            && (crate::lexer::opens_body(word) || (arithmetic && word == "for")))
+}
+
+/// Where the quotation that `text` is the rest of ends.
+fn quoted_end(text: &[char], quote: char, escapes: bool) -> Option<usize> {
+    let mut i = 0;
+    while i < text.len() {
+        match text[i] {
+            '\\' if escapes => i += 1,
+            c if c == quote => return Some(i),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Where the `)` is that ends the command at the start of `text`.
+fn closing_paren(text: &[char]) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut i = 0;
+    while i < text.len() {
+        match text[i] {
+            '\\' => i += 1,
+            '\'' => {
+                let ansi = i > 0 && text[i - 1] == '$';
+                i += 1 + quoted_end(&text[i + 1..], '\'', ansi)?;
+            }
+            '"' => i += 1 + double_quoted_end(&text[i + 1..])?,
+            '(' => depth += 1,
+            ')' if depth == 0 => return Some(i),
+            ')' => depth -= 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Like [`quoted_end`] for `"`, past the quotes inside a `$(...)`.
+fn double_quoted_end(text: &[char]) -> Option<usize> {
+    let mut i = 0;
+    while i < text.len() {
+        match text[i] {
+            '\\' => i += 1,
+            '"' => return Some(i),
+            '$' if text.get(i + 1) == Some(&'(') => i += 2 + closing_paren(&text[i + 2..])?,
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Where the ` ]]` is that ends the condition at the start of `text`.
+fn condition_end(text: &[char]) -> Option<usize> {
+    let mut i = 0;
+    while i < text.len() {
+        match text[i] {
+            '\\' => i += 1,
+            '\'' => i += 1 + quoted_end(&text[i + 1..], '\'', false)?,
+            '"' => i += 1 + double_quoted_end(&text[i + 1..])?,
+            '$' if text.get(i + 1) == Some(&'(') => i += 2 + closing_paren(&text[i + 2..])?,
+            c if c.is_whitespace() && text[i + 1..].starts_with(&[']', ']']) => return Some(i),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 /// Splits blocks written on one line, so that the `rm` in

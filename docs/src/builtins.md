@@ -70,6 +70,7 @@ for `cd ../..`.
 | `A -ef B` | both names are the same file |
 | `-z STRING` | the string is empty |
 | `-n STRING` | the string is not empty |
+| `-v NAME` | the variable is set, also when it is empty |
 | `! STRING` | the string is empty |
 | `A = B`, `A == B`, `A != B` | string comparison |
 | `A -eq B`, `-ne`, `-lt`, `-le`, `-gt`, `-ge` | integer comparison |

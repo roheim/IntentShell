@@ -176,10 +176,13 @@ A word that starts with
 or
 .B ~/
 is expanded to the value of
-.BR $HOME .
-The
+.BR $HOME ,
 .BI ~ user
-form is not supported.
+to the home directory of that user (not on Windows),
+.B ~+
+to the current directory and
+.B ~\-
+to the previous one.
 .SS Parameters
 .TP
 .BI $ NAME ", " ${ NAME }
@@ -214,7 +217,12 @@ All positional parameters, each as a separate word, whether quoted or not.
 Expands to no word at all when there are none.
 .TP
 .B $*
-All positional parameters joined by single spaces, as one word.
+All positional parameters as one word, joined by the first character of
+.B $IFS
+or by spaces.
+.TP
+.B $LINENO
+The line of the script that is running.
 .TP
 .BR $0 ", " $1 ", " $2 ", ..."
 The script name (or the name given to
@@ -268,6 +276,18 @@ The value in upper or lower case; a single
 or
 .B ,
 changes the first character.
+A pattern after it, as in
+.BR ${NAME^^[a\-f]} ,
+limits this to the characters that match.
+.TP
+.BI ${! NAME }
+The value of the variable whose name is in
+.IR NAME .
+.TP
+.BI ${ NAME @Q}
+The value in quotes, so that the shell reads it back unchanged.
+.BR @U ", " @L " and " @u
+give upper case, lower case and an upper case first character.
 .PP
 Patterns are described under
 .BR Globbing ,
@@ -352,7 +372,7 @@ substitution, or 0 if there is none.
 means the same.
 .SS Arithmetic
 .BI $(( expression ))
-is replaced by the value of an integer expression.
+is replaced by the value of an expression.
 See
 .BR ARITHMETIC .
 .SS Process substitution
@@ -437,6 +457,18 @@ as 0, and
 .B $?
 is allowed.
 Whitespace is ignored.
+.PP
+Whole numbers are 64-bit integers.
+A number with a decimal point, as in
+.BR "$((7 / 2.0))" ,
+makes the result a decimal number; the bit operators and shifts need whole
+numbers.
+.PP
+.BI (( expression ))
+is a command that calculates.
+Its status is 0 when the result is not 0.
+.BI "for ((" first ; condition ; next "))"
+repeats its body while the condition is not 0.
 .PP
 Operators, from lowest to highest precedence:
 .PP
@@ -698,8 +730,12 @@ Words are not split or matched with file names.
 and
 .B !=
 take a pattern on the right, though a pattern held in a variable is plain text.
-There is no
-.BR =~ .
+.B =~
+takes an extended regular expression on the right.
+The matched text is then in
+.B ${BASH_REMATCH[0]}
+and that of each group in the items after it.
+Quoted text matches as it is.
 .SS for
 .RS
 .nf
@@ -869,13 +905,14 @@ Blocks end with
 No word splitting: use quoting for glob safety, not for spaces.
 .IP \(bu 3
 No
-.BR ((...)) ,
 .B declare
 or parameter-expansion operators other than those listed above.
 .IP \(bu 3
 .B IFS
 is used only by
-.BR read ,
+.B read
+and
+.BR $* ,
 and
 .B read
 keeps backslashes.

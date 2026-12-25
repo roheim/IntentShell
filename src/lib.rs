@@ -36,6 +36,7 @@ pub mod pattern;
 pub mod printf;
 pub mod procsub;
 pub mod rc;
+pub mod regex;
 pub mod risk;
 pub mod scrub;
 pub mod sha256;

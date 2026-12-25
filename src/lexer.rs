@@ -21,7 +21,9 @@ pub enum Token {
     AmpGt,         // &>
     AmpGtGt,       // &>>
     HereDoc(Word), // <<WORD and the lines up to WORD
-    HereString,    // <<<
+    HereString,
+    /// `((...))`: the text between the parentheses.
+    Arith(String), // <<<
 }
 
 #[derive(Debug, Clone)]
@@ -123,6 +125,20 @@ pub fn tokenize_at(input: &str) -> Result<Vec<SpannedToken>, (LexError, usize)> 
             }
             continue;
         }
+        // What follows `=~` is one regular expression.
+        let after_match = matches!(
+            tokens.last().map(|t| &t.token),
+            Some(Token::Word(w)) if w.as_literal().as_deref() == Some("=~")
+        );
+        if after_match {
+            let word = lex_word(&chars, &mut i, WordMode::Regex).map_err(|e| (e, start))?;
+            tokens.push(SpannedToken {
+                token: Token::Word(word),
+                start,
+                end: byte_offsets[i],
+            });
+            continue;
+        }
         // Operators
         if c == ';' {
             i += 1;
@@ -132,6 +148,18 @@ pub fn tokenize_at(input: &str) -> Result<Vec<SpannedToken>, (LexError, usize)> 
                 end: byte_offsets[i],
             });
             continue;
+        }
+        if c == '(' && peek(&chars, i + 1) == Some('(') && arithmetic_may_start(&tokens) {
+            if let Some(end) = arithmetic_end(&chars, i + 2) {
+                let text = chars[i + 2..end].iter().collect();
+                i = end + 2;
+                tokens.push(SpannedToken {
+                    token: Token::Arith(text),
+                    start,
+                    end: byte_offsets[i],
+                });
+                continue;
+            }
         }
         if c == '(' {
             i += 1;
@@ -480,6 +508,30 @@ fn is_delimiter(c: char) -> bool {
     )
 }
 
+/// Is `((` here arithmetic: a command of its own, or the head of `for`?
+fn arithmetic_may_start(tokens: &[SpannedToken]) -> bool {
+    let after_for = matches!(
+        tokens.last().map(|t| &t.token),
+        Some(Token::Word(w)) if w.is_plain_literal() && w.as_literal().as_deref() == Some("for")
+    );
+    after_for || starts_command(tokens)
+}
+
+/// Where the `))` is that closes a `((` whose inside starts at `from`. Two
+/// subshells, as in `((a); b)`, have none.
+pub(crate) fn arithmetic_end(chars: &[char], from: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, c) in chars.iter().enumerate().skip(from) {
+        match c {
+            '(' => depth += 1,
+            ')' if depth > 0 => depth -= 1,
+            ')' => return (peek(chars, i + 1) == Some(')')).then_some(i),
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Can the next word be the first word of a command (or an assignment)?
 fn starts_command(tokens: &[SpannedToken]) -> bool {
     for t in tokens.iter().rev() {
@@ -575,6 +627,8 @@ enum WordMode {
     ListItem,
     /// The whole input is one word (the operand of `${name%operand}`).
     Operand,
+    /// The regular expression after `=~`, where `(`, `)` and `|` are its own.
+    Regex,
 }
 
 fn at_process_substitution(chars: &[char], i: usize) -> bool {
@@ -602,7 +656,25 @@ fn lex_word(chars: &[char], i: &mut usize, mode: WordMode) -> Result<Word, LexEr
 
     while *i < chars.len() {
         let c = chars[*i];
-        if mode != WordMode::Operand && is_delimiter(c) {
+        if mode == WordMode::Regex {
+            match c {
+                '(' => brackets += 1,
+                ')' if brackets > 0 => brackets -= 1,
+                _ => {}
+            }
+            // Inside its parentheses nothing but the end of a line ends it.
+            let inside = brackets > 0 && !matches!(c, '\n' | '\r');
+            if is_delimiter(c) && !matches!(c, '(' | ')' | '|') && !inside {
+                break;
+            }
+            // Backslashes reach the regular expression.
+            if c == '\\' && *i + 1 < chars.len() {
+                lit.push(c);
+                lit.push(chars[*i + 1]);
+                *i += 2;
+                continue;
+            }
+        } else if mode != WordMode::Operand && is_delimiter(c) {
             break;
         }
         if mode == WordMode::ListItem {
@@ -885,6 +957,10 @@ fn parse_braced(inner: &[char], quoted: bool) -> Result<WordPart, LexError> {
     if inner.len() > 1 && inner[0] == '#' && name_len(&inner[1..]) == inner.len() - 1 {
         return Ok(param(&inner[1..], ParamOp::Length));
     }
+    // `${!name}`; `${!}` is the last background job.
+    if inner.len() > 1 && inner[0] == '!' && name_len(&inner[1..]) == inner.len() - 1 {
+        return Ok(param(&inner[1..], ParamOp::Indirect));
+    }
     let n = name_len(inner);
     if n == 0 {
         return Err(bad());
@@ -931,12 +1007,16 @@ fn parse_braced(inner: &[char], quoted: bool) -> Result<WordPart, LexError> {
                 length: cut.map(|c| body[c + 1..].to_string()),
             }
         }
-        ('^' | ',', next) if rest.len() == 1 + usize::from(next == Some(&rest[0])) => {
+        ('^' | ',', next) => {
+            let all = next == Some(&rest[0]);
+            let body = &rest[if all { 2 } else { 1 }..];
             ParamOp::Case {
                 upper: rest[0] == '^',
-                all: rest.len() == 2,
+                all,
+                pattern: (!body.is_empty()).then(|| pattern(body)).transpose()?,
             }
         }
+        ('@', Some(&c @ ('Q' | 'U' | 'L' | 'u'))) if rest.len() == 2 => ParamOp::Transform(c),
         ('#' | '%', next) => {
             let longest = next == Some(&rest[0]);
             let pattern = pattern(&rest[if longest { 2 } else { 1 }..])?;
