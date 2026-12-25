@@ -39,7 +39,7 @@ stages are ignored. A `!` in front of a pipeline negates its status (0 becomes
 | `a ; b`, or a newline | run `a`, then `b` |
 | `a && b` | run `b` only if `a` succeeded |
 | `a \|\| b` | run `b` only if `a` failed |
-| `a &` | start a single external command in the background |
+| `a &` | run `a` in the background |
 
 `&&` and `||` have the same precedence and are evaluated left to right, so
 `false && echo x || echo y` prints `y`. A newline is allowed after either.
@@ -55,14 +55,21 @@ end
 
 ### Background jobs
 
-`command &` starts one external command in the background and prints
-`[id] pid  command`. Builtins, functions, pipelines and lists cannot run in the
-background; they run in the foreground. `jobs` lists the running jobs, `fg
-[%id]` waits for one, `wait` waits for them all, `kill %id` ends one, and
-finished jobs are announced before the next prompt. As in `sh`, a job reads
-nothing from the terminal. On Linux and macOS each job has a process group of its
-own, so `Ctrl+C` on a later command leaves it running.
-Background commands are not covered by [automatic snapshots](../snapshots.md).
+`command &` runs a command in the background and prints `[id] pid  command`.
+A single program is started as it is. Builtins, functions, pipelines, lists
+and blocks run in a copy of the shell, so what they change stays there. `jobs`
+lists the jobs, `wait` waits for them, `kill %id` ends one with all its
+processes, and finished jobs are announced before the next prompt.
+
+At the prompt on Linux and macOS, `Ctrl+Z` stops the program in the
+foreground. `fg` brings it back and `bg` lets it go on in the background. A
+background job that reads from the terminal is stopped until `fg` gives it the
+terminal. Leaving the shell with stopped jobs takes a second `exit`. In
+scripts a background job reads nothing from the terminal.
+
+`Ctrl+Z` does nothing for the programs of `$(...)` and of a pipeline that has a
+builtin, function or block in it. On Windows there is no job control, only a
+single program can run in the background, and the rest runs in the foreground.
 
 ## Redirection
 

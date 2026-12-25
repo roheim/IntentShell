@@ -475,3 +475,28 @@ fn prune_removes_records_and_unused_contents() {
     assert_eq!(store.total_store_size().0, 1);
     assert_eq!(store.prune(later, true, none, false).unwrap().blobs, 1);
 }
+
+// ---- background jobs of the shell's own work --------------------------------
+
+#[cfg(unix)]
+#[test]
+fn builtins_functions_pipelines_and_blocks_run_in_the_background() {
+    // Each would print first, or change `x`, if it ran in the foreground.
+    let (out, err, _) = run("fn f() sleep 0.2; echo from-f end; f & echo first; wait; \
+         echo a | tr a b & wait; x=1; { x=2; echo in-block; } & wait; echo $x");
+    let lines: Vec<&str> = out.lines().filter(|l| !l.starts_with('[')).collect();
+    assert_eq!(
+        lines,
+        ["first", "from-f", "b", "in-block", "1"],
+        "{out}{err}"
+    );
+    let (out, _, _) = run("sleep 0.1 && sh -c 'exit 7' & wait %1; echo $?");
+    assert!(out.ends_with("\n7\n"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn kill_reaches_every_program_of_a_job() {
+    let (out, err, _) = run("sleep 30 | sleep 30 & kill %1; wait %1; echo $?");
+    assert!(out.ends_with("\n143\n"), "{out}{err}");
+}

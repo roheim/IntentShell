@@ -8,7 +8,7 @@ use std::fs::{self, File, Metadata};
 use std::io;
 use std::os::windows::io::{AsHandle, FromRawHandle, RawHandle};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 type Handle = *mut c_void;
@@ -353,8 +353,67 @@ pub fn parent_id() -> Option<u32> {
     None
 }
 
-/// Background jobs share the console with the shell, as before.
-pub fn separate_job(_command: &mut Command) {}
+// Windows has no job control: Ctrl+Z does not stop programs.
+
+pub const STOPPED_STATUS: i32 = 148;
+
+pub fn start_job_control() {}
+
+pub fn job_control() -> bool {
+    false
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Place {
+    Here,
+    Background,
+    Foreground(Option<u32>),
+}
+
+pub fn place(_command: &mut Command, _place: Place) {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Waited {
+    Running,
+    Stopped,
+    Exited(i32),
+}
+
+pub fn wait_member(_pid: u32, child: Option<&mut Child>, block: bool) -> Waited {
+    let Some(child) = child else {
+        return Waited::Exited(127);
+    };
+    let ended = if block {
+        child.wait().map(Some)
+    } else {
+        child.try_wait()
+    };
+    match ended {
+        Ok(None) => Waited::Running,
+        Ok(Some(status)) => Waited::Exited(exit_status_code(status)),
+        Err(_) => Waited::Exited(127),
+    }
+}
+
+pub fn continue_group(_group: u32) {}
+
+#[derive(Clone, Copy)]
+pub struct TerminalModes;
+
+pub fn give_terminal_to(_group: u32, _modes: Option<&TerminalModes>) {}
+
+pub fn take_terminal(_repair: bool) -> Option<TerminalModes> {
+    None
+}
+
+/// Windows cannot copy a process; the job runs in the foreground instead.
+pub fn fork_job(_control: bool) -> std::io::Result<Option<u32>> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+pub fn exit_now(code: i32) -> ! {
+    std::process::exit(code)
+}
 
 pub struct TerminalLoan;
 

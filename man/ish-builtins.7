@@ -324,19 +324,18 @@ Returns 1 at end of file.
 .SH JOB CONTROL
 .TP
 .B jobs
-List background jobs started with
-.BR & .
+List jobs, running or stopped.
 .TP
 .BR fg " [" %\fIid\fR ]
-Wait for a background job (the most recent one by default) and return its
-exit status.
+Bring a job to the foreground (the last stopped one, or else the latest),
+resume it if it was stopped, and return its exit status.
 .TP
 .BR wait " [" %\fIid\fR "|" \fIpid\fR " ...]"
 Wait until the named jobs, or all of them, have ended, and return the status of
 the last one named.
 .TP
-.B bg
-Prints a notice; background jobs already run asynchronously.
+.BR bg " [" %\fIid\fR ]
+Let a stopped job go on in the background.
 .SH SAFETY AND INTENT
 These are described in detail in
 .BR ish\-safety (7)
