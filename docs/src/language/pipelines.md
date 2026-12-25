@@ -58,7 +58,10 @@ end
 `command &` starts one external command in the background and prints
 `[id] pid  command`. Builtins, functions, pipelines and lists cannot run in the
 background; they run in the foreground. `jobs` lists the running jobs, `fg
-[%id]` waits for one, and finished jobs are announced before the next prompt.
+[%id]` waits for one, `wait` waits for them all, `kill %id` ends one, and
+finished jobs are announced before the next prompt. As in `sh`, a job reads
+nothing from the terminal. On Linux and macOS each job has a process group of its
+own, so `Ctrl+C` on a later command leaves it running.
 Background commands are not covered by [automatic snapshots](../snapshots.md).
 
 ## Redirection

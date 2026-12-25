@@ -269,6 +269,10 @@ List background jobs started with
 Wait for a background job (the most recent one by default) and return its
 exit status.
 .TP
+.BR wait " [" %\fIid\fR "|" \fIpid\fR " ...]"
+Wait until the named jobs, or all of them, have ended, and return the status of
+the last one named.
+.TP
 .B bg
 Prints a notice; background jobs already run asynchronously.
 .SH SAFETY AND INTENT

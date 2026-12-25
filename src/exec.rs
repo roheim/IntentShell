@@ -488,7 +488,13 @@ fn run_command(
 
     // External command?
     if Shell::find_executable(bin).is_some() {
-        return with_redirects(redirs, || exec_external(args, assigns, &[]));
+        // `kill` is a program and knows nothing about the shell's jobs.
+        let args = if bin == "kill" {
+            job_pids(shell, args)
+        } else {
+            args.to_vec()
+        };
+        return with_redirects(redirs, || exec_external(&args, assigns, &[]));
     }
 
     // Auto-intent fallback: if it looks like natural language and no binary matches
@@ -516,6 +522,18 @@ fn run_command(
     }
 
     with_redirects(redirs, || command_not_found(bin))
+}
+
+/// Replace each `%N` that names a job with its process id.
+fn job_pids(shell: &Shell, args: &[String]) -> Vec<String> {
+    args.iter()
+        .map(|a| {
+            a.strip_prefix('%')
+                .and_then(|n| n.parse::<usize>().ok())
+                .and_then(|n| shell.jobs.iter().find(|j| j.id == n))
+                .map_or_else(|| a.clone(), |j| j.pid.to_string())
+        })
+        .collect()
 }
 
 fn command_not_found(bin: &str) -> i32 {
@@ -875,6 +893,7 @@ fn spawn_external(
     args: &[String],
     assigns: &[(String, String)],
     unset: &[String],
+    background: bool,
 ) -> io::Result<Running> {
     let mut command = Process::new(&args[0]);
     command.args(&args[1..]);
@@ -886,6 +905,9 @@ fn spawn_external(
     }
     if let Some(f) = ioctx::stdin_file()? {
         command.stdin(Stdio::from(f));
+    } else if background {
+        // As in `sh`, a job does not compete for what is typed.
+        command.stdin(Stdio::null());
     }
 
     // One pipe per buffer, shared when stdout and stderr go to the same one.
@@ -925,6 +947,9 @@ fn spawn_external(
     }
 
     sys::restore_sigint_in_child(&mut command);
+    if background {
+        sys::separate_job(&mut command);
+    }
     ioctx::flush();
     let child = command.spawn()?;
     // Close the shell's copies of the child's pipe ends so readers see EOF.
@@ -958,7 +983,7 @@ fn finish_running(mut run: Running) -> i32 {
 }
 
 fn exec_external(args: &[String], assigns: &[(String, String)], unset: &[String]) -> i32 {
-    match spawn_external(args, assigns, unset) {
+    match spawn_external(args, assigns, unset, false) {
         Ok(run) => {
             let status = finish_running(run);
             // 128 + SIGPIPE
@@ -986,14 +1011,16 @@ fn exec_background(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
     }
     trace_command(shell, &args, &assigns);
     let mut started = None;
-    let status = with_redirects(&redirs, || match spawn_external(&args, &assigns, &[]) {
-        Ok(run) => {
-            started = Some(run.child);
-            0
-        }
-        Err(e) => {
-            errln!("{} {}: {e}", paint("intentshell:", RED), args[0]);
-            126
+    let status = with_redirects(&redirs, || {
+        match spawn_external(&args, &assigns, &[], true) {
+            Ok(run) => {
+                started = Some(run.child);
+                0
+            }
+            Err(e) => {
+                errln!("{} {}: {e}", paint("intentshell:", RED), args[0]);
+                126
+            }
         }
     });
     if let Some(child) = started {
@@ -1185,7 +1212,7 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[Command]) -> i32 {
         );
         let mut started = None;
         statuses[i] = with_redirects(&stage.redirs, || {
-            match spawn_external(args, assigns, unset) {
+            match spawn_external(args, assigns, unset, false) {
                 Ok(run) => {
                     started = Some(run);
                     0

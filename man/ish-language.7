@@ -489,6 +489,10 @@ and
 .BR ish\-builtins (7)).
 Builtins, functions, pipelines and lists cannot be run in the background;
 they run in the foreground.
+.B "kill %id"
+ends a job.
+A job reads nothing from the terminal, and on Linux and macOS it has its own
+process group, so Ctrl\-C on a later command leaves it running.
 .SH REDIRECTION
 .TP
 .BI > " file"
@@ -769,7 +773,6 @@ No here-documents,
 backquote substitution,
 .BR eval ,
 .BR local ,
-.BR wait ,
 .B trap
 or parameter-expansion operators other than those listed above.
 .IP \(bu 3

@@ -36,6 +36,7 @@ const BUILTINS: &[&str] = &[
     "jobs",
     "fg",
     "bg",
+    "wait",
     "read",
     "shift",
     // IntentShell-native commands
@@ -113,6 +114,7 @@ pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
         "test" | "[" => cmd_test(name, args),
         "jobs" => cmd_jobs(shell),
         "fg" => cmd_fg(shell, args),
+        "wait" => cmd_wait(shell, args),
         "bg" => {
             outln!("{}", paint("Background jobs run asynchronously.", DIM));
             0
@@ -499,8 +501,61 @@ fn cmd_fg(shell: &mut Shell, args: &[String]) -> i32 {
     let job = shell.jobs.remove(pos);
     outln!("{}", job.command);
     match shell.job_children.remove(&job.id) {
-        Some(mut child) => child.wait().ok().and_then(|st| st.code()).unwrap_or(1),
+        Some(mut child) => {
+            // Ctrl-C goes to the job while it has the terminal.
+            let _loan = sys::lend_terminal(job.pid);
+            child.wait().map_or(1, sys::exit_status_code)
+        }
         None => 1,
+    }
+}
+
+/// `wait [%JOB|PID ...]`: until the jobs end. The status is that of the last
+/// one named, or 0 when none is.
+fn cmd_wait(shell: &mut Shell, args: &[String]) -> i32 {
+    // At the prompt Ctrl-C ends the wait; a script is ended by it anyway.
+    let watching = shell.config.interactive;
+    if watching {
+        sys::watch_interrupt();
+    }
+    let mut status = 0;
+    if args.is_empty() {
+        while !shell.jobs.is_empty() && !(watching && sys::interrupted()) {
+            pause(shell);
+        }
+        shell.job_statuses.clear();
+    }
+    for a in args {
+        let named = |j: &crate::shell::Job| match a.strip_prefix('%') {
+            Some(n) => n.parse() == Ok(j.id),
+            None => a.parse() == Ok(j.pid),
+        };
+        while shell.jobs.iter().any(&named) && !(watching && sys::interrupted()) {
+            pause(shell);
+        }
+        status = match shell.job_statuses.iter().position(|(j, _)| named(j)) {
+            Some(i) => shell.job_statuses.remove(i).1,
+            None => {
+                if !shell.jobs.iter().any(&named) {
+                    errln!("intentshell: wait: {a}: no such job");
+                }
+                127
+            }
+        };
+    }
+    if watching {
+        if sys::interrupted() {
+            status = 130;
+        }
+        sys::unwatch_interrupt();
+    }
+    status
+}
+
+fn pause(shell: &mut Shell) {
+    shell.reap_jobs();
+    if !shell.jobs.is_empty() {
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
 

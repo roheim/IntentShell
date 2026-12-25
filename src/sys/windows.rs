@@ -352,3 +352,12 @@ pub fn process_owner() -> Option<u32> {
 pub fn parent_id() -> Option<u32> {
     None
 }
+
+/// Background jobs share the console with the shell, as before.
+pub fn separate_job(_command: &mut Command) {}
+
+pub struct TerminalLoan;
+
+pub fn lend_terminal(_pid: u32) -> Option<TerminalLoan> {
+    None
+}
