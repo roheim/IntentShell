@@ -765,4 +765,6 @@ fn process_substitution_reaches_a_command_by_name() {
         ("one\ntwo\ngot a\ngot b\nHi\nin\nin\nvia\ny\n", 0),
         "{err}"
     );
+    // The endless loop ended with `head`, not at the loop guard.
+    assert_eq!(err, "");
 }

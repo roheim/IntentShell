@@ -435,8 +435,13 @@ pub fn fork_plain() -> io::Result<Option<u32>> {
     if pid > 0 {
         return Ok(Some(pid as u32));
     }
-    // SAFETY: a plain signal disposition.
-    unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
+    // A copy that writes to a program that has ended, as in
+    // `head -n1 <(while true do echo y end)`, ends too.
+    // SAFETY: plain signal dispositions.
+    unsafe {
+        libc::signal(libc::SIGINT, libc::SIG_DFL);
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
     TERMINAL.store(-1, Ordering::Relaxed);
     Ok(None)
 }

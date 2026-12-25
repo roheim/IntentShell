@@ -537,7 +537,10 @@ fn format_glob_path(p: &Path, is_abs: bool) -> String {
     if is_abs {
         s
     } else {
-        s.strip_prefix("./").unwrap_or(&s).to_string()
+        // On Windows the entries of `.` are called `.\name`.
+        let bare = s.strip_prefix("./");
+        let bare = bare.or_else(|| s.strip_prefix(".\\").filter(|_| cfg!(windows)));
+        bare.unwrap_or(&s).to_string()
     }
 }
 

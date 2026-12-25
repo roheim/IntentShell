@@ -5,7 +5,6 @@
 #![allow(dead_code)]
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -33,8 +32,20 @@ impl Scratch {
         p
     }
     pub fn script(&self, name: &str, content: &str) -> PathBuf {
-        let p = self.write(name, content);
-        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        // Written by another program: a file this process has open for writing
+        // can be inherited by a program that a parallel test starts just then,
+        // and running it fails with "Text file busy".
+        let p = self.path(name);
+        let mut writer = Command::new("sh")
+            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(&p)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = writer.stdin.take().unwrap();
+        std::io::Write::write_all(&mut stdin, content.as_bytes()).unwrap();
+        drop(stdin);
+        assert!(writer.wait().unwrap().success());
         p
     }
     pub fn read(&self, name: &str) -> String {
