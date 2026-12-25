@@ -82,6 +82,8 @@ pub enum LoopSignal {
 pub struct Options {
     /// `set -a`: every variable that is set is exported.
     pub allexport: bool,
+    /// `set -C`: `>` does not overwrite a file.
+    pub noclobber: bool,
     /// `set -n`: read commands without running them.
     pub noexec: bool,
     /// `set -E`: functions, `( )` and `$( )` run the ERR trap too.
@@ -378,6 +380,7 @@ impl Shell {
                     (self.xtrace, 'x'),
                     (self.noglob, 'f'),
                     (self.options.allexport, 'a'),
+                    (self.options.noclobber, 'C'),
                     (self.options.errtrace, 'E'),
                     (self.options.functrace, 'T'),
                 ];

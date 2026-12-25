@@ -184,6 +184,55 @@ pub enum RedirectKind {
     BothAppend,   // &>>
     HereDoc,      // <<WORD, with the text as the target
     HereString,   // <<<
+    /// Any other, as `3>`, `2>|` or `<>`.
+    Fd(u32, FdOp),
+}
+
+/// What a redirection does with its descriptor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FdOp {
+    Read,      // N<
+    ReadWrite, // N<>
+    Write,     // N>
+    Clobber,   // N>|, also with `set -C`
+    Append,    // N>>
+    Dup,       // N>&M and N<&M, or N>&- to close it
+    Here,      // N<<WORD and N<<<
+}
+
+impl RedirectKind {
+    /// Does it take the standard input from somewhere?
+    pub fn feeds_stdin(self) -> bool {
+        matches!(
+            self,
+            RedirectKind::Stdin
+                | RedirectKind::HereDoc
+                | RedirectKind::HereString
+                | RedirectKind::Fd(0, _)
+        )
+    }
+
+    /// Does it empty or create its target? `false` for those that add to it.
+    pub fn overwrites(self) -> bool {
+        matches!(
+            self,
+            RedirectKind::StdoutTrunc
+                | RedirectKind::StderrTrunc
+                | RedirectKind::BothTrunc
+                | RedirectKind::Fd(_, FdOp::Write | FdOp::Clobber)
+        )
+    }
+
+    /// Does it add to its target?
+    pub fn appends(self) -> bool {
+        matches!(
+            self,
+            RedirectKind::StdoutAppend
+                | RedirectKind::StderrAppend
+                | RedirectKind::BothAppend
+                | RedirectKind::Fd(_, FdOp::Append | FdOp::ReadWrite)
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

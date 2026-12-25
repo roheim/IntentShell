@@ -1,6 +1,6 @@
 use crate::ast::{
-    ArmEnd, Command, CondExpr, List, ListOp, MatchArm, Pipeline, Redirect, RedirectKind, Script,
-    SimpleCommand, Statement, StmtKind, Word, WordPart,
+    ArmEnd, Command, CondExpr, FdOp, List, ListOp, MatchArm, Pipeline, Redirect, RedirectKind,
+    Script, SimpleCommand, Statement, StmtKind, Word, WordPart,
 };
 use crate::lexer::{tokenize_at, SpannedToken, Token};
 
@@ -1024,6 +1024,23 @@ impl<'a> Parser<'a> {
             Some(Token::AmpGt) => RedirectKind::BothTrunc,
             Some(Token::AmpGtGt) => RedirectKind::BothAppend,
             Some(Token::HereString) => RedirectKind::HereString,
+            Some(Token::Fd(fd, FdOp::Here)) => {
+                let fd = *fd;
+                let at = self.offset();
+                self.pos += 1;
+                let Some(mut inner) = self.parse_redirect()? else {
+                    return Err(ParseError {
+                        message: "expected a word after '<<'".to_string(),
+                        at,
+                    });
+                };
+                if inner.kind == RedirectKind::HereString {
+                    inner.target.parts.push(WordPart::SingleQuoted("\n".into()));
+                }
+                inner.kind = RedirectKind::Fd(fd, FdOp::Here);
+                return Ok(Some(inner));
+            }
+            Some(Token::Fd(fd, op)) => RedirectKind::Fd(*fd, *op),
             Some(Token::HereDoc(body)) => {
                 let target = body.clone();
                 self.pos += 1;

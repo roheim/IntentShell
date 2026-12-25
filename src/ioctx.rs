@@ -23,8 +23,8 @@ pub enum Sink {
     Buffer(Vec<u8>),
     /// A buffer for the next pipeline stage when the shell runs that itself.
     Stage(Handover),
-    /// The stderr of the enclosing scope (`>&2`).
-    Stderr,
+    /// Where another stream goes that is there already (`>&2`).
+    At(Slot),
 }
 
 /// Output of one pipeline stage for the next: text, or a single table that
@@ -75,10 +75,24 @@ pub(crate) fn feed(bytes: Vec<u8>) -> io::Result<File> {
 pub enum ErrSink {
     Real,
     File(File),
-    /// This scope's stdout (`2>&1`).
-    ToStdout,
-    /// The enclosing scope's stdout (`2>&1 > file`).
-    ToOuterStdout,
+    /// Where another stream goes that is there already (`2>&1`).
+    At(Slot),
+}
+
+/// A descriptor from 3 on.
+pub enum Extra {
+    File(File),
+    At(Slot),
+    /// The process's own stdin (`3<&0`).
+    Stdin,
+    Closed,
+}
+
+/// Where a redirection such as `N>&M` finds its stream.
+pub enum Stream {
+    File(File),
+    At(Slot),
+    Stdin,
 }
 
 /// Where logical stdin comes from. Files and pipes are handed to child
@@ -109,6 +123,9 @@ struct Layer {
     out: Option<Sink>,
     err: Option<ErrSink>,
     stdin: Option<Source>,
+    extra: Vec<(u32, Extra)>,
+    /// `exec` made this layer, so another `exec` changes it.
+    by_exec: bool,
     /// The reader of this layer's `Sink::Pipe` has gone away.
     closed: bool,
 }
@@ -127,17 +144,55 @@ pub struct Scope {
 
 impl Scope {
     pub fn push(out: Option<Sink>, err: Option<ErrSink>, stdin: Option<Source>) -> Scope {
+        Scope::with_extra(out, err, stdin, Vec::new())
+    }
+
+    /// [`Scope::push`] with descriptors from 3 on.
+    pub fn with_extra(
+        out: Option<Sink>,
+        err: Option<ErrSink>,
+        stdin: Option<Source>,
+        extra: Vec<(u32, Extra)>,
+    ) -> Scope {
         let depth = STACK.with(|s| {
             let mut s = s.borrow_mut();
             s.push(Layer {
                 out,
                 err,
                 stdin,
+                extra,
+                by_exec: false,
                 closed: false,
             });
             s.len()
         });
         Scope { depth }
+    }
+
+    /// Keep the streams until the scope around this one ends, for `exec`.
+    /// What an earlier `exec` opened and this one replaces is closed.
+    pub fn keep(mut self) {
+        flush();
+        let depth = std::mem::replace(&mut self.depth, 0);
+        STACK.with(|s| {
+            let mut s = s.borrow_mut();
+            let Some(new) = s.get_mut(depth - 1) else {
+                return;
+            };
+            new.by_exec = true;
+            if depth < 2 || !s[depth - 2].by_exec {
+                return;
+            }
+            let Some(new) = s.pop() else { return };
+            let old = &mut s[depth - 2];
+            old.out = new.out.or(old.out.take());
+            old.err = new.err.or(old.err.take());
+            old.stdin = new.stdin.or(old.stdin.take());
+            for (fd, extra) in new.extra {
+                old.extra.retain(|(n, _)| *n != fd);
+                old.extra.push((fd, extra));
+            }
+        });
     }
 
     /// Leave the scope and return anything buffered in it.
@@ -178,7 +233,7 @@ impl Drop for Scope {
 
 /// Where a stream ends up once every scope is taken into account.
 #[derive(Clone, Copy)]
-enum Slot {
+pub enum Slot {
     RealOut,
     RealErr,
     /// The `out` / `err` sink of the layer with this index.
@@ -186,37 +241,110 @@ enum Slot {
     Err(usize),
 }
 
-fn resolve(layers: &[Layer], mut want_err: bool) -> Slot {
-    // Only layers below `top` are visible.
-    let mut top = layers.len();
-    loop {
-        if want_err {
-            match layers[..top].iter().rposition(|l| l.err.is_some()) {
-                None => return Slot::RealErr,
-                Some(i) => match &layers[i].err {
-                    Some(ErrSink::ToStdout) => top = i + 1,
-                    Some(ErrSink::ToOuterStdout) => top = i,
-                    Some(ErrSink::File(_)) => return Slot::Err(i),
-                    _ => return Slot::RealErr,
-                },
-            }
-        } else {
-            match layers[..top].iter().rposition(|l| l.out.is_some()) {
-                None => return Slot::RealOut,
-                Some(i) => match &layers[i].out {
-                    Some(Sink::Stderr) => top = i,
-                    Some(Sink::Real) | None => return Slot::RealOut,
-                    Some(_) => return Slot::Out(i),
-                },
-            }
+fn resolve(layers: &[Layer], want_err: bool) -> Slot {
+    if want_err {
+        match layers.iter().rposition(|l| l.err.is_some()) {
+            None => Slot::RealErr,
+            Some(i) => match &layers[i].err {
+                Some(ErrSink::At(slot)) => *slot,
+                Some(ErrSink::File(_)) => Slot::Err(i),
+                _ => Slot::RealErr,
+            },
         }
-        want_err = !want_err;
+    } else {
+        match layers.iter().rposition(|l| l.out.is_some()) {
+            None => Slot::RealOut,
+            Some(i) => match &layers[i].out {
+                Some(Sink::At(slot)) => *slot,
+                Some(Sink::Real) | None => Slot::RealOut,
+                Some(_) => Slot::Out(i),
+            },
+        }
     }
+}
+
+/// What descriptor `fd` is now, for a copy of it. `None` if it is closed.
+pub fn stream(fd: u32) -> io::Result<Option<Stream>> {
+    if fd == 0 {
+        return Ok(Some(match stdin_file()? {
+            Some(f) => Stream::File(f),
+            None => Stream::Stdin,
+        }));
+    }
+    STACK.with(|s| {
+        let s = s.borrow();
+        if fd > 2 {
+            let found = s
+                .iter()
+                .rev()
+                .flat_map(|l| &l.extra)
+                .find(|(n, _)| *n == fd);
+            return Ok(match found {
+                Some((_, Extra::File(f))) => Some(Stream::File(f.try_clone()?)),
+                Some((_, Extra::At(slot))) => Some(Stream::At(*slot)),
+                Some((_, Extra::Stdin)) => Some(Stream::Stdin),
+                Some((_, Extra::Closed)) => None,
+                None => crate::sys::inherited(fd).map(Stream::File),
+            });
+        }
+        let slot = resolve(&s, fd == 2);
+        // A file is copied, because `exec` may put another in its place.
+        let file = match slot {
+            Slot::Out(i) => match &s[i].out {
+                Some(Sink::File(f)) => Some(f),
+                _ => None,
+            },
+            Slot::Err(i) => match &s[i].err {
+                Some(ErrSink::File(f)) => Some(f),
+                _ => None,
+            },
+            _ => None,
+        };
+        Ok(Some(match file {
+            Some(f) => Stream::File(f.try_clone()?),
+            None => Stream::At(slot),
+        }))
+    })
+}
+
+/// A scope whose stdin is descriptor `fd`, for `read -u`.
+pub fn reading_from(fd: u32) -> io::Result<Scope> {
+    let source = match stream(fd)? {
+        Some(Stream::File(f)) => Source::File(f),
+        Some(Stream::Stdin) => Source::Real,
+        _ => {
+            let message = format!("{fd}: bad file descriptor");
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
+        }
+    };
+    Ok(Scope::push(None, None, Some(source)))
+}
+
+/// The descriptors from 3 on that a program gets, or `None` for a closed one.
+pub fn extra_dests() -> Vec<(u32, Option<Dest>)> {
+    let mut fds: Vec<u32> = STACK.with(|s| {
+        let s = s.borrow();
+        s.iter().flat_map(|l| &l.extra).map(|(n, _)| *n).collect()
+    });
+    fds.sort_unstable();
+    fds.dedup();
+    fds.into_iter()
+        .map(|fd| {
+            let to = match stream(fd) {
+                Ok(Some(Stream::File(f))) => Some(Dest::File(f)),
+                Ok(Some(Stream::Stdin)) => Some(Dest::Stdin),
+                Ok(Some(Stream::At(slot))) => Some(STACK.with(|s| dest_of(&s.borrow(), slot))),
+                _ => None,
+            };
+            (fd, to)
+        })
+        .collect()
 }
 
 /// The destination of a stream, for building the `Stdio` of an external
 /// process.
 pub enum Dest {
+    Stdin,
     Stdout,
     Stderr,
     File(File),
@@ -227,25 +355,24 @@ pub enum Dest {
 fn dest(want_err: bool) -> Dest {
     STACK.with(|s| {
         let s = s.borrow();
-        let slot = resolve(&s, want_err);
-        let file = match slot {
-            Slot::RealOut => return Dest::Stdout,
-            Slot::RealErr => return Dest::Stderr,
-            Slot::Out(i) => match &s[i].out {
-                Some(Sink::File(f) | Sink::Pipe(f)) => f,
-                _ => return Dest::Buffer(i),
-            },
-            Slot::Err(i) => match &s[i].err {
-                Some(ErrSink::File(f)) => f,
-                _ => return Dest::Stderr,
-            },
-        };
-        match file.try_clone() {
-            Ok(f) => Dest::File(f),
-            Err(_) if want_err => Dest::Stderr,
-            Err(_) => Dest::Stdout,
-        }
+        dest_of(&s, resolve(&s, want_err))
     })
+}
+
+fn dest_of(s: &[Layer], slot: Slot) -> Dest {
+    let (file, otherwise) = match slot {
+        Slot::RealOut => return Dest::Stdout,
+        Slot::RealErr => return Dest::Stderr,
+        Slot::Out(i) => match &s[i].out {
+            Some(Sink::File(f) | Sink::Pipe(f)) => (f, Dest::Stdout),
+            _ => return Dest::Buffer(i),
+        },
+        Slot::Err(i) => match &s[i].err {
+            Some(ErrSink::File(f)) => (f, Dest::Stderr),
+            _ => return Dest::Stderr,
+        },
+    };
+    file.try_clone().map_or(otherwise, Dest::File)
 }
 
 pub fn out_dest() -> Dest {

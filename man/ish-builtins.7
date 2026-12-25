@@ -108,8 +108,10 @@ Leave patterns as they are instead of matching file names.
 Make an unset variable an error, print each command before it runs, and fail a
 pipeline when any stage fails.
 .TP
-.BR "set \-a" ", " "set \-n" ", " "set \-E" ", " "set \-T"
-Export every variable that is set, read a script without running it, and let
+.BR "set \-a" ", " "set \-C" ", " "set \-n" ", " "set \-E" ", " "set \-T"
+Export every variable that is set, keep
+.B >
+from overwriting files, read a script without running it, and let
 functions and subshells run the
 .B ERR
 and
@@ -414,6 +416,9 @@ puts the words into the list
 .IR name .
 .B \-p
 prints a prompt first.
+.B "\-u \fIn\fP"
+reads from descriptor
+.IR n .
 A set
 .B IFS
 gives the separating characters instead.

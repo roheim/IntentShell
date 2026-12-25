@@ -435,7 +435,7 @@ pub fn assess_command(cmd_line: &str) -> RiskAssessment {
 
         // Check redirections (`2>&1` and `>&2` write to no file, `where size >
         // 1mb` compares)
-        let files = segment.replace("2>&1", "").replace(">&2", "");
+        let files = without_copies(&segment);
         let overwrites = if bin == "where" {
             args.iter()
                 .enumerate()
@@ -797,6 +797,22 @@ fn condition_end(text: &[char]) -> Option<usize> {
     None
 }
 
+/// `segment` without `N>&M`, `N>&-` and `N<>`, which overwrite nothing.
+fn without_copies(segment: &str) -> String {
+    let mut out = segment.replace("<>", "");
+    let mut from = 0;
+    while let Some(at) = out[from..].find(">&").map(|i| i + from) {
+        if out[at + 2..].starts_with(|c: char| c.is_ascii_digit() || c == '-' || c == '$') {
+            out.replace_range(at..at + 2, "");
+        }
+        from = at + 1;
+        while !out.is_char_boundary(from) {
+            from += 1;
+        }
+    }
+    out
+}
+
 /// Splits blocks written on one line, so that the `rm` in
 /// `for f in * do rm -rf $f end` is a segment of its own.
 fn split_blocks(segments: Vec<&str>) -> Vec<String> {
@@ -882,6 +898,8 @@ fn split_rough_segments(cmd: &str) -> Vec<&str> {
             }
             b'\'' if !in_double => (in_single, ansi) = (!in_single, false),
             b'"' if !in_single => in_double = !in_double,
+            // `>|` writes to a file.
+            b'|' if !in_single && !in_double && i > 0 && bytes[i - 1] == b'>' => {}
             b'|' | b';' if !in_single && !in_double => {
                 parts.push(cmd[start..i].trim());
                 // `||` and `|&` are one operator.

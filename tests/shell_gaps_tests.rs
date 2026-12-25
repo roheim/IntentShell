@@ -82,11 +82,11 @@ fn arithmetic_errors_keep_the_command_from_running() {
 }
 
 #[test]
-fn unsupported_descriptors_are_an_error() {
+fn descriptors_have_a_limit() {
     let d = dir();
-    let (_, err, status) = run_in(&d, "echo hi 3>f");
+    let (_, err, status) = run_in(&d, "echo hi 300>f");
     assert_eq!(status, 2);
-    assert!(err.contains("'3>' is not supported"), "{err}");
+    assert!(err.contains("'300>' is not supported"), "{err}");
     assert!(!d.join("f").exists());
     run_in(&d, "echo one 1>f; echo two 1>>f");
     assert_eq!(std::fs::read_to_string(d.join("f")).unwrap(), "one\ntwo\n");
@@ -1005,6 +1005,98 @@ fn hash_times_and_suspend() {
     assert_eq!(run("hash no-such-program").2, 1);
     assert_eq!(stdout("times").lines().count(), 2);
     assert_eq!(run("suspend").2, 1);
+}
+
+#[test]
+fn descriptors_above_two() {
+    // Written and read by the shell itself, so this holds on Windows too.
+    let script = "exec 3>log; echo a >&3; echo b >&3; exec 3>&-; cat log
+        printf '1\\n2\\n3\\n' > n; exec 4<n; read x <&4; read -u 4 y; echo $x $y; exec 4<&-
+        while read -r l <&6; do read k; echo $l$k; done 6<n <<X\np\nq\nr\nX
+        f() { echo in f >&3; }; f 3>ff; cat ff
+        exec 7>&1 8>&7; echo eight >&8; exec 7>&- 8>&-
+        exec 3>&1; exec >all; echo in all; exec >&3 3>&-; echo back; cat all
+        cat 3<<E <&3\nhere\nE\n        mapfile -t -u 5 l 5<n; echo ${#l}";
+    assert_eq!(
+        stdout(script),
+        "a\nb\n1 2\n1p\n2q\n3r\nin f\neight\nback\nin all\nhere\n3\n"
+    );
+    // The usual way to swap the two streams, and to capture only the errors.
+    let (out, err, _) = run("{ echo out; echo err >&2; } 3>&1 1>&2 2>&3 3>&-");
+    assert_eq!((out.as_str(), err.as_str()), ("err\n", "out\n"));
+    assert_eq!(
+        stdout("x=$( { echo cap; echo log >&2; } 3>&1 2>&1 >/dev/null ); echo \"[$x]\""),
+        "[log]\n"
+    );
+    let (out, err, status) = run("echo x >&5; echo $?; read y <&5");
+    assert_eq!((out.as_str(), status), ("1\n", 1));
+    assert!(err.contains("5: bad file descriptor"), "{err}");
+}
+
+#[test]
+#[cfg(unix)]
+fn programs_get_the_descriptors() {
+    let script = "exec 3>log; sh -c 'echo child >&3'; exec 3>&-; cat log
+        printf '1\\n2\\n' > n; exec 4<n; read x <&4; sh -c 'cat <&4'; exec 4<&-
+        x=$(sh -c 'echo through >&3' 3>&1); echo \"[$x]\"
+        cat /dev/fd/9 9<<<nine
+        exec 5<>rw; echo hey >&5; exec 5>&-; cat rw
+        sh -c 'echo no >&3' 2>/dev/null; echo $?";
+    let (out, err, _) = run(script);
+    assert!(
+        out.starts_with("child\n2\n[through]\nnine\nhey\n"),
+        "{out}{err}"
+    );
+    assert!(!out.ends_with("\n0\n"), "{out}");
+    // One that the shell was started with.
+    let d = dir();
+    let ish = env!("CARGO_BIN_EXE_ish");
+    let status = Command::new("sh")
+        .args(["-c", "\"$0\" --norc -c 'echo inherited >&3' 3>out", ish])
+        .env("INTENTSHELL_HOME", &d)
+        .current_dir(&d)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(
+        std::fs::read_to_string(d.join("out")).unwrap(),
+        "inherited\n"
+    );
+}
+
+#[test]
+fn noclobber_protects_files() {
+    let (out, err, _) = run(
+        "echo a > f; set -C; echo b > f; echo $?; cat f; echo c >| f; echo d >> f; cat f
+        echo e > new; cat new; echo gone > /dev/null; set +C; echo z > f; cat f",
+    );
+    assert_eq!(out, "1\na\nc\nd\ne\nz\n");
+    assert!(err.contains("f: cannot overwrite existing file"), "{err}");
+}
+
+#[test]
+fn exec_in_a_subshell_stays_there() {
+    assert_eq!(
+        stdout("( exec >sub; echo in ); echo out; cat sub; x=$(exec 2>/dev/null; echo y); echo $x"),
+        "out\nin\ny\n"
+    );
+}
+
+#[test]
+fn the_rating_knows_the_other_redirections() {
+    use intentshell::risk::{assess_command, RiskLevel::*};
+    for (line, level) in [
+        ("echo a >&3", Safe),
+        ("ls 2>&-", Safe),
+        ("exec 3<>f", Safe),
+        ("echo a >| f", Caution),
+        ("exec 3> f", Caution),
+    ] {
+        assert_eq!(assess_command(line).level, level, "{line}");
+    }
+    let text = intentshell::explain::explain_command("ls >| f 3>&1");
+    assert!(text.contains("overwrite file with stdout"), "{text}");
+    assert!(text.contains("send descriptor 3 to stdout"), "{text}");
 }
 
 #[test]

@@ -93,7 +93,7 @@ For a shorter overview with links to every guide, see [FEATURES.md](FEATURES.md)
   - Quotes, escapes, `$VAR`, `${VAR:-default}`, `$(...)`, `( ... )` subshells, `{ ...; }` groups, `~`, globs (`*`, `?`, `[...]`, `**`)
   - String operators: `${#name}`, `${file%.txt}`, `${path##*/}`, `${path/old/new}`
   - Lists: `hosts=[web1 web2]`, `for h in $hosts do ... end`, `${hosts[0]}`, `lines=[$(cmd)]`
-  - Pipelines (`|`), chains (`&&`, `||`, `;`), redirections (`>`, `>>`, `<`, `2>`, `2>>`, `2>&1`, `>&2`, `&>`, `&>>`), job control (`&`, `Ctrl+Z`, `jobs`, `fg`, `bg`, `wait`)
+  - Pipelines (`|`), chains (`&&`, `||`, `;`), redirections (`>`, `>>`, `<`, `2>`, `2>>`, `2>&1`, `>&2`, `&>`, `&>>`, `>|`, `<>`, `3>file`, `>&3`, `exec 3>&-`), job control (`&`, `Ctrl+Z`, `jobs`, `fg`, `bg`, `wait`)
   - Control flow: `if ... then ... elif ... else ... end`, `match $f *.jpg, *.png then ... else ... end`, `for x in ... do ... end`, `while ... do ... end`, `fn name(a, b) ... end`, `return`; also `name() { ... }`, `case ... esac`, `[[ ... ]]`, `:` and `x+=text` as in `sh`
   - `IFS` for `read`, `set -f`, `ulimit`, `disown` and process substitution `<(cmd)` `>(cmd)`
   - Error handling: `try ... catch ... end`, and `set -e` for a whole script

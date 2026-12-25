@@ -63,7 +63,7 @@ const MISTAKES: &[(&str, usize, usize, &str)] = &[
     ("read -t 1 a", 1, 1, "no option -t"),
     ("printf '%q' 3", 1, 1, "'%q'"),
     ("echo $((2 ^^ 3))", 1, 9, "wrong arithmetic"),
-    ("echo a 3> f", 1, 8, "only descriptors 0, 1 and 2"),
+    ("echo a 300> f", 1, 8, "from 0 to 99"),
     // What changed with the language additions.
     ("x=[a, b]", 1, 1, "commas"),
     ("json=[1,2,3]", 1, 1, "brackets are dropped"),
@@ -165,6 +165,7 @@ fn correct_scripts_pass() {
         "alias hey='echo hi'; hey you",
         "select x in a b; do echo $x $REPLY; break; done",
         "declare -i n=3; let 'm = n + 1'; ls | mapfile -t rows; echo $n $m ${#rows}",
+        "exec 3> log; echo a >&3; exec 3>&-; read -u 4 x 4< log; echo $x >| log",
         "set -aE; set -o allexport; set -o",
         "for ((i = 0; i < 3; i++)) do ((i == 1)) && echo $i $LINENO end",
         "x=v1; [[ $x =~ ^v([0-9])$ ]] && echo ${BASH_REMATCH[1]} $((x > 1.5))",

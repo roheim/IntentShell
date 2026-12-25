@@ -175,7 +175,7 @@ pub fn start_job_control() {
         {
             return;
         }
-        let terminal = libc::fcntl(libc::STDIN_FILENO, libc::F_DUPFD_CLOEXEC, 10);
+        let terminal = copy_above(libc::STDIN_FILENO, libc::F_DUPFD_CLOEXEC);
         if terminal < 0 {
             return;
         }
@@ -412,8 +412,7 @@ pub fn substitution_pipe(reads: bool) -> io::Result<(File, File)> {
     let (read, write) = pipe_pair()?;
     let (ours, theirs) = if reads { (write, read) } else { (read, write) };
     // Above the descriptors that redirections name, and kept by programs.
-    // SAFETY: duplicating a descriptor we own.
-    let fd = unsafe { libc::fcntl(ours.as_raw_fd(), libc::F_DUPFD, 10) };
+    let fd = copy_above(ours.as_raw_fd(), libc::F_DUPFD);
     if fd < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -445,6 +444,95 @@ pub fn fork_plain() -> io::Result<Option<u32>> {
     }
     TERMINAL.store(-1, Ordering::Relaxed);
     Ok(None)
+}
+
+// ---- descriptors from 3 on --------------------------------------------------
+
+/// A file that swallows what is written and has nothing to read.
+pub fn null_file() -> io::Result<File> {
+    fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/null")
+}
+
+/// Duplicate `fd` above the numbers that redirections name, or as far up as
+/// `ulimit -n` lets it. `how` is one of the two `F_DUPFD`.
+fn copy_above(fd: c_int, how: c_int) -> c_int {
+    // SAFETY: fcntl gives a new descriptor or -1.
+    unsafe {
+        match libc::fcntl(fd, how, 100) {
+            -1 => libc::fcntl(fd, how, 10),
+            copy => copy,
+        }
+    }
+}
+
+fn copy_of(fd: c_int) -> io::Result<File> {
+    let copy = copy_above(fd, libc::F_DUPFD_CLOEXEC);
+    if copy < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: it is new and nothing else owns it.
+    Ok(unsafe { File::from_raw_fd(copy) })
+}
+
+/// The process's own standard input (0), output (1) or error (2).
+pub fn standard_file(fd: u32) -> io::Result<File> {
+    copy_of(fd as c_int)
+}
+
+/// Descriptor `fd` if the shell was started with it, as by `ish x.ish 3>log`.
+/// The shell's own files are all closed when a program starts.
+pub fn inherited(fd: u32) -> Option<File> {
+    // SAFETY: only asks for the flags of a number.
+    let flags = unsafe { libc::fcntl(fd as c_int, libc::F_GETFD) };
+    if flags < 0 || flags & libc::FD_CLOEXEC != 0 {
+        return None;
+    }
+    copy_of(fd as c_int).ok()
+}
+
+/// Give a program these descriptors, or close those with `None`.
+pub fn pass_descriptors(
+    command: &mut Command,
+    descriptors: Vec<(u32, Option<File>)>,
+) -> io::Result<()> {
+    let mut wanted = Vec::new();
+    for (fd, file) in descriptors {
+        let file = file.map(|f| copy_of(f.as_raw_fd())).transpose()?;
+        wanted.push((fd as c_int, file));
+    }
+    // Fill the gaps below the highest number, so that what the standard
+    // library opens to start the program does not get one that is replaced.
+    let top = wanted.iter().map(|(fd, _)| *fd).max().unwrap_or(0);
+    let mut fillers = Vec::new();
+    loop {
+        let f = null_file()?;
+        if f.as_raw_fd() > top {
+            break;
+        }
+        fillers.push(f);
+    }
+    // SAFETY: dup2 and close are async-signal-safe.
+    unsafe {
+        command.pre_exec(move || {
+            let _ = &fillers;
+            for (fd, file) in &wanted {
+                match file {
+                    Some(f) if libc::dup2(f.as_raw_fd(), *fd) < 0 => {
+                        return Err(io::Error::last_os_error())
+                    }
+                    Some(_) => {}
+                    None => {
+                        libc::close(*fd);
+                    }
+                }
+            }
+            Ok(())
+        });
+    }
+    Ok(())
 }
 
 // ---- resource limits for `ulimit` -------------------------------------------

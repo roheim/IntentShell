@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{File, OpenOptions};
 use std::io::{self, IsTerminal, Read, Write};
 use std::process::{Command as Process, Stdio};
@@ -7,7 +7,7 @@ use std::thread::{self, JoinHandle};
 
 use crate::ansi::{paint, DIM, MAGENTA, RED, YELLOW};
 use crate::ast::{
-    ArmEnd, Command, CondExpr, List, ListOp, Pipeline, Redirect, RedirectKind, SimpleCommand,
+    ArmEnd, Command, CondExpr, FdOp, List, ListOp, Pipeline, Redirect, RedirectKind, SimpleCommand,
     Statement, StmtKind,
 };
 use crate::builtins::{is_builtin, run_builtin};
@@ -16,7 +16,7 @@ use crate::expand::{
     Value,
 };
 use crate::intent::{handle_intent_interactive, looks_like_natural_language};
-use crate::ioctx::{self, Dest, ErrSink, Handover, Scope, Sink, Source};
+use crate::ioctx::{self, Dest, ErrSink, Extra, Handover, Scope, Sink, Source, Stream};
 use crate::jobs::{self, Member};
 use crate::parser::parse_script;
 use crate::pattern::Pattern;
@@ -876,7 +876,7 @@ fn run_command(
     }
 
     // Builtins
-    let piped_file = redirs.iter().any(|(k, _)| feeds_stdin(*k));
+    let piped_file = redirs.iter().any(|(k, _)| k.feeds_stdin());
     if is_builtin_call(args) || (piped_file && is_builtin(bin)) {
         shell.expand_failed = false;
         // `IFS=: read a b`: these see what is assigned in front of them.
@@ -992,8 +992,7 @@ fn exec_replace(
     if args.is_empty() {
         return match enter_redirects(redirs) {
             Ok(scope) => {
-                // Never popped, so it lasts as long as the scope around it.
-                std::mem::forget(scope);
+                scope.keep();
                 0
             }
             Err(e) => {
@@ -1304,13 +1303,6 @@ fn native_dispatch(
 /// A redirection with its target expanded.
 type Redir = (RedirectKind, String);
 
-fn feeds_stdin(kind: RedirectKind) -> bool {
-    matches!(
-        kind,
-        RedirectKind::Stdin | RedirectKind::HereDoc | RedirectKind::HereString
-    )
-}
-
 fn expand_redirects(shell: &mut Shell, redirects: &[Redirect]) -> Vec<Redir> {
     redirects
         .iter()
@@ -1318,6 +1310,15 @@ fn expand_redirects(shell: &mut Shell, redirects: &[Redirect]) -> Vec<Redir> {
             let mut target = expand_word_single(shell, &r.target);
             if r.kind == RedirectKind::HereString {
                 target.push('\n');
+            }
+            // `set -C`; `>|` writes anyway, and devices are no loss.
+            if shell.options.noclobber
+                && r.kind.overwrites()
+                && !matches!(r.kind, RedirectKind::Fd(_, FdOp::Clobber))
+                && std::path::Path::new(&target).is_file()
+            {
+                errln!("intentshell: {target}: cannot overwrite existing file (set -C)");
+                shell.expand_failed = true;
             }
             (r.kind, target)
         })
@@ -1328,17 +1329,7 @@ fn expand_redirects(shell: &mut Shell, redirects: &[Redirect]) -> Vec<Redir> {
 fn written_files(redirs: &[Redir]) -> Vec<String> {
     redirs
         .iter()
-        .filter(|(kind, _)| {
-            matches!(
-                kind,
-                RedirectKind::StdoutTrunc
-                    | RedirectKind::StdoutAppend
-                    | RedirectKind::StderrTrunc
-                    | RedirectKind::StderrAppend
-                    | RedirectKind::BothTrunc
-                    | RedirectKind::BothAppend
-            )
-        })
+        .filter(|(kind, _)| kind.overwrites() || kind.appends())
         .map(|(_, target)| target.clone())
         // A pipe of `>(command)` is not a file to save.
         .filter(|target| !target.starts_with("/dev/fd/") && target != "/dev/null")
@@ -1372,57 +1363,89 @@ fn with_redirects(redirs: &[Redir], f: impl FnOnce() -> i32) -> i32 {
 
 /// Apply redirections from left to right, as a new innermost scope.
 fn enter_redirects(redirs: &[Redir]) -> Result<Scope, String> {
-    let mut out: Option<Sink> = None;
-    let mut err: Option<ErrSink> = None;
-    let mut stdin: Option<Source> = None;
-    let clone = |f: &File| f.try_clone().map_err(|e| e.to_string());
+    // What each descriptor is so far; `None` once it is closed.
+    let mut streams: BTreeMap<u32, Option<Stream>> = BTreeMap::new();
+    let text = |e: io::Error| e.to_string();
     for (kind, target) in redirs {
-        // `2>&1 > file`: stderr stays where stdout was.
-        if matches!(
-            kind,
-            RedirectKind::StdoutTrunc | RedirectKind::StdoutAppend | RedirectKind::StdoutToErr
-        ) && matches!(err, Some(ErrSink::ToStdout))
-        {
-            err = Some(ErrSink::ToOuterStdout);
+        let named = |e: io::Error| format!("{target}: {e}");
+        let (fd, op) = match kind {
+            RedirectKind::StdoutTrunc => (1, FdOp::Write),
+            RedirectKind::StdoutAppend => (1, FdOp::Append),
+            RedirectKind::Stdin => (0, FdOp::Read),
+            RedirectKind::StderrTrunc => (2, FdOp::Write),
+            RedirectKind::StderrAppend => (2, FdOp::Append),
+            RedirectKind::StderrToOut => (2, FdOp::Dup),
+            RedirectKind::StdoutToErr => (1, FdOp::Dup),
+            RedirectKind::BothTrunc => (1, FdOp::Write),
+            RedirectKind::BothAppend => (1, FdOp::Append),
+            RedirectKind::HereDoc | RedirectKind::HereString => (0, FdOp::Here),
+            RedirectKind::Fd(fd, op) => (*fd, *op),
+        };
+        let stream = match op {
+            FdOp::Read => Some(Stream::File(
+                File::open(sys::device_path(target)).map_err(named)?,
+            )),
+            FdOp::ReadWrite => {
+                let mut options = OpenOptions::new();
+                options.read(true).write(true).create(true).truncate(false);
+                Some(Stream::File(
+                    options.open(sys::device_path(target)).map_err(named)?,
+                ))
+            }
+            FdOp::Write | FdOp::Clobber => Some(Stream::File(open_for_write(target, false)?)),
+            FdOp::Append => Some(Stream::File(open_for_write(target, true)?)),
+            FdOp::Here => {
+                let pipe = ioctx::feed(target.clone().into_bytes()).map_err(text)?;
+                Some(Stream::File(pipe))
+            }
+            FdOp::Dup => match target.trim_start_matches('&') {
+                "-" => None,
+                from => {
+                    let bad = || format!("{from}: bad file descriptor");
+                    let from: u32 = from.parse().map_err(|_| bad())?;
+                    let now = match streams.get(&from) {
+                        Some(Some(Stream::File(f))) => {
+                            Some(Stream::File(f.try_clone().map_err(text)?))
+                        }
+                        Some(Some(Stream::At(slot))) => Some(Stream::At(*slot)),
+                        Some(Some(Stream::Stdin)) => Some(Stream::Stdin),
+                        Some(None) => None,
+                        None => ioctx::stream(from).map_err(text)?,
+                    };
+                    Some(now.ok_or_else(bad)?)
+                }
+            },
+        };
+        if matches!(kind, RedirectKind::BothTrunc | RedirectKind::BothAppend) {
+            if let Some(Stream::File(f)) = &stream {
+                let copy = f.try_clone().map_err(text)?;
+                streams.insert(2, Some(Stream::File(copy)));
+            }
         }
-        match kind {
-            RedirectKind::StdoutTrunc => out = Some(Sink::File(open_for_write(target, false)?)),
-            RedirectKind::StdoutAppend => out = Some(Sink::File(open_for_write(target, true)?)),
-            RedirectKind::Stdin => {
-                let f =
-                    File::open(sys::device_path(target)).map_err(|e| format!("{target}: {e}"))?;
-                stdin = Some(Source::File(f));
-            }
-            RedirectKind::HereDoc | RedirectKind::HereString => {
-                let pipe = ioctx::feed(target.clone().into_bytes()).map_err(|e| e.to_string())?;
-                stdin = Some(Source::File(pipe));
-            }
-            RedirectKind::StderrTrunc => err = Some(ErrSink::File(open_for_write(target, false)?)),
-            RedirectKind::StderrAppend => err = Some(ErrSink::File(open_for_write(target, true)?)),
-            RedirectKind::BothTrunc | RedirectKind::BothAppend => {
-                let f = open_for_write(target, *kind == RedirectKind::BothAppend)?;
-                err = Some(ErrSink::File(clone(&f)?));
-                out = Some(Sink::File(f));
-            }
-            RedirectKind::StderrToOut => {
-                err = match &out {
-                    Some(Sink::File(f)) => Some(ErrSink::File(clone(f)?)),
-                    // stdout already is the old stderr
-                    Some(_) => None,
-                    None => Some(ErrSink::ToStdout),
-                }
-            }
-            RedirectKind::StdoutToErr => {
-                out = match &err {
-                    Some(ErrSink::File(f)) => Some(Sink::File(clone(f)?)),
-                    // stderr already is the old stdout
-                    Some(_) => None,
-                    None => Some(Sink::Stderr),
-                }
-            }
+        streams.insert(fd, stream);
+    }
+    let (mut out, mut err, mut stdin, mut extra) = (None, None, None, Vec::new());
+    for (fd, stream) in streams {
+        // A closed standard stream leads nowhere.
+        let stream = match stream {
+            None if fd < 3 => Some(Stream::File(sys::null_file().map_err(text)?)),
+            stream => stream,
+        };
+        match (fd, stream) {
+            (0, Some(Stream::File(f))) => stdin = Some(Source::File(f)),
+            (0, Some(Stream::Stdin)) => stdin = Some(Source::Real),
+            (1, Some(Stream::File(f))) => out = Some(Sink::File(f)),
+            (1, Some(Stream::At(slot))) => out = Some(Sink::At(slot)),
+            (2, Some(Stream::File(f))) => err = Some(ErrSink::File(f)),
+            (2, Some(Stream::At(slot))) => err = Some(ErrSink::At(slot)),
+            (0..=2, _) => return Err(format!("{fd}: cannot be used in this direction")),
+            (_, Some(Stream::File(f))) => extra.push((fd, Extra::File(f))),
+            (_, Some(Stream::At(slot))) => extra.push((fd, Extra::At(slot))),
+            (_, Some(Stream::Stdin)) => extra.push((fd, Extra::Stdin)),
+            (_, None) => extra.push((fd, Extra::Closed)),
         }
     }
-    Ok(Scope::push(out, err, stdin))
+    Ok(Scope::with_extra(out, err, stdin, extra))
 }
 
 struct Running {
@@ -1485,17 +1508,17 @@ fn external_command(
 
     // One pipe per buffer, shared when stdout and stderr go to the same one.
     let mut pipes: Captures = Vec::new();
-    let mut buffer_writer = |index: usize| -> io::Result<Stdio> {
+    let mut buffer_writer = |index: usize| -> io::Result<File> {
         if let Some((_, _, w)) = pipes.iter().find(|(i, _, _)| *i == index) {
-            return Ok(Stdio::from(w.try_clone()?));
+            return w.try_clone();
         }
         let (r, w) = sys::pipe_pair()?;
-        let stdio = Stdio::from(w.try_clone()?);
+        let copy = w.try_clone()?;
         pipes.push((index, r, w));
-        Ok(stdio)
+        Ok(copy)
     };
     match ioctx::out_dest() {
-        Dest::Stdout => {}
+        Dest::Stdout | Dest::Stdin => {}
         Dest::Stderr => {
             command.stdout(sys::stderr_stdio()?);
         }
@@ -1503,20 +1526,35 @@ fn external_command(
             command.stdout(Stdio::from(f));
         }
         Dest::Buffer(i) => {
-            command.stdout(buffer_writer(i)?);
+            command.stdout(Stdio::from(buffer_writer(i)?));
         }
     }
     match ioctx::err_dest() {
         Dest::Stdout => {
             command.stderr(sys::stdout_stdio()?);
         }
-        Dest::Stderr => {}
+        Dest::Stderr | Dest::Stdin => {}
         Dest::File(f) => {
             command.stderr(Stdio::from(f));
         }
         Dest::Buffer(i) => {
-            command.stderr(buffer_writer(i)?);
+            command.stderr(Stdio::from(buffer_writer(i)?));
         }
+    }
+    let mut extra = Vec::new();
+    for (fd, to) in ioctx::extra_dests() {
+        let file = match to {
+            None => None,
+            Some(Dest::Stdin) => Some(sys::standard_file(0)?),
+            Some(Dest::Stdout) => Some(sys::standard_file(1)?),
+            Some(Dest::Stderr) => Some(sys::standard_file(2)?),
+            Some(Dest::File(f)) => Some(f),
+            Some(Dest::Buffer(i)) => Some(buffer_writer(i)?),
+        };
+        extra.push((fd, file));
+    }
+    if !extra.is_empty() {
+        sys::pass_descriptors(&mut command, extra)?;
     }
 
     sys::restore_sigint_in_child(&mut command);
@@ -1714,7 +1752,7 @@ impl Stage<'_> {
             if matches!(args[0].as_str(), "where" | "sort-by")
                 && alias_text(shell, &args[0]).is_none()
                 && !shell.functions.contains_key(&args[0]))
-            && !self.redirs.iter().any(|(k, _)| feeds_stdin(*k))
+            && !self.redirs.iter().any(|(k, _)| k.feeds_stdin())
     }
 }
 

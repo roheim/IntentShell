@@ -31,6 +31,7 @@ would, so check for them when you port a script.
 | `read line` | backslashes are kept, as with `read -r` | |
 | `IFS=:` | only `read` and `"$*"` use it; `$var` is not split | `read -a`, or the [string operators](language/expansion.md#string-operators) |
 | `cd`, `pwd` | always use the real path of a directory, as with `-P` | |
+| `cmd <&-`, `>&-` | connects the stream to nothing instead of closing it | |
 | `declare -f` | prints only the names of functions | |
 | `${NAME@Q}` | always writes single quotes | |
 
@@ -43,8 +44,7 @@ These produce an error or "command not found", or are treated as plain text.
   [string operators](language/expansion.md#string-operators), such as
   `${!PREFIX*}`
 - in a regular expression after `=~`: back-references (`\1`) and `\w`, `\d`, `\b`
-- redirection of file descriptors other than 0, 1 and 2 (`3>`, `exec 3<file`),
-  `>|` and `<>`
+- redirections that choose a descriptor themselves (`{fd}>file`)
 - `set` options that `set -o` does not list, such as `-m` and `-v`
 - `declare -A` (lists with names as keys) and `-n` (references)
 - `trap` for `RETURN`
@@ -57,8 +57,9 @@ These produce an error or "command not found", or are treated as plain text.
 - On Windows there is no job control. Only a single program runs in the
   background, and everything else runs in the foreground.
 - On Windows `trap` has only `EXIT`, `umask` is not available, `exec` runs the
-  program and then ends the shell, `time` reports no CPU time, and there
-  is no `ulimit` or process substitution. The
+  program and then ends the shell, `time` reports no CPU time, there
+  is no `ulimit` or process substitution, and programs do not get descriptors
+  from 3 on. The
   [`kernel`](builtins.md#kernel) settings are not available either.
 
 ## Behavior that surprises people

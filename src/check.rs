@@ -1064,7 +1064,7 @@ impl<'a> Walker<'a> {
                 return;
             }
             if let Some(flags) = t.strip_prefix(['-', '+']) {
-                if let Some(bad) = flags.chars().find(|c| !"aefnuxoET".contains(*c)) {
+                if let Some(bad) = flags.chars().find(|c| !"aCefnuxoET".contains(*c)) {
                     self.warn(
                         at,
                         format!("'set' has no option -{bad}"),
@@ -1082,7 +1082,7 @@ impl<'a> Walker<'a> {
         while i < texts.len() {
             let mut kind = Kind::Text;
             match texts[i].as_deref() {
-                Some("-p") if i + 1 < texts.len() => {
+                Some("-p" | "-u") if i + 1 < texts.len() => {
                     i += 2;
                     continue;
                 }
@@ -1099,7 +1099,7 @@ impl<'a> Walker<'a> {
                     self.error(
                         at,
                         format!("'read' has no option {f}"),
-                        "it has -r, -p PROMPT and -a NAME",
+                        "it has -r, -p PROMPT, -u FD and -a NAME",
                     );
                     i += 1;
                     continue;

@@ -82,7 +82,11 @@ single program can run in the background, and the rest runs in the foreground.
 | `&> file`, `&>> file` | write or append both standard output and standard error |
 | `2>&1` | send standard error to where standard output goes |
 | `>&2` (or `1>&2`) | send standard output to where standard error goes |
-
+| `>\| file` | like `>`, also when `set -C` protects existing files |
+| `<> file` | open `file` for reading and writing |
+| `N> file`, `N< file`, `N>> file`, ... | the same for descriptor `N`, from 0 to 99 |
+| `N>&M`, `N<&M` | make descriptor `N` the same as `M` |
+| `N>&-`, `N<&-` | close descriptor `N` |
 Redirections work on builtins, functions, aliases and blocks as well as
 programs. For a block they follow the closing word:
 
@@ -93,8 +97,27 @@ echo "missing file" >&2
 ```
 
 The target word is
-expanded (variables, `~`, command substitution) but not globbed. Other file
-descriptor numbers (`3>`) are a parse error. `a |& b` pipes both outputs.
+expanded (variables, `~`, command substitution) but not globbed. `a |& b` pipes
+both outputs.
+
+### Other descriptors
+
+`exec` with only redirections keeps them, so a file can stay open for several
+commands:
+
+```ish
+exec 3> report.txt
+echo "first" >&3
+echo "second" >&3
+exec 3>&-
+
+while read -u 4 host do ssh $host uptime end 4< hosts.txt
+```
+
+The second example leaves standard input to `ssh`. Descriptors that the shell
+was started with can be used as well. Closing 0, 1 or 2 connects them to
+nothing instead. On Windows programs do not get the descriptors from 3 on; the
+shell's own commands do.
 
 ### Here-documents and here-strings
 
@@ -114,6 +137,6 @@ Redirections apply from left to right, as in POSIX: `cmd > out.txt 2>&1` sends
 both streams to the file (so does `cmd &> out.txt`), `cmd 2>&1 | less` pipes
 both, and `cmd 2>&1 > /dev/null | less` pipes only the errors.
 
-The writing redirections `>`, `>>`, `&>` and `&>>` take part in
+The writing redirections, such as `>`, `>>` and `&>`, take part in
 [automatic snapshots](../snapshots.md), so overwriting a file with `>` can be
 undone.
