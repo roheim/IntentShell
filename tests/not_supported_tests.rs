@@ -148,10 +148,12 @@ fn numbers_in_other_bases() {
 
 #[test]
 fn printf_quotes_shortens_and_prints_times() {
-    assert_eq!(
-        stdout("printf '%q|' 'a b' '' \"it's\" '$x*'"),
-        "a\\ b|''|it\\'s|\\$x\\*|"
-    );
+    // A backslash is part of a path on Windows, so quotes are used there.
+    let quoted = match cfg!(windows) {
+        true => "'a b'|''|'it'\\''s'|'$x*'|",
+        false => "a\\ b|''|it\\'s|\\$x\\*|",
+    };
+    assert_eq!(stdout("printf '%q|' 'a b' '' \"it's\" '$x*'"), quoted);
     assert_eq!(
         stdout("printf '%g %g %g %G' 1.5 1000000 0.0001 0.00001"),
         "1.5 1e+06 0.0001 1E-05"
