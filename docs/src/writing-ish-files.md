@@ -316,7 +316,7 @@ source "$here/lib.ish"
 | You might write | Write instead |
 |---|---|
 | `fi`, `done` | `end` (`fi` and `done` are also accepted) |
-| `a=(x y)`, `"${a[@]}"`, `${#a[@]}` | `a=[x y]`, `$a`, `${#a}` |
+| `$a` for the first item of an array | `${a[0]}`, because `$a` is every item |
 
 More in [Differences from POSIX sh](limitations.md). If a script must also run
 where `ish` is not installed, write it for `sh` instead.

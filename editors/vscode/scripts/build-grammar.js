@@ -223,6 +223,29 @@ Object.assign(repository, {
         patterns: include('comment', 'line-continuation', 'word'),
       },
       {
+        // `a=(x y)` and `m=([key]=value)`.
+        name: 'meta.list.ish',
+        begin: `${WORD_START}(${NAME})(\\+?=)(\\()`,
+        beginCaptures: caps({
+          1: 'variable.other.assignment.ish',
+          2: 'keyword.operator.assignment.ish',
+          3: 'punctuation.definition.list.begin.ish',
+        }),
+        end: '\\)',
+        endCaptures: caps({ 0: 'punctuation.definition.list.end.ish' }),
+        patterns: include('comment', 'line-continuation', 'word'),
+      },
+      {
+        // One item: `a[1]=x`.
+        begin: `${WORD_START}(${NAME})(?=\\[[^\\]\\n]*\\]\\+?=)`,
+        beginCaptures: caps({ 1: 'variable.other.assignment.ish' }),
+        end: `(?=[${DELIM}])`,
+        patterns: [
+          { name: 'keyword.operator.assignment.ish', match: '(?<=\\])\\+?=' },
+          ...include('word'),
+        ],
+      },
+      {
         begin: `${WORD_START}(${NAME})(=)`,
         beginCaptures: caps({
           1: 'variable.other.assignment.ish',

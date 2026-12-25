@@ -10,7 +10,7 @@ tell a deliberate design choice from a gap.
 |---|---|---|
 | Block endings | `fi`, `done`, `esac`, `}` | `end` for `if`, `match`, `for`, `while`, `try` and `fn` (`fi` and `done` are also accepted) |
 | Patterns from variables | `p='*.txt'; [[ $f == $p ]]` matches by the pattern | a variable is always plain text, in `[[`, `case` and `match` |
-| Arrays | `a=(x y)`, `"${a[@]}"` | [lists](language/expansion.md#lists): `a=[x y]`, `$a` |
+| Arrays | `$a` is the first item, and there may be gaps | `$a` is every item, one word each, and a [list](language/expansion.md#lists) has no gaps |
 | Functions | `name() { ... }` | also `fn name(a, b) ... end`, with named parameters |
 | Word splitting | unquoted `$var` splits on whitespace | never; a variable is always one word (`$@` is one per argument, quoted or not, and a list one per item) |
 | Subshells | a separate process | `( ... )` and `$(...)` run in the shell, which puts its state back afterwards; `$$` is the same inside |
@@ -46,7 +46,6 @@ These produce an error or "command not found", or are treated as plain text.
 - in a regular expression after `=~`: back-references (`\1`) and `\w`, `\d`, `\b`
 - redirections that choose a descriptor themselves (`{fd}>file`)
 - `set` options that `set -o` does not list, such as `-m` and `-v`
-- `declare -A` (lists with names as keys) and `-n` (references)
 - `trap` for `RETURN`
 - reading `/etc/profile` or `~/.profile` (see [Configuration](configuration.md))
 

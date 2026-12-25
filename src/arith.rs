@@ -3,8 +3,8 @@
 //! Supports decimal, hex (`0x`) and octal (leading `0`) integers, variables
 //! (`x` or `$x`, unset or non-numeric counts as 0), `++` and `--`, unary
 //! `+ - ! ~`, binary `** * / % + - << >> < <= > >= == != & ^ | && ||`, the
-//! ternary `?:`, assignments (`=`, `+=`, ...), `,` and parentheses.
-//! Whole numbers are 64-bit and wrapping; division by zero is an error. A
+//! items of lists (`a[i]`), the ternary `?:`, assignments (`=`, `+=`, ...), `,`
+//! and parentheses. Whole numbers are 64-bit and wrapping; division by zero is an error. A
 //! number with a decimal point, as `1.5`, makes the result decimal too.
 
 use std::cmp::Ordering::{Equal, Greater, Less};
@@ -165,7 +165,43 @@ impl Parser<'_> {
         {
             self.pos += 1;
         }
-        Some(self.chars[start..self.pos].iter().collect())
+        let name: String = self.chars[start..self.pos].iter().collect();
+        if self.chars.get(self.pos) == Some(&'[') {
+            if let Some(item) = self.item(&name) {
+                return Some(item);
+            }
+        }
+        Some(name)
+    }
+
+    /// The `[...]` after the name of a list, with the number or key in it
+    /// worked out: `a[i + 1]` is `a[3]`.
+    fn item(&mut self, list: &str) -> Option<String> {
+        let start = self.pos;
+        if self.shell.is_map(list) {
+            let mut key = String::new();
+            self.pos += 1;
+            while let Some(c) = self.chars.get(self.pos).copied() {
+                self.pos += 1;
+                match c {
+                    ']' => return Some(format!("{list}[{key}]")),
+                    '$' => {
+                        let name = self.name().unwrap_or_default();
+                        key.push_str(&self.shell.get_var(&name).unwrap_or_default());
+                    }
+                    '"' | '\'' => {}
+                    c => key.push(c),
+                }
+            }
+        } else {
+            self.pos += 1;
+            let at = self.comma().ok().and_then(|n| n.int().ok());
+            if let Some(at) = at.filter(|_| self.eat("]", &[])) {
+                return Some(format!("{list}[{at}]"));
+            }
+        }
+        self.pos = start;
+        None
     }
 
     fn lookup(&self, name: &str) -> Result<Num, String> {
@@ -492,7 +528,12 @@ impl Parser<'_> {
             if self.pos == name_start {
                 return Err(format!("unexpected '{}'", self.chars[start]));
             }
-            let name: String = self.chars[name_start..self.pos].iter().collect();
+            let mut name: String = self.chars[name_start..self.pos].iter().collect();
+            if c != '$' && self.chars.get(self.pos) == Some(&'[') {
+                name = self
+                    .item(&name)
+                    .ok_or_else(|| format!("a bad index of '{name}'"))?;
+            }
             let value = self.lookup(&name)?;
             // `x++` and `x--` give the value from before.
             if c != '$' {

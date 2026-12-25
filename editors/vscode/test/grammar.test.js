@@ -72,6 +72,8 @@ test('quotes and expansions', () => {
 test('lists', () => {
   assert.equal(texts('x=[a\n  "b c" # note ]\n]\nls', 'meta.list').at(-1), ']');
   assert.deepEqual(texts('x=[ab]* ls', 'meta.list'), []);
+  assert.equal(texts('x=(a\n  "b c" # note )\n)\nls', 'meta.list').at(-1), ')');
+  assert.deepEqual(texts('x[1]+=a y[k]=b', 'variable.other.assignment'), ['x', 'y']);
   closed('x=[[ab]*.txt $y]');
 });
 

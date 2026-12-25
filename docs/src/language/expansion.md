@@ -47,6 +47,7 @@ environment.
 | `${NAME#pattern}`, `${NAME##pattern}` | the value without the shortest or the longest start that matches |
 | `${NAME%pattern}`, `${NAME%%pattern}` | the value without the shortest or the longest end that matches |
 | `${NAME/pattern/text}`, `${NAME//pattern/text}` | the value with the first match or every match replaced; without `/text` the match is removed |
+| `${NAME/#pattern/text}`, `${NAME/%pattern/text}` | the same, but only at the start or at the end |
 | `${NAME:-text}` | the value, or `text` if the variable is unset or empty |
 | `${NAME:=text}` | the same, and the variable is set to `text` |
 | `${NAME:+text}` | `text` if the variable is set and not empty, otherwise nothing |
@@ -122,13 +123,62 @@ branches=[$(git branch --format='%(refname:short)')]
 echo "${#branches} branches, first: ${branches[0]}"
 ```
 
+The way `bash` writes them works too, and makes the same lists:
+
+```ish
+hosts=(web1 web2 "db 1")
+hosts[1]=web9               # change one item
+hosts+=(web3)               # add items
+for h in "${hosts[@]}"; do echo "$h"; done
+echo "${#hosts[@]} hosts, at ${!hosts[@]}"
+unset 'hosts[0]'            # remove one
+```
+
+- `"${hosts[@]}"` is one word for each item, also inside double quotes, and
+  `"${hosts[*]}"` one word, joined with the first character of `IFS`.
+- `${hosts[@]:1:2}` and the other string operators work on the items, and
+  `${hosts[1]:-none}` on a single one.
+- In arithmetic an item is written `hosts[i]`, without `$`.
+- A list has no gaps. Setting an item far behind the end fills the places in
+  between with empty items, and the items after a removed one move up.
+- `$hosts` means all items, where `bash` takes the first one.
+
+### Names as keys
+
+```ish
+declare -A port=([web]=80 [db]=5432)
+port[cache]=6379
+echo ${port[db]}
+for name in "${!port[@]}"; do echo "$name: ${port[$name]}"; done
+```
+
+`declare -A NAME` makes a list whose items have names instead of numbers. They
+keep the order in which they were added. `[[ -v port[db] ]]` asks if there is
+such a key.
+
+### References
+
+`declare -n NAME=OTHER` makes `NAME` stand for the variable `OTHER`. In a
+function this is how a result gets to the caller, since other changes to
+variables end with the function:
+
+```ish
+fn split(text, into)
+  local -n parts=$into
+  IFS=: read -r -a parts <<< "$text"
+end
+split a:b:c items
+echo ${items[1]}            # b
+```
+
 Only a value that both starts with `[` and ends with `]` is a list: `x=[ab]*`
 stays text. Quote other values of that form, such as `HOST="[::1]"`. Outside an
 assignment brackets are ordinary characters: write `for h in web1 web2 do`,
 without them.
 
 `export hosts` passes the items to programs joined by spaces. Assign the list
-first; `export hosts=[a b]` is an error.
+first; `export hosts=[a b]` is an error. After `declare`, `local` and
+`readonly` a list is written in parentheses: `local parts=(a b)`.
 
 ## Tilde
 

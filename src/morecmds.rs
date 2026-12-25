@@ -33,7 +33,7 @@ pub fn let_(shell: &mut Shell, args: &[String]) -> i32 {
     status
 }
 
-/// `declare [-aFfgilprux] [NAME[=VALUE]...]`, also called `typeset`.
+/// `declare [-AaFfgilnprux] [NAME[=VALUE]...]`, also called `typeset`.
 pub fn declare(shell: &mut Shell, args: &[String]) -> i32 {
     let (mut set, mut clear) = (String::new(), String::new());
     let mut names = Vec::new();
@@ -51,13 +51,8 @@ pub fn declare(shell: &mut Shell, args: &[String]) -> i32 {
                 continue;
             }
         };
-        if let Some(c) = letters.chars().find(|c| !"aFfgilprux".contains(*c)) {
-            let what = match c {
-                'A' => "lists with names as keys are not supported (-A)".to_string(),
-                'n' => "references are not supported (-n); use ${!NAME}".to_string(),
-                c => format!("unsupported option '-{c}'"),
-            };
-            return usage("declare", &what);
+        if let Some(c) = letters.chars().find(|c| !"AanFfgilprux".contains(*c)) {
+            return usage("declare", &format!("unsupported option '-{c}'"));
         }
         target.push_str(letters);
     }
@@ -76,9 +71,32 @@ pub fn declare(shell: &mut Shell, args: &[String]) -> i32 {
         };
         if !is_valid_ident(name) {
             errln!(
-                "intentshell: declare: '{word}' is not a name (assign a list without declare: NAME=[a b])"
+                "intentshell: declare: '{word}' is not a name (a list is written NAME=(a b) here)"
             );
             return 1;
+        }
+        if clear.contains('n') {
+            shell.refs.remove(name);
+            continue;
+        }
+        if has('n') {
+            let Some(other) = value else {
+                return usage("declare", "-n needs the name it stands for: NAME=OTHER");
+            };
+            if !is_valid_ident(other) {
+                return usage(
+                    "declare",
+                    &format!("'{other}' is not the name of a variable"),
+                );
+            }
+            if shell.resolve(other) == name {
+                return usage("declare", &format!("{name} would stand for itself"));
+            }
+            shell.vars.remove(name);
+            shell.lists.remove(name);
+            shell.keys.remove(name);
+            shell.refs.insert(name.to_string(), other.to_string());
+            continue;
         }
         if has('g') {
             shell.globals.insert(name.to_string());
@@ -86,6 +104,11 @@ pub fn declare(shell: &mut Shell, args: &[String]) -> i32 {
             // A new variable of the function, whatever it is outside.
             shell.vars.remove(name);
             shell.lists.remove(name);
+            shell.keys.remove(name);
+            shell.refs.remove(name);
+        }
+        if has('A') {
+            shell.make_map(name);
         }
         let mut kept = shell.attributes.remove(name).unwrap_or_default();
         kept.retain(|c| !clear.contains(c));
@@ -147,8 +170,15 @@ fn print(shell: &Shell, names: &[&String], wanted: &str) -> i32 {
     for name in if names.is_empty() { &all } else { names } {
         let value = match (shell.get_list(name), shell.get_var(name)) {
             (Some(items), _) => {
-                let items: Vec<_> = items.iter().map(|i| quoted(i)).collect();
-                format!("[{}]", items.join(" "))
+                let items: Vec<_> = if shell.is_map(name) {
+                    let keys = shell.list_keys(name).into_iter();
+                    keys.zip(items)
+                        .map(|(k, v)| format!("[{}]={}", quoted(&k), quoted(v)))
+                        .collect()
+                } else {
+                    items.iter().map(|i| quoted(i)).collect()
+                };
+                format!("({})", items.join(" "))
             }
             (None, Some(text)) => quoted(&text),
             (None, None) => {
@@ -159,7 +189,8 @@ fn print(shell: &Shell, names: &[&String], wanted: &str) -> i32 {
         };
         let mut flags = shell.attributes.get(*name).cloned().unwrap_or_default();
         for (c, on) in [
-            ('a', shell.get_list(name).is_some()),
+            ('A', shell.is_map(name)),
+            ('a', shell.get_list(name).is_some() && !shell.is_map(name)),
             ('r', shell.readonly.contains(*name)),
             ('x', std::env::var_os(name).is_some()),
         ] {
