@@ -148,6 +148,13 @@ fn complete_subcommand(cmd: &str, prefix: &str) -> Vec<String> {
             "build", "compose", "exec", "images", "inspect", "logs", "ps", "pull", "push", "rm",
             "rmi", "run", "start", "stop",
         ],
+        "shopt" => {
+            let names = crate::shopt::names().chain(["-s", "-u", "-p", "-q", "-o"]);
+            return names
+                .filter(|o| o.starts_with(prefix))
+                .map(str::to_string)
+                .collect();
+        }
         _ => return vec![],
     };
 

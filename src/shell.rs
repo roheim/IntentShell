@@ -165,6 +165,8 @@ pub struct Shell {
     pub pid: u32,
     /// The other options of `set`.
     pub options: Options,
+    /// The options of `shopt`.
+    pub shopt: crate::shopt::Shopt,
     /// Letters of `declare -i`, `-l` and `-u` by variable name.
     pub attributes: HashMap<String, String>,
     /// Variables that `declare -g` keeps when a function returns.
@@ -315,6 +317,7 @@ impl Shell {
             noglob: false,
             pid: std::process::id(),
             options: Options::default(),
+            shopt: Default::default(),
             attributes: HashMap::new(),
             globals: HashSet::new(),
             dir_stack: Vec::new(),
@@ -575,6 +578,26 @@ impl Shell {
 
     pub fn is_map(&self, name: &str) -> bool {
         self.keys.contains_key(self.resolve(name))
+    }
+
+    /// The letters of `declare` that apply to the variable `name`, or to the
+    /// list that `name[index]` is in.
+    pub fn flags_of(&self, name: &str) -> String {
+        let name = split_item(name).map_or(name, |(list, _)| list);
+        let name = self.resolve(name);
+        let mut flags = self.attributes.get(name).cloned().unwrap_or_default();
+        let (list, map) = (self.get_list(name).is_some(), self.is_map(name));
+        for (c, on) in [
+            ('A', map),
+            ('a', list && !map),
+            ('r', self.readonly.contains(name)),
+            ('x', std::env::var_os(name).is_some()),
+        ] {
+            if on {
+                flags.push(c);
+            }
+        }
+        flags
     }
 
     /// The keys of a list: names for one of `declare -A`, else 0, 1, 2, ...

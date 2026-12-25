@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use crate::arith::Num;
 use crate::ast::{ParamOp, Word, WordPart};
-use crate::pattern::{escape, Pattern};
+use crate::pattern::{escape, is_pattern, opens_group, Pattern};
 use crate::shell::Shell;
 
 pub fn expand_words(shell: &mut Shell, words: &[Word]) -> Vec<String> {
@@ -73,15 +73,24 @@ fn expand_braced(shell: &mut Shell, word: &Word) -> Vec<String> {
     add_parts(shell, &word.parts, &mut fields);
     for f in fields.finish() {
         let matches = if f.glob && !shell.noglob {
-            expand_glob(&f.pattern)
+            expand_glob(shell, &f.pattern)
         } else {
             Vec::new()
         };
-        if matches.is_empty() {
-            out.push(f.text);
-        } else {
+        if !matches.is_empty() {
             out.extend(matches);
+            continue;
         }
+        if f.glob && !shell.noglob {
+            if shell.shopt.is_on("failglob") {
+                errln!("intentshell: no match: {}", f.text);
+                shell.expand_failed = true;
+            }
+            if shell.shopt.is_on("nullglob") {
+                continue;
+            }
+        }
+        out.push(f.text);
     }
     out
 }
@@ -194,9 +203,10 @@ impl Fields {
             if !separators.contains(c) {
                 ended = false;
                 let f = self.cur();
+                f.glob |= matches!(c, '*' | '?' | '[')
+                    || (f.pattern.chars().next_back()).is_some_and(|p| opens_group(p, Some(c)));
                 f.text.push(c);
                 f.pattern.push(c);
-                f.glob |= matches!(c, '*' | '?' | '[');
             } else if let Some(field) = self.cur.take() {
                 self.done.push(field);
                 ended = c.is_whitespace();
@@ -239,9 +249,7 @@ fn add_parts(shell: &mut Shell, parts: &[WordPart], f: &mut Fields) {
             WordPart::Literal(s) => {
                 let text = if idx == 0 { expand_tilde(s) } else { s.clone() };
                 let cur = f.cur();
-                cur.glob |= text.contains('*')
-                    || text.contains('?')
-                    || (text.contains('[') && text.contains(']'));
+                cur.glob |= is_pattern(&text);
                 cur.text.push_str(&text);
                 cur.pattern.push_str(&text.replace('\\', "\\\\"));
             }
@@ -488,6 +496,9 @@ fn expand_param(shell: &mut Shell, name: &str, op: &ParamOp) -> Value {
             | ParamOp::Required(_)
             | ParamOp::IfUnset(_)
     );
+    if let Some(text) = describe(shell, name, op) {
+        return text;
+    }
     // `${@:2}` counts arguments, from `$0` as argument 0.
     if let ParamOp::Substring { offset, length } = op {
         if name == "@" || name == "*" {
@@ -543,6 +554,62 @@ fn expand_param(shell: &mut Shell, name: &str, op: &ParamOp) -> Value {
         None => Value::Text(value_of(shell, name)),
     };
     apply(shell, name, base, op)
+}
+
+/// `${name@A}`, `${name@K}` and `${name@k}`: a variable written as a command, or
+/// the keys and items of a list.
+fn describe(shell: &mut Shell, name: &str, op: &ParamOp) -> Option<Value> {
+    // `[@]` and `[*]` are about the whole list, `[INDEX]` about one item.
+    let (kind, whole, index) = match op {
+        ParamOp::Transform(kind) => (*kind, false, None),
+        ParamOp::All { op: Some(op), .. } => match &**op {
+            ParamOp::Transform(kind) => (*kind, true, None),
+            _ => return None,
+        },
+        ParamOp::Item { index, op } => match &**op {
+            ParamOp::Transform(kind) => (*kind, false, Some(index)),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    if !matches!(kind, 'A' | 'K' | 'k') {
+        return None;
+    }
+    if name == "@" || name == "*" {
+        let all: Vec<String> = shell.positional_args.iter().map(|a| quoted(a)).collect();
+        let set = if kind == 'A' { "set -- " } else { "" };
+        return Some(Value::Text(format!("{set}{}", all.join(" "))));
+    }
+    let is_list = shell.get_list(name).is_some();
+    if is_list && index.is_none() && (whole || !shell.options.sh) {
+        if kind == 'A' {
+            let text = crate::morecmds::declaration(shell, name);
+            return Some(Value::Text(text.unwrap_or_default()));
+        }
+        let keys = shell.list_keys(name);
+        let items = shell.get_list(name).unwrap_or_default().to_vec();
+        let pairs = keys.into_iter().zip(items);
+        return Some(if kind == 'k' {
+            Value::List(pairs.flat_map(|(k, v)| [k, v]).collect())
+        } else {
+            let texts: Vec<String> = pairs.map(|(k, v)| format!("{k} {}", quoted(&v))).collect();
+            Value::Text(texts.join(" "))
+        });
+    }
+    let item = match index {
+        Some(index) => item_name(shell, name, index),
+        None if is_list => format!("{name}[0]"),
+        None => name.to_string(),
+    };
+    let Some(value) = shell.get_var(&item).map(|v| quoted(&v)) else {
+        return Some(Value::Text(String::new()));
+    };
+    let flags = shell.flags_of(name);
+    Some(Value::Text(match (kind, flags.as_str()) {
+        ('A', "") => format!("{name}={value}"),
+        ('A', flags) => format!("declare -{flags} {name}={value}"),
+        _ => value,
+    }))
 }
 
 /// `name[index]` with the index worked out: the text of a key for a list with
@@ -644,6 +711,8 @@ fn apply(shell: &mut Shell, name: &str, base: Value, op: &ParamOp) -> Value {
             'Q' => quoted(s),
             'U' => s.to_uppercase(),
             'L' => s.to_lowercase(),
+            'E' => crate::lexer::decode_escapes(s),
+            'a' => shell.flags_of(name),
             _ => change_case(s, true, false, None),
         }),
         ParamOp::Length => Value::Text(
@@ -674,7 +743,7 @@ fn apply(shell: &mut Shell, name: &str, base: Value, op: &ParamOp) -> Value {
             all,
             anchor,
         } => {
-            let pat = Pattern::new(&expand_pattern(shell, pattern));
+            let pat = pattern_of(shell, pattern);
             let with = expand_word_single(shell, with);
             map(&|s| match anchor {
                 Some(c) => pat.replace_at(s, &with, *c == '%'),
@@ -745,8 +814,16 @@ pub fn expand_tilde(s: &str) -> String {
     }
 }
 
-pub fn expand_glob(pattern: &str) -> Vec<String> {
-    if !(pattern.contains('*') || pattern.contains('?') || pattern.contains('[')) {
+/// `word` as a pattern for text, which `shopt -s nocasematch` acts on.
+pub(crate) fn pattern_of(shell: &mut Shell, word: &Word) -> Pattern {
+    let text = expand_pattern(shell, word);
+    Pattern::new(&text).ignoring_case(shell.shopt.is_on("nocasematch"))
+}
+
+/// The files that `pattern` matches, in order. `shopt` has some of the rules.
+pub fn expand_glob(shell: &Shell, pattern: &str) -> Vec<String> {
+    let shopt = &shell.shopt;
+    if !is_pattern(pattern) {
         return vec![];
     }
     let is_abs = pattern.starts_with('/');
@@ -766,26 +843,32 @@ pub fn expand_glob(pattern: &str) -> Vec<String> {
         let mut next = Vec::new();
         let is_last = idx + 1 == parts.len();
 
-        if *seg == "**" {
+        if *seg == "**" && shopt.is_on("globstar") {
             // Recursive match
+            let hidden = shopt.is_on("dotglob");
             for base in &current {
-                next.push(base.clone());
-                collect_recursive(base, &mut next, 0);
+                match is_last {
+                    false => next.push(base.clone()),
+                    // `dir/**` gives `dir/` too, but `**` not the current one.
+                    true if idx > 0 => next.push(base.join("")),
+                    true => {}
+                }
+                collect_recursive(base, &mut next, 0, hidden, is_last);
             }
             current = next;
             continue;
         }
 
-        let pat = Pattern::new(seg);
+        let pat = Pattern::new(seg).ignoring_case(shopt.is_on("nocaseglob"));
         let plain = pat.literal();
         for base in &current {
-            if let Some(name) = &plain {
+            if let Some(name) = plain.as_ref().filter(|_| !shopt.is_on("nocaseglob")) {
                 let cand = base.join(name);
                 if cand.exists() || cand.symlink_metadata().is_ok() {
                     next.push(cand);
                 }
             } else if let Ok(entries) = fs::read_dir(base) {
-                let show_hidden = seg.starts_with('.');
+                let show_hidden = pat.wants_hidden() || shopt.is_on("dotglob");
                 for entry in entries.flatten() {
                     let fname = entry.file_name().to_string_lossy().to_string();
                     if fname.starts_with('.') && !show_hidden {
@@ -817,20 +900,22 @@ pub fn expand_glob(pattern: &str) -> Vec<String> {
     results
 }
 
-fn collect_recursive(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
+fn collect_recursive(dir: &Path, out: &mut Vec<PathBuf>, depth: usize, hidden: bool, files: bool) {
     if depth > 12 {
         return;
     }
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
-            if name == ".git" || name.starts_with('.') {
+            if name.starts_with('.') && !hidden {
                 continue;
             }
             let p = entry.path();
-            if p.is_dir() {
+            if files || p.is_dir() {
                 out.push(p.clone());
-                collect_recursive(&p, out, depth + 1);
+            }
+            if p.is_dir() {
+                collect_recursive(&p, out, depth + 1, hidden, files);
             }
         }
     }

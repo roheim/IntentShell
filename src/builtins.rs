@@ -53,6 +53,7 @@ const BUILTINS: &[&str] = &[
     "wait",
     "read",
     "shift",
+    "shopt",
     "eval",
     "command",
     "builtin",
@@ -103,7 +104,7 @@ pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
         "cd" => cmd_cd(shell, args),
         "conn" => crate::connections::cmd(shell, args),
         "pwd" => cmd_pwd(shell, args),
-        "echo" => cmd_echo(args),
+        "echo" => cmd_echo(shell, args),
         "printf" => cmd_printf(shell, args),
         "export" => cmd_export(shell, args),
         "set" => cmd_set(shell, args),
@@ -116,6 +117,7 @@ pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
             0
         }
         "type" | "which" => cmd_type(shell, args),
+        "shopt" => crate::shopt::cmd_shopt(shell, args),
         "source" | "." => cmd_source(shell, args),
         "exit" => {
             let code = args
@@ -162,6 +164,9 @@ pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
                 shell.positional_args.drain(0..n);
                 0
             } else {
+                if shell.shopt.is_on("shift_verbose") {
+                    errln!("intentshell: shift: {n}: there are not that many arguments");
+                }
                 1
             }
         }
@@ -365,27 +370,22 @@ fn cmd_pwd(shell: &Shell, args: &[String]) -> i32 {
     0
 }
 
-fn cmd_echo(args: &[String]) -> i32 {
+fn cmd_echo(shell: &Shell, args: &[String]) -> i32 {
     let mut no_newline = false;
-    let mut interpret_escapes = false;
+    let mut interpret_escapes = shell.shopt.is_on("xpg_echo");
     let mut start = 0;
     while start < args.len() {
-        match args[start].as_str() {
-            "-n" => {
-                no_newline = true;
-                start += 1;
-            }
-            "-e" => {
-                interpret_escapes = true;
-                start += 1;
-            }
-            "-ne" | "-en" => {
-                no_newline = true;
-                interpret_escapes = true;
-                start += 1;
-            }
-            _ => break,
+        let letters = args[start].strip_prefix('-').unwrap_or_default();
+        if letters.is_empty() || !letters.chars().all(|c| "neE".contains(c)) {
+            break;
         }
+        for c in letters.chars() {
+            match c {
+                'n' => no_newline = true,
+                c => interpret_escapes = c == 'e',
+            }
+        }
+        start += 1;
     }
     let joined = args[start..].join(" ");
     let out = if interpret_escapes {
@@ -633,7 +633,39 @@ fn cmd_set(shell: &mut Shell, args: &[String]) -> i32 {
     0
 }
 
-/// `set -o` for people, `set +o` as commands.
+/// `shopt -o`: the options of `set -o`, with the letters of `shopt`.
+pub(crate) fn shopt_of_set(
+    shell: &mut Shell,
+    switch: Option<bool>,
+    quiet: bool,
+    commands: bool,
+    names: &[String],
+) -> i32 {
+    if let Some(on) = switch.filter(|_| !names.is_empty()) {
+        let sign = if on { "-o" } else { "+o" };
+        let all = names.iter().flat_map(|n| [sign.to_string(), n.clone()]);
+        return cmd_set(shell, &all.collect::<Vec<_>>());
+    }
+    let mut status = 0;
+    for (name, on) in options(shell) {
+        let shown = match switch {
+            Some(wanted) => wanted == on,
+            None => names.is_empty() || names.iter().any(|n| n == name),
+        };
+        if shown && !names.is_empty() && !on {
+            status = 1;
+        }
+        if shown && !quiet {
+            print_option(name, on, !commands);
+        }
+    }
+    if let Some(unknown) = names.iter().find(|n| option_is_on(shell, n).is_none()) {
+        bad_option(unknown);
+        return 1;
+    }
+    status
+}
+
 /// Every option of `set -o`, in order, and whether it is on.
 fn options(shell: &Shell) -> Vec<(&'static str, bool)> {
     let o = &shell.options;
@@ -661,13 +693,18 @@ pub fn option_is_on(shell: &Shell, name: &str) -> Option<bool> {
     found.map(|(_, on)| on)
 }
 
+/// `set -o` for people, `set +o` as commands.
 fn print_options(shell: &Shell, table: bool) {
     for (name, on) in options(shell) {
-        if table {
-            outln!("{name:<15} {}", if on { "on" } else { "off" });
-        } else {
-            outln!("set {}o {name}", if on { '-' } else { '+' });
-        }
+        print_option(name, on, table);
+    }
+}
+
+fn print_option(name: &str, on: bool, table: bool) {
+    if table {
+        outln!("{name:<15} {}", if on { "on" } else { "off" });
+    } else {
+        outln!("set {}o {name}", if on { '-' } else { '+' });
     }
 }
 
@@ -717,15 +754,35 @@ fn cmd_type(shell: &Shell, args: &[String]) -> i32 {
     status
 }
 
+/// The file `name` in a directory of `PATH`, for `source`. The current directory
+/// comes first, and under `set -o sh` last.
+fn found_on_path(shell: &Shell, name: &str) -> Option<PathBuf> {
+    let path = Path::new(name);
+    let plain = path.components().count() == 1 && !name.contains(std::path::is_separator);
+    if !plain || !shell.shopt.is_on("sourcepath") || (path.is_file() && !shell.options.sh) {
+        return None;
+    }
+    let dirs = env::var_os("PATH")?;
+    let mut files = env::split_paths(&dirs).map(|dir| dir.join(name));
+    files.find(|file| file.is_file())
+}
+
 fn cmd_source(shell: &mut Shell, args: &[String]) -> i32 {
     let Some(path) = args.first() else {
         errln!("intentshell: source: missing filename");
         return 1;
     };
     let expanded = crate::expand::expand_tilde(path);
-    match fs::read_to_string(&expanded) {
+    let file = found_on_path(shell, &expanded).unwrap_or_else(|| PathBuf::from(&expanded));
+    match fs::read_to_string(file) {
         Ok(content) => {
+            // What follows the name are the arguments of the file.
+            let outer = (args.len() > 1)
+                .then(|| std::mem::replace(&mut shell.positional_args, args[1..].to_vec()));
             let status = crate::exec::eval_script(shell, &content);
+            if let Some(outer) = outer {
+                shell.positional_args = outer;
+            }
             // `return` ends the file, not the script or function that reads it.
             let status = shell.return_signal.take().unwrap_or(status);
             crate::exec::run_return_trap(shell);

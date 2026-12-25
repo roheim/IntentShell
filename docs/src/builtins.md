@@ -33,12 +33,13 @@ syntax highlighting colors as a builtin.
 | `set -o sh` | Follow `sh` where `ish` differs on purpose: split variables into words, take patterns from them and share the variables of functions. See [Running sh scripts](language/sh-mode.md). |
 | `set -a`, `set -C`, `set -n`, `set -E`, `set -T`, `set -o` | `-a` (`allexport`) exports every variable that is set. `-C` (`noclobber`) makes `>` an error when the file exists; `>\|` still writes. `-n` (`noexec`) reads the rest of a script without running it. `-E` (`errtrace`) and `-T` (`functrace`) make functions, `( )` and `$( )` run the `ERR` and `DEBUG` traps too. `set -o` lists the options and `set +o` prints them as commands. |
 | `set -v`, `set -P`, `set -m` | `-v` (`verbose`) prints the lines of a script to standard error as they are read. `-P` (`physical`) makes `cd` and `pwd` use real paths. `-m` (`monitor`) turns job control on in a script that runs in a terminal, so that each program is a job that `Ctrl+Z` stops; it is on at the prompt, and not available on Windows. |
+| `shopt [-s\|-u] [-p] [-q] [-o] [NAME ...]` | Switch the options [below](#options-of-shopt) on (`-s`) or off (`-u`), or show them; `-p` shows them as commands. `-q` prints nothing: the status is 0 if all of them are on. `-o` is about the options of `set -o`. |
 | `set -- ARG ...` | Replace `$1`, `$2`, ... with `ARG ...` (none: clear them). |
 | `unset [-v\|-f] NAME ...` | Remove variables from the shell and the environment, or with `-f` functions. Without either, a `NAME` that is no variable removes the function. |
 | `alias [NAME[=text] ...]` | Define an alias, show one (`alias NAME`), or list all. See [how the command word is resolved](language/overview.md#how-the-command-word-is-resolved). |
 | `unalias NAME ...` | Remove aliases. |
 | `type NAME ...`, `which NAME ...` | Say whether each name is an alias, a function (with its definition), a builtin or a program (and its path). Status 1 if any is not found. |
-| `source FILE`, `. FILE` | Run `FILE` in the current shell, so its definitions and variables stay. `return` ends the file early. |
+| `source FILE [ARG ...]`, `. FILE` | Run `FILE` in the current shell, so its definitions and variables stay. A name without a `/` is also looked up in `PATH`. With `ARG`s, those are `$1`, `$2`, ... for the file. `return` ends the file early. |
 | `exit [n]` | Exit with status `n` (default: the last status). |
 | `eval ARG ...` | Join the arguments and run them as a script in the current shell. |
 | `command NAME ...`, `builtin NAME ...` | Run `NAME` without looking at aliases and functions; `builtin` accepts only builtins. `command -p NAME` finds a program where the system keeps its own, whatever `PATH` says. `command -v NAME` prints what would run, `command -V NAME` describes it, both with status 1 when there is nothing. |
@@ -57,6 +58,31 @@ syntax highlighting colors as a builtin.
 
 Three aliases exist from the start: `ll` for `files`, `..` for `cd ..` and `...`
 for `cd ../..`.
+
+### Options of shopt
+
+| Option | At the start | What it does when it is on |
+|---|---|---|
+| `autocd` | off | At the prompt, the name of a directory goes there. |
+| `dotglob` | off | Patterns match names that start with a dot. |
+| `execfail` | off | A script goes on when `exec` cannot run the program. |
+| `expand_aliases` | on | Aliases are used. |
+| `extglob` | on | Listed for scripts that turn it on: patterns such as `@(a\|b)` always work. |
+| `failglob` | off | A pattern without a matching file is an error. |
+| `globstar` | on | `**` matches any number of directories. |
+| `inherit_errexit` | off | `set -e` holds inside `$( )` too. |
+| `nocaseglob` | off | File patterns do not tell upper from lower case. |
+| `nocasematch` | off | The same for `case`, `match`, `[[ ]]` and `${NAME/pattern/text}`. |
+| `nullglob` | off | A pattern without a matching file gives no word. |
+| `shift_verbose` | off | `shift` prints an error when there are too few arguments. |
+| `sourcepath` | on | `source NAME` looks in the directories of `PATH` too. |
+| `xpg_echo` | off | `echo` interprets escapes without `-e`. |
+
+`shopt` also lists options whose behavior is fixed in `ish`, so that scripts
+can set them to what they are: `checkwinsize`, `cmdhist`, `extquote`,
+`histappend`, `interactive_comments`, `lastpipe` and `progcomp` are always on;
+`cdable_vars`, `cdspell`, `checkhash` and `huponexit` are always off, and
+turning one of them on is an error.
 
 ## Tests and I/O
 

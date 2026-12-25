@@ -50,10 +50,10 @@ would, so check for them when you port a script.
 These produce an error or "command not found", or are treated as plain text.
 `ish check` finds most of them in a script:
 
-- parameter expansion other than the listed
-  [string operators](language/expansion.md#string-operators), such as
-  `${NAME@A}`, `${NAME@E}` and `${NAME@a}`
-- extended patterns such as `@(a|b)` and `!(a)`, and `shopt`
+- `${NAME@P}`, because `ish` has no prompt strings such as `PS1`; the other
+  [string operators](language/expansion.md#string-operators) work
+- the options of `shopt` that
+  [change nothing in `ish`](builtins.md#options-of-shopt), such as `cdspell`
 - `coproc`, `caller`, `enable`, `complete`, `compgen`, `bind`, `fc` and `logout`
 - `set` options that `set -o` does not list, such as `-h`, `-k` and `-o vi`
 - reading `/etc/profile` and `~/.profile` at login, unless you

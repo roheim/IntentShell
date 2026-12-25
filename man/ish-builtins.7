@@ -136,6 +136,32 @@ traps.
 .B "set \-o"
 lists all options.
 .TP
+.BR shopt " [" \-s | \-u "] [" \-p "] [" \-q "] [" \-o "] [\fINAME\fR ...]"
+Switch options on or off, or show them, as commands with
+.BR \-p ;
+.B \-q
+only gives the status, and
+.B \-o
+is about the options of
+.BR "set \-o" .
+The options are
+.BR autocd ,
+.BR dotglob ,
+.BR execfail ,
+.BR expand_aliases ,
+.BR extglob ,
+.BR failglob ,
+.BR globstar ,
+.BR inherit_errexit ,
+.BR nocaseglob ,
+.BR nocasematch ,
+.BR nullglob ,
+.BR shift_verbose ,
+.B sourcepath
+and
+.BR xpg_echo .
+Others are listed, but fixed.
+.TP
 .BR "set \-v" ", " "set \-P" ", " "set \-m"
 Print the lines of a script as they are read, use real paths in
 .B cd
@@ -185,7 +211,7 @@ a builtin, or the
 path of a program.
 Returns 1 if any name is not found.
 .TP
-.BR source " " \fIfile\fR
+.BR source " \fIfile\fR [\fIarg\fR ...]"
 .TQ
 .BR . " " \fIfile\fR
 Run the commands in

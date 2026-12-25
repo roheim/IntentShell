@@ -46,6 +46,12 @@ test('function NAME and loops with braces', () => {
   assert.deepEqual(texts('echo $((16#ff + 1))', 'constant.numeric'), ['16#ff', '1']);
 });
 
+test('groups of patterns', () => {
+  assert.deepEqual(texts('ls @(a|b).txt', 'keyword.operator.glob'), ['@(', '|', ')']);
+  assert.deepEqual(texts('ls !(a|b) | wc', 'keyword.operator.pipe'), ['|']);
+  closed('echo !(a|b) *(c)');
+});
+
 test('reserved words are ordinary arguments outside their block', () => {
   assert.deepEqual(keywords('echo done; echo if end'), []);
   assert.deepEqual(keywords('if a then echo done do end'), ['if', 'then', 'end']);

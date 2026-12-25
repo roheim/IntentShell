@@ -39,6 +39,7 @@ pub fn state(shell: &mut Shell) -> String {
         out.push_str(&format!("declare -n {name}={other}\n"));
     }
     shell.refs = refs.into_iter().collect();
+    out.push_str(&shell.shopt.commands());
     // Last, so that they do not act on what is above.
     let o = &shell.options;
     for (option, on) in [

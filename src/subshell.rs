@@ -58,6 +58,7 @@ struct Saved {
     changed_mask: Option<u32>,
     noglob: bool,
     more_options: crate::shell::Options,
+    shopt: crate::shopt::Shopt,
     attributes: HashMap<String, String>,
     globals: HashSet<String>,
     dir_stack: Vec<PathBuf>,
@@ -96,6 +97,7 @@ impl Saved {
             changed_mask: shell.changed_mask.take(),
             noglob: shell.noglob,
             more_options: shell.options,
+            shopt: shell.shopt,
             attributes: shell.attributes.clone(),
             globals: shell.globals.clone(),
             dir_stack: shell.dir_stack.clone(),
@@ -142,6 +144,7 @@ impl Saved {
         shell.changed_mask = self.changed_mask;
         shell.noglob = self.noglob;
         shell.options = self.more_options;
+        shell.shopt = self.shopt;
         shell.attributes = self.attributes;
         shell.globals = self.globals;
         shell.dir_stack = self.dir_stack;

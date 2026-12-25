@@ -12,14 +12,13 @@ use crate::ast::{
 };
 use crate::builtins::{is_builtin, run_builtin};
 use crate::expand::{
-    expand_arith, expand_int, expand_pattern, expand_regex, expand_value, expand_word_single,
-    expand_words, Value,
+    expand_arith, expand_int, expand_regex, expand_value, expand_word_single, expand_words,
+    pattern_of, Value,
 };
 use crate::intent::{handle_intent_interactive, looks_like_natural_language};
 use crate::ioctx::{self, Dest, ErrSink, Extra, Handover, Scope, Sink, Source, Stream};
 use crate::jobs::{self, Member};
 use crate::parser::parse_script;
-use crate::pattern::Pattern;
 use crate::shell::{FunctionDef, LoopSignal, Shell};
 use crate::snapshot::{extract_mutated_paths, TxKind, OVER_LIMIT};
 use crate::sys;
@@ -106,9 +105,12 @@ pub fn capture_command(shell: &mut Shell, input: &str) -> (String, i32) {
     // The caller sees the status, so a `try` or `set -e` out here does not end
     // the commands in there.
     let outer = (shell.unchecked, shell.try_depth);
-    (shell.unchecked, shell.try_depth) = (0, 0);
+    let inherits = shell.shopt.is_on("inherit_errexit");
+    if !inherits {
+        (shell.unchecked, shell.try_depth) = (0, 0);
+    }
     let status = crate::subshell::isolated(shell, |shell| {
-        shell.errexit = false;
+        shell.errexit &= inherits;
         shell.options.verbose = false;
         contained(shell, |sh| eval_script(sh, input))
     });
@@ -301,10 +303,10 @@ fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
             let mut falls = false;
             for arm in arms {
                 let fits = falls
-                    || arm.patterns.iter().any(|pattern| {
-                        let pattern = expand_pattern(shell, pattern);
-                        Pattern::new(&pattern).matches(&text)
-                    });
+                    || arm
+                        .patterns
+                        .iter()
+                        .any(|pattern| pattern_of(shell, pattern).matches(&text));
                 if !fits {
                     continue;
                 }
@@ -401,14 +403,12 @@ fn eval_cond(shell: &mut Shell, expr: &CondExpr) -> Result<bool, String> {
         CondExpr::Binary(a, op, b) => {
             let a = expand_word_single(shell, a);
             match op.as_str() {
-                "=" | "==" | "!=" => {
-                    let pattern = expand_pattern(shell, b);
-                    Pattern::new(&pattern).matches(&a) != (op == "!=")
-                }
+                "=" | "==" | "!=" => pattern_of(shell, b).matches(&a) != (op == "!="),
                 "=~" => {
                     // Quoted text stands for itself; the rest, also from a
                     // variable, is the expression.
                     let regex = crate::regex::Regex::new(&expand_regex(shell, b))?;
+                    let regex = regex.ignoring_case(shell.shopt.is_on("nocasematch"));
                     let found = regex.captures(&a)?;
                     let matched = found.is_some();
                     shell.set_list("BASH_REMATCH", found.unwrap_or_default());
@@ -1016,6 +1016,9 @@ fn trace_command(shell: &Shell, args: &[String], assigns: &[(String, String)]) {
 
 /// The text that alias `name` stands for, unless it is being run already.
 fn alias_text(shell: &Shell, name: &str) -> Option<String> {
+    if !shell.shopt.is_on("expand_aliases") {
+        return None;
+    }
     shell
         .aliases
         .get(name)
@@ -1241,6 +1244,15 @@ fn run_command(
         return with_redirects(redirs, || exec_external(shell, args, assigns, &[], raw));
     }
 
+    // `shopt -s autocd`: the name of a directory goes there.
+    if shell.shopt.is_on("autocd") && shell.config.interactive && args.len() == 1 {
+        let dir = std::path::Path::new(bin);
+        if dir.is_dir() && redirs.is_empty() && assigns.is_empty() {
+            outln!("cd -- {}", quote_if_needed(bin));
+            return run_builtin(shell, "cd", args);
+        }
+    }
+
     // Auto-intent fallback: if it looks like natural language and no binary matches
     if shell.config.auto_intent && redirs.is_empty() && assigns.is_empty() {
         let raw_line = if !raw.is_empty() {
@@ -1418,7 +1430,8 @@ fn exec_replace(
         }
     });
     // A script ends here whether the program ran or could not.
-    if !shell.config.interactive {
+    let stays = matches!(status, 126 | 127) && shell.shopt.is_on("execfail");
+    if !shell.config.interactive && !stays {
         shell.should_exit = Some(status);
     }
     status

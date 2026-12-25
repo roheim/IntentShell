@@ -333,6 +333,14 @@ Object.assign(repository, {
   },
   glob: {
     patterns: [
+      {
+        // `@(a|b)`; blanks and `|` belong to it.
+        begin: '[@?*+!]\\((?=[^)\\n]*\\))',
+        beginCaptures: caps({ 0: 'keyword.operator.glob.ish' }),
+        end: '\\)|$',
+        endCaptures: caps({ 0: 'keyword.operator.glob.ish' }),
+        patterns: [{ name: 'keyword.operator.glob.ish', match: '\\|' }, ...include('word')],
+      },
       { name: 'keyword.operator.glob.ish', match: '\\*+|\\?' },
       { name: 'constant.other.character-class.ish', match: `\\[[!^]?[^${DELIM}\\]"'$]+\\]` },
     ],

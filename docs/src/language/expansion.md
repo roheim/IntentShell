@@ -60,6 +60,10 @@ environment.
 | `${!NAME}` | the value of the variable whose name is in `NAME` |
 | `${!PREFIX*}`, `${!PREFIX@}` | the names of all variables that start with `PREFIX` |
 | `${NAME@Q}` | the value in quotes, so that the shell reads it back unchanged; `$'...'` if it has line ends or other control characters |
+| `${NAME@A}` | a command that makes the variable again, such as `declare -i n='3'`; `${a[@]@A}` does so for a list |
+| `${NAME@a}` | the letters of `declare` that apply to it: `a` for a list, `A` for one with names as keys, `i`, `l`, `r`, `u`, `x` |
+| `${NAME@E}` | the value with escapes such as `\n` decoded, as in `$'...'` |
+| `${a[@]@K}`, `${a[@]@k}` | the keys and items of a list, as one text with the items quoted, or as separate words |
 | `${NAME@U}`, `${NAME@L}`, `${NAME@u}` | upper case, lower case, first character in upper case |
 
 ```ish
@@ -246,14 +250,21 @@ file called `*`.
 | `[abc]`, `[a-z]` | one character from a set or range |
 | `[!abc]`, `[^abc]` | one character not in the set |
 | `[[:digit:]]`, `[[:alpha:]_]` | one character of a class: `alnum`, `alpha`, `blank`, `cntrl`, `digit`, `graph`, `lower`, `print`, `punct`, `space`, `upper` or `xdigit` |
-| `**` | zero or more directories, as in `**/*.rs` (to a depth of 12) |
+| `@(a\|b)` | one of the patterns between the `\|` |
+| `?(a\|b)`, `*(a\|b)`, `+(a\|b)` | the same at most once, any number of times, or at least once |
+| `!(a\|b)` | anything but these: `rm !(*.c\|*.h)` keeps the sources |
+| `**` | zero or more directories, as in `**/*.rs` (to a depth of 12); at the end of a pattern, all files and directories below |
+
+At the start of a command, `!(` is not a pattern: `!(command)` turns the
+status of a subshell around.
 
 A pattern that ends in `/`, such as `*/`, matches only directories.
 
 Names that begin with a dot match only a pattern component that itself begins
 with a dot, and `**` never enters hidden directories. A pattern that matches
-nothing is left as it is, and there is no brace expansion (`{a,b}` stays
-literal).
+nothing is left as it is. [`shopt`](../builtins.md#options-of-shopt) changes these
+rules: `shopt -s nullglob` drops such a pattern, and `dotglob` includes hidden
+names.
 
 ```console
 $ echo *.txt
