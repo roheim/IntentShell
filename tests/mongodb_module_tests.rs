@@ -1049,7 +1049,10 @@ fn users_roles_and_options_never_print_credentials() {
         "{out}"
     );
     for secret in ["STOREDKEY-SECRET", "SERVERKEY-SECRET", "hunter2"] {
-        assert!(!out.contains(secret), "{secret} leaked:\n{out}");
+        assert!(
+            !out.contains(secret),
+            "credential-like token leaked in output:\n{out}"
+        );
     }
     assert!(
         out.contains("net2.tls.certificateKeyFilePassword = <redacted>"),
