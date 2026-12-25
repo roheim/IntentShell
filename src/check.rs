@@ -520,8 +520,8 @@ impl<'a> Walker<'a> {
             "a file name goes after > and <"
         } else if message == "unexpected '('" {
             if last_word.ends_with('=') {
-                message = "a list is written with brackets, not parentheses".into();
-                "write NAME=[a b c]"
+                message = "there is a blank between the '=' and the list".into();
+                "write NAME=(a b c)"
             } else {
                 "quote ( and ) to use them as text"
             }
@@ -860,6 +860,17 @@ impl<'a> Walker<'a> {
     fn command(&mut self, c: &SimpleCommand, ctx: Ctx) {
         let at = self.base + c.start;
         for (name, value) in &c.assignments {
+            // `name[1]=value` changes one item.
+            if let Some((list, index)) = name
+                .trim_end_matches('+')
+                .strip_suffix(']')
+                .and_then(|n| n.split_once('['))
+            {
+                self.index(list, index, at, ctx, Some(list));
+                self.word(value, at, ctx, Some(list));
+                self.assign(list, Kind::List, None, at, ctx, false);
+                continue;
+            }
             // `name+=value` reads the variable too, and may start it.
             let (name, appends) = match name.strip_suffix('+') {
                 Some(name) => (name, true),
@@ -1036,6 +1047,10 @@ impl<'a> Walker<'a> {
         for (w, t) in args.iter().zip(texts) {
             if let Some((n, v)) = crate::parser::try_split_assignment(w) {
                 let n = n.trim_end_matches('+').to_string();
+                if value_kind(&v) == Kind::List {
+                    self.assign(&n, Kind::List, None, at, ctx, false);
+                    continue;
+                }
                 let list =
                     matches!(v.parts.first(), Some(WordPart::Literal(s)) if s.starts_with('['));
                 if list && args.len() > 1 {
@@ -1350,39 +1365,7 @@ impl<'a> Walker<'a> {
                 WordPart::Var(n) => self.read(n, at, ctx, updates),
                 WordPart::Param { name, op, .. } => {
                     self.read(name, at, ctx, updates);
-                    match op {
-                        ParamOp::Default(w) | ParamOp::Alternative(w) | ParamOp::Assign(w) => {
-                            self.guarded.insert(name.clone());
-                            self.word(w, at, ctx, updates);
-                            if matches!(op, ParamOp::Assign(_)) {
-                                self.assign(name, Kind::Text, None, at, ctx, false);
-                            }
-                        }
-                        ParamOp::Length | ParamOp::Indirect | ParamOp::Transform(_) => {}
-                        ParamOp::Case { pattern, .. } => {
-                            if let Some(p) = pattern {
-                                self.word(p, at, ctx, updates);
-                            }
-                        }
-                        ParamOp::Required(w) => {
-                            self.guarded.insert(name.clone());
-                            self.word(w, at, ctx, updates);
-                        }
-                        ParamOp::Substring { offset, length } => {
-                            self.arithmetic(offset, at, ctx, updates);
-                            if let Some(length) = length {
-                                self.arithmetic(length, at, ctx, updates);
-                            }
-                        }
-                        ParamOp::Index(expr) => self.arithmetic(expr, at, ctx, updates),
-                        ParamOp::TrimStart { pattern, .. } | ParamOp::TrimEnd { pattern, .. } => {
-                            self.word(pattern, at, ctx, updates);
-                        }
-                        ParamOp::Replace { pattern, with, .. } => {
-                            self.word(pattern, at, ctx, updates);
-                            self.word(with, at, ctx, updates);
-                        }
-                    }
+                    self.param_op(name, op, at, ctx, updates);
                 }
                 WordPart::CmdSubst(cmd) | WordPart::ProcSubst { command: cmd, .. } => {
                     let open = match p {
@@ -1410,12 +1393,86 @@ impl<'a> Walker<'a> {
                     }
                 }
                 WordPart::Arith(expr) => self.arithmetic(expr, at, ctx, updates),
+                WordPart::Pairs(items) => {
+                    for (key, value) in items {
+                        if let Some(key) = key {
+                            self.word(key, at, ctx, updates);
+                        }
+                        self.word(value, at, ctx, updates);
+                    }
+                }
                 WordPart::List(items) => {
                     for w in items {
                         self.word(w, at, ctx, updates);
                     }
                 }
             }
+        }
+    }
+
+    fn param_op(&mut self, name: &str, op: &ParamOp, at: usize, ctx: Ctx, updates: Option<&str>) {
+        match op {
+            ParamOp::Default(w) | ParamOp::Alternative(w) | ParamOp::Assign(w) => {
+                self.guarded.insert(name.to_string());
+                self.word(w, at, ctx, updates);
+                if matches!(op, ParamOp::Assign(_)) {
+                    self.assign(name, Kind::Text, None, at, ctx, false);
+                }
+            }
+            ParamOp::Length | ParamOp::Indirect | ParamOp::Transform(_) => {}
+            ParamOp::Case { pattern, .. } => {
+                if let Some(p) = pattern {
+                    self.word(p, at, ctx, updates);
+                }
+            }
+            ParamOp::Required(w) => {
+                self.guarded.insert(name.to_string());
+                self.word(w, at, ctx, updates);
+            }
+            ParamOp::Substring { offset, length } => {
+                self.arithmetic(offset, at, ctx, updates);
+                if let Some(length) = length {
+                    self.arithmetic(length, at, ctx, updates);
+                }
+            }
+            ParamOp::Index(expr) => self.index(name, expr, at, ctx, updates),
+            ParamOp::Count | ParamOp::Keys { .. } => {}
+            ParamOp::Item { index, op } => {
+                self.index(name, index, at, ctx, updates);
+                self.param_op(name, op, at, ctx, updates);
+            }
+            ParamOp::All { op, .. } => {
+                if let Some(op) = op {
+                    self.param_op(name, op, at, ctx, updates);
+                }
+            }
+            ParamOp::TrimStart { pattern, .. } | ParamOp::TrimEnd { pattern, .. } => {
+                self.word(pattern, at, ctx, updates);
+            }
+            ParamOp::Replace { pattern, with, .. } => {
+                self.word(pattern, at, ctx, updates);
+                self.word(with, at, ctx, updates);
+            }
+        }
+    }
+
+    /// May `name` be a list with names as keys? A key is text and an index is
+    /// arithmetic. Which one it is depends on `declare -A`, and through
+    /// `declare -n` on another variable.
+    fn has_keys(&self, name: &str) -> bool {
+        let declared = |o: &str| self.text.contains(&format!(" -{o} "));
+        declared("A") || declared("n") || self.text.contains(&format!("-A {name}"))
+    }
+
+    /// What is between the brackets of `name[...]`.
+    fn index(&mut self, name: &str, index: &str, at: usize, ctx: Ctx, updates: Option<&str>) {
+        if self.has_keys(name) {
+            let chars: Vec<char> = index.chars().collect();
+            if let Ok(key) = crate::lexer::lex_key(&chars) {
+                self.word(&key, at, ctx, updates);
+            }
+        } else {
+            self.arithmetic(index, at, ctx, updates);
         }
     }
 
@@ -1440,10 +1497,14 @@ impl<'a> Walker<'a> {
                 }
             }
         }
+        if self.has_keys("\0") {
+            text = without_keys(&text);
+        }
         match crate::arith::eval_assigning(self.shell, &text) {
             Ok((_, assigned)) => {
                 for (name, _) in assigned {
-                    self.assign(&name, Kind::Text, None, at, ctx, false);
+                    let name = name.split('[').next().unwrap_or(&name);
+                    self.assign(name, Kind::Text, None, at, ctx, false);
                 }
             }
             // Variables have no value here, so they divide by zero.
@@ -1690,12 +1751,18 @@ impl<'a> Walker<'a> {
         set.extend(self.exported.iter().map(String::as_str));
         let mut found = Vec::new();
         let mut seen = HashSet::new();
+        // A function may set through a reference what it is given the name of.
+        let refers = ["local", "declare", "typeset"]
+            .iter()
+            .any(|c| self.text.contains(&format!("{c} -n ")));
+        let given = |n: &str| refers && self.calls.iter().any(|c| c.next.as_deref() == Some(n));
         for r in &self.reads {
             let n = r.name.as_str();
             let special = matches!(n, "PWD" | "REPLY" | "MODULE_DIR" | "MODULE_NAME");
             if special
                 || set.contains(n)
                 || self.guarded.contains(n)
+                || given(n)
                 || std::env::var_os(n).is_some()
                 || !seen.insert(n)
             {
@@ -1884,9 +1951,31 @@ fn literal(w: &Word) -> Option<String> {
     Some(out)
 }
 
+/// Arithmetic with `m[key]` cut down to `m`.
+fn without_keys(text: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0usize;
+    for c in text.chars() {
+        match c {
+            '[' => depth += 1,
+            ']' => depth = depth.saturating_sub(1),
+            c if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
 /// Is this always exactly one word? Not if it may be a list or a pattern.
 fn is_one_word(w: &Word) -> bool {
-    let is_args = |p: &WordPart| matches!(p, WordPart::Var(n) if n == "@");
+    let is_args = |p: &WordPart| match p {
+        WordPart::Var(n) => n == "@",
+        WordPart::Param { op, .. } => matches!(
+            op,
+            ParamOp::All { star: false, .. } | ParamOp::Keys { star: false }
+        ),
+        _ => false,
+    };
     w.parts.iter().all(|p| match p {
         WordPart::Literal(s) => !s.contains(['*', '?', '[']) || w.parts.len() == 1 && s == "[",
         WordPart::SingleQuoted(_)
@@ -1895,7 +1984,7 @@ fn is_one_word(w: &Word) -> bool {
         | WordPart::Arith(_) => true,
         WordPart::DoubleQuoted(inner) => !inner.iter().any(is_args),
         WordPart::Var(n) => !is_valid_ident(n) && !is_args(p),
-        WordPart::Param { .. } | WordPart::List(_) => false,
+        WordPart::Param { .. } | WordPart::List(_) | WordPart::Pairs(_) => false,
     })
 }
 
@@ -1911,7 +2000,7 @@ fn flat_parts(w: &Word) -> Vec<&WordPart> {
 
 fn value_kind(w: &Word) -> Kind {
     match w.parts.as_slice() {
-        [WordPart::List(_)] => Kind::List,
+        [WordPart::List(_) | WordPart::Pairs(_)] => Kind::List,
         [WordPart::Var(n)] if n != "@" => Kind::Unknown,
         [WordPart::Param { .. }] => Kind::Unknown,
         _ => Kind::Text,
@@ -2009,9 +2098,7 @@ fn foreign_word(c: &Call) -> Option<(String, String)> {
 fn expansion_hint(at: &str) -> &'static str {
     let inner = at.strip_prefix("${").unwrap_or(at);
     let inner = &inner[..inner.find('}').unwrap_or(inner.len())];
-    if inner.contains("[@]") || inner.contains("[*]") {
-        "$x stands for all items of a list, and ${#x} is their number"
-    } else if inner.starts_with('!') {
+    if inner.starts_with('!') {
         "a variable cannot be looked up by a computed name"
     } else if inner.contains('-') || inner.contains('+') || inner.contains('=') {
         "write ${x:-default} with a colon"

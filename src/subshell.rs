@@ -37,6 +37,8 @@ pub fn isolated<T>(shell: &mut Shell, f: impl FnOnce(&mut Shell) -> T) -> T {
 struct Saved {
     vars: HashMap<String, String>,
     lists: HashMap<String, Vec<String>>,
+    keys: HashMap<String, Vec<String>>,
+    refs: HashMap<String, String>,
     environment: Vec<(OsString, OsString)>,
     aliases: HashMap<String, String>,
     functions: HashMap<String, crate::shell::FunctionDef>,
@@ -65,6 +67,8 @@ impl Saved {
         Saved {
             vars: shell.vars.clone(),
             lists: shell.lists.clone(),
+            keys: shell.keys.clone(),
+            refs: shell.refs.clone(),
             environment: env::vars_os().collect(),
             aliases: shell.aliases.clone(),
             functions: shell.functions.clone(),
@@ -98,6 +102,8 @@ impl Saved {
     fn restore(self, shell: &mut Shell) {
         shell.vars = self.vars;
         shell.lists = self.lists;
+        shell.keys = self.keys;
+        shell.refs = self.refs;
         restore_environment(self.environment);
         shell.aliases = self.aliases;
         shell.functions = self.functions;

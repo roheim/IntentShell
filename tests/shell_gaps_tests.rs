@@ -215,7 +215,7 @@ fn set_e_and_try_see_a_failed_subshell() {
 
 #[test]
 fn stray_parentheses_are_errors() {
-    for script in ["echo a )", "x=(a b)", "echo ((i))", "( )", "(echo a"] {
+    for script in ["echo a )", "x= (a b)", "echo ((i))", "( )", "(echo a"] {
         assert_eq!(run(script).2, 2, "{script}");
     }
 }
@@ -921,9 +921,9 @@ fn declare_gives_variables_attributes() {
         typeset x=1; echo $x";
     assert_eq!(
         stdout(script),
-        "10 ABC abc\ndeclare -a l=['a' 'b c']\ndeclare -i n='10'\ndeclare -r fixed='1'\nyes,\nagain\n1\n"
+        "10 ABC abc\ndeclare -a l=('a' 'b c')\ndeclare -i n='10'\ndeclare -r fixed='1'\nyes,\nagain\n1\n"
     );
-    assert_eq!(run("declare -A map").2, 2);
+    assert_eq!(run("declare -Z map").2, 2);
     assert_eq!(run("declare -p nothing-here").2, 1);
 }
 

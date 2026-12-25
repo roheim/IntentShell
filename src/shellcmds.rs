@@ -72,6 +72,10 @@ pub fn local(shell: &mut Shell, args: &[String]) -> i32 {
         errln!("intentshell: local: can only be used in a function");
         return 1;
     }
+    // `local -A m`, `local -n r=name`: as `declare` does it.
+    if args.first().is_some_and(|a| a.starts_with(['-', '+'])) {
+        return crate::morecmds::declare(shell, args);
+    }
     for a in args {
         let assignment = a.split_once('=').map(|(k, v)| shell.appending(k, v));
         match assignment.as_ref().map(|(k, v)| (*k, v.as_str())) {
@@ -82,6 +86,8 @@ pub fn local(shell: &mut Shell, args: &[String]) -> i32 {
                 // Unset inside the function, whatever it was outside.
                 shell.vars.remove(a);
                 shell.lists.remove(a);
+                shell.keys.remove(a);
+                shell.refs.remove(a);
             }
             _ => {
                 errln!("intentshell: local: '{a}' is not a name");
@@ -105,7 +111,9 @@ pub fn readonly(shell: &mut Shell, args: &[String]) -> i32 {
         }
         return 0;
     }
-    for a in args {
+    // `readonly -a NAME` and `-A`: what it holds says that already.
+    let options = args.iter().take_while(|a| a.starts_with('-')).count();
+    for a in &args[options..] {
         let assignment = a.split_once('=').map(|(k, v)| shell.appending(k, v));
         let (name, value) = match assignment.as_ref() {
             Some((name, value)) => (*name, Some(value.as_str())),

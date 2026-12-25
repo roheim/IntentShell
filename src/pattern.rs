@@ -135,6 +135,33 @@ impl Pattern {
         t[cut..].iter().rev().collect()
     }
 
+    /// `${text/#pattern/with}`, or `${text/%pattern/with}` with `at_end`.
+    pub fn replace_at(&self, text: &str, with: &str, at_end: bool) -> String {
+        let mut t: Vec<char> = text.chars().collect();
+        let found = if at_end {
+            t.reverse();
+            let rev = Pattern {
+                toks: self.toks.iter().rev().cloned().collect(),
+            };
+            let found = rev.prefix(&t, true).map(|n| t.len() - n);
+            t.reverse();
+            found.map(|at| (at, t.len()))
+        } else {
+            self.prefix(&t, true).map(|n| (0, n))
+        };
+        match found {
+            Some((from, to)) => {
+                let (before, after) = (t[..from].iter(), t[to..].iter());
+                before
+                    .copied()
+                    .chain(with.chars())
+                    .chain(after.copied())
+                    .collect()
+            }
+            None => text.to_string(),
+        }
+    }
+
     /// Replace the first or all of the longest matches.
     pub fn replace(&self, text: &str, with: &str, all: bool) -> String {
         let t: Vec<char> = text.chars().collect();

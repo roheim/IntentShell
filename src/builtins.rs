@@ -315,12 +315,25 @@ fn cmd_echo(args: &[String]) -> i32 {
 
 /// `unset [-v|-f] NAME...`: a variable, or with `-f` a function. Without
 /// either, the function goes when there is no such variable.
+/// `list[index]` with the index worked out, or `None` for a plain name.
+fn settled_item(shell: &mut Shell, name: &str) -> Option<String> {
+    let (list, index) = name.strip_suffix(']')?.split_once('[')?;
+    crate::parser::is_valid_ident(list)
+        .then(|| crate::expand::item_name(shell, list, index.trim_matches('"')))
+}
+
 fn cmd_unset(shell: &mut Shell, args: &[String]) -> i32 {
     let (option, names) = match args.first().map(String::as_str) {
         Some(o @ ("-f" | "-v")) => (Some(o), &args[1..]),
         _ => (None, args),
     };
     for name in names {
+        let settled = settled_item(shell, name);
+        let name = settled.as_ref().unwrap_or(name);
+        if name.ends_with(']') {
+            shell.unset_var(name);
+            continue;
+        }
         let is_var = shell.get_var(name).is_some() || shell.get_list(name).is_some();
         if option == Some("-f") || (option.is_none() && !is_var) {
             shell.functions.remove(name);

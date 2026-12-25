@@ -1212,23 +1212,37 @@ fn split_patterns(words: &[Word]) -> Vec<Word> {
     out
 }
 
+/// `NAME=value`, `NAME+=value` or `NAME[KEY]=value` in its name (with the
+/// key and the `+`) and its value.
 pub(crate) fn try_split_assignment(word: &Word) -> Option<(String, Word)> {
-    let first = word.parts.first()?;
-    if let WordPart::Literal(s) = first {
-        let eq_pos = s.find('=')?;
-        let name = &s[..eq_pos];
-        if !is_valid_ident(name.strip_suffix('+').unwrap_or(name)) {
-            return None;
+    let WordPart::Literal(s) = word.parts.first()? else {
+        return None;
+    };
+    let list = s.find(['=', '[']).filter(|at| s[*at..].starts_with('['));
+    let eq_pos = match list {
+        Some(open) => {
+            let chars: Vec<char> = s.chars().collect();
+            let end = crate::lexer::subscript_end(&chars, open)?;
+            let key: usize = chars[..=end].iter().map(|c| c.len_utf8()).sum();
+            let equals = key + usize::from(s[key..].starts_with('+'));
+            if !s[equals..].starts_with('=') {
+                return None;
+            }
+            equals
         }
-        let mut new_parts = Vec::new();
-        let after = &s[eq_pos + 1..];
-        if !after.is_empty() {
-            new_parts.push(WordPart::Literal(after.to_string()));
-        }
-        new_parts.extend(word.parts[1..].iter().cloned());
-        return Some((name.to_string(), Word { parts: new_parts }));
+        None => s.find('=')?,
+    };
+    let name = &s[..eq_pos];
+    if !is_valid_ident(name[..list.unwrap_or(eq_pos)].trim_end_matches('+')) || name.ends_with("++")
+    {
+        return None;
     }
-    None
+    let mut parts = Vec::new();
+    if eq_pos + 1 < s.len() {
+        parts.push(WordPart::Literal(s[eq_pos + 1..].to_string()));
+    }
+    parts.extend(word.parts[1..].iter().cloned());
+    Some((name.to_string(), Word { parts }))
 }
 
 pub fn is_valid_ident(s: &str) -> bool {

@@ -99,6 +99,11 @@ pub fn expand_value(shell: &mut Shell, word: &Word) -> Value {
             }
             Value::List(out)
         }
+        [WordPart::Pairs(items)] => {
+            // Without their keys; `assign_pairs` is for those.
+            let texts = items.iter().map(|(_, v)| expand_word_single(shell, v));
+            Value::List(texts.collect())
+        }
         [WordPart::Var(name)] if name != "@" => match shell.get_list(name) {
             Some(items) => Value::List(items.to_vec()),
             None => Value::Text(expand_word_single(shell, word)),
@@ -171,7 +176,25 @@ fn expand_fields(shell: &mut Shell, parts: &[WordPart]) -> Vec<Field> {
             }
             WordPart::DoubleQuoted(inner) => {
                 // `"$@"` and `"${@:2}"` keep one word for each argument.
-                let is_args = |p: &WordPart| matches!(p, WordPart::Var(n) | WordPart::Param { name: n, op: ParamOp::Substring { .. }, .. } if n == "@");
+                let is_args = |p: &WordPart| match p {
+                    WordPart::Var(n) => n == "@",
+                    WordPart::Param { name, op, .. } => match op {
+                        ParamOp::Substring { .. } => name == "@",
+                        ParamOp::All { star, .. } | ParamOp::Keys { star } => !star,
+                        _ => false,
+                    },
+                    _ => false,
+                };
+                // `"${a[*]}"` is joined with the first character of `IFS`.
+                let is_joined = |p: &WordPart| {
+                    matches!(
+                        p,
+                        WordPart::Param {
+                            op: ParamOp::All { star: true, .. } | ParamOp::Keys { star: true },
+                            ..
+                        }
+                    )
+                };
                 if inner.is_empty() {
                     f.push("");
                 }
@@ -181,6 +204,12 @@ fn expand_fields(shell: &mut Shell, parts: &[WordPart]) -> Vec<Field> {
                             WordPart::Var(_) => f.push_items(&shell.positional_args.clone()),
                             _ => f.push_value(expand_part(shell, p)),
                         }
+                    } else if is_joined(p) {
+                        let text = match expand_part(shell, p) {
+                            Value::List(items) => items.join(&shell.separator()),
+                            Value::Text(s) => s,
+                        };
+                        f.push(&text);
                     } else {
                         let s = expand_part(shell, p).into_text();
                         f.push(&s);
@@ -213,7 +242,7 @@ fn expand_part(shell: &mut Shell, part: &WordPart) -> Value {
             None => Value::Text(value_of(shell, name)),
         },
         WordPart::Param { name, op, .. } => expand_param(shell, name, op),
-        WordPart::List(_) => expand_value(
+        WordPart::List(_) | WordPart::Pairs(_) => expand_value(
             shell,
             &Word {
                 parts: vec![part.clone()],
@@ -270,7 +299,7 @@ fn command_output(shell: &mut Shell, cmd: &str) -> String {
 /// Plain names are looked up by the evaluator; `${...}` with an operator and
 /// `$(...)` are expanded first.
 /// [`expand_arith`] where only a whole number makes sense.
-fn expand_int(shell: &mut Shell, expr: &str) -> i64 {
+pub(crate) fn expand_int(shell: &mut Shell, expr: &str) -> i64 {
     expand_arith(shell, expr).int().unwrap_or_else(|e| {
         errln!("intentshell: arithmetic: {e}");
         shell.expand_failed = true;
@@ -337,11 +366,61 @@ fn expand_param(shell: &mut Shell, name: &str, op: &ParamOp) -> Value {
             };
         }
     }
+    match op {
+        ParamOp::Count => {
+            let count = match shell.get_list(name) {
+                Some(items) => items.len(),
+                None => usize::from(shell.get_var(name).is_some()),
+            };
+            return Value::Text(count.to_string());
+        }
+        ParamOp::Keys { .. } => return Value::List(shell.list_keys(name)),
+        ParamOp::All { op, .. } => {
+            let items = match shell.get_list(name) {
+                Some(items) => items.to_vec(),
+                None => shell.get_var(name).into_iter().collect(),
+            };
+            let items = Value::List(items);
+            return match op {
+                Some(op) => apply(shell, name, items, op),
+                None => items,
+            };
+        }
+        ParamOp::Index(index) => {
+            let item = item_name(shell, name, index);
+            return Value::Text(shell.get_var(&item).unwrap_or_default());
+        }
+        ParamOp::Item { index, op } => {
+            let item = item_name(shell, name, index);
+            let value = shell.get_var(&item).unwrap_or_default();
+            return apply(shell, &item, Value::Text(value), op);
+        }
+        _ => {}
+    }
     let base = match shell.get_list(name) {
         Some(items) => Value::List(items.to_vec()),
         None if may_be_unset => Value::Text(shell.get_var(name).unwrap_or_default()),
         None => Value::Text(value_of(shell, name)),
     };
+    apply(shell, name, base, op)
+}
+
+/// `name[index]` with the index worked out: the text of a key for a list with
+/// names, else a number.
+pub(crate) fn item_name(shell: &mut Shell, name: &str, index: &str) -> String {
+    if !shell.is_map(name) {
+        return format!("{name}[{}]", expand_int(shell, index));
+    }
+    let chars: Vec<char> = index.chars().collect();
+    let key = match crate::lexer::lex_key(&chars) {
+        Ok(word) => expand_word_single(shell, &word),
+        Err(_) => index.to_string(),
+    };
+    format!("{name}[{key}]")
+}
+
+/// Work the operator `op` of `${name...}` out for the value `base`.
+fn apply(shell: &mut Shell, name: &str, base: Value, op: &ParamOp) -> Value {
     let empty = match &base {
         Value::Text(s) => s.is_empty(),
         Value::List(items) => items.is_empty(),
@@ -354,7 +433,7 @@ fn expand_param(shell: &mut Shell, name: &str, op: &ParamOp) -> Value {
         ParamOp::Default(w) if empty => Value::Text(expand_word_single(shell, w)),
         ParamOp::Assign(w) if empty => {
             let v = expand_word_single(shell, w);
-            if crate::parser::is_valid_ident(name) {
+            if crate::parser::is_valid_ident(name) || crate::shell::split_item(name).is_some() {
                 shell.set_var(name, &v);
             }
             Value::Text(v)
@@ -423,19 +502,12 @@ fn expand_param(shell: &mut Shell, name: &str, op: &ParamOp) -> Value {
             }
             .to_string(),
         ),
-        ParamOp::Index(expr) => {
-            let items = match base {
-                Value::Text(s) if s.is_empty() => Vec::new(),
-                Value::Text(s) => vec![s],
-                Value::List(items) => items,
-            };
-            let mut i = expand_int(shell, expr);
-            if i < 0 {
-                i += items.len() as i64;
-            }
-            let item = usize::try_from(i).ok().and_then(|i| items.get(i));
-            Value::Text(item.cloned().unwrap_or_default())
-        }
+        // These come with a name and are dealt with before.
+        ParamOp::Index(_)
+        | ParamOp::Item { .. }
+        | ParamOp::All { .. }
+        | ParamOp::Count
+        | ParamOp::Keys { .. } => base,
         ParamOp::TrimStart { pattern, longest } => {
             let pat = Pattern::new(&expand_pattern(shell, pattern));
             map(&|s| pat.trim_start(s, *longest))
@@ -444,10 +516,18 @@ fn expand_param(shell: &mut Shell, name: &str, op: &ParamOp) -> Value {
             let pat = Pattern::new(&expand_pattern(shell, pattern));
             map(&|s| pat.trim_end(s, *longest))
         }
-        ParamOp::Replace { pattern, with, all } => {
+        ParamOp::Replace {
+            pattern,
+            with,
+            all,
+            anchor,
+        } => {
             let pat = Pattern::new(&expand_pattern(shell, pattern));
             let with = expand_word_single(shell, with);
-            map(&|s| pat.replace(s, &with, *all))
+            map(&|s| match anchor {
+                Some(c) => pat.replace_at(s, &with, *c == '%'),
+                None => pat.replace(s, &with, *all),
+            })
         }
     }
 }

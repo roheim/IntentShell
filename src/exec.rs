@@ -12,8 +12,8 @@ use crate::ast::{
 };
 use crate::builtins::{is_builtin, run_builtin};
 use crate::expand::{
-    expand_arith, expand_pattern, expand_regex, expand_value, expand_word_single, expand_words,
-    Value,
+    expand_arith, expand_int, expand_pattern, expand_regex, expand_value, expand_word_single,
+    expand_words, Value,
 };
 use crate::intent::{handle_intent_interactive, looks_like_natural_language};
 use crate::ioctx::{self, Dest, ErrSink, Extra, Handover, Scope, Sink, Source, Stream};
@@ -647,6 +647,144 @@ fn expand_assignments(shell: &mut Shell, cmd: &SimpleCommand) -> Vec<(String, St
         .collect()
 }
 
+/// `declare -A m=([a]=1)`, `local a=(x y)` and the like: declare the names, then
+/// give them their lists. `None` if the command has no such argument.
+fn declare_lists(shell: &mut Shell, cmd: &SimpleCommand) -> Option<i32> {
+    let list_of = |w: &Word| match w.parts.as_slice() {
+        [WordPart::Literal(_), WordPart::List(_) | WordPart::Pairs(_)] => {
+            crate::parser::try_split_assignment(w)
+        }
+        _ => None,
+    };
+    let mut lists = Vec::new();
+    let mut plain = cmd.clone();
+    for w in &mut plain.words {
+        if let Some((target, value)) = list_of(w) {
+            *w = Word::plain(target.trim_end_matches('+'));
+            lists.push((target, value));
+        }
+    }
+    if lists.is_empty() {
+        return None;
+    }
+    let name = plain.words.first().and_then(Word::as_literal);
+    // Nothing can be assigned any more once a name is readonly.
+    let options = plain.words.iter().skip(1).filter_map(Word::as_literal);
+    let readonly = name.as_deref() == Some("readonly")
+        || options
+            .take_while(|o| o.starts_with('-'))
+            .any(|o| o.contains('r'));
+    let give = |shell: &mut Shell| {
+        for (target, value) in &lists {
+            let items = match value.parts.as_slice() {
+                [WordPart::Pairs(_)] => Value::List(Vec::new()),
+                _ => expand_value(shell, value),
+            };
+            if !shell.expand_failed {
+                assign(shell, target, value, items);
+            }
+        }
+        i32::from(expansion_failed(shell))
+    };
+    if readonly {
+        for word in plain.words.iter().skip(1).filter_map(Word::as_literal) {
+            if word.starts_with('-') && word.contains('A') {
+                for (target, _) in &lists {
+                    shell.make_map(target.trim_end_matches('+'));
+                }
+            }
+        }
+        let status = give(shell);
+        return Some(if status == 0 {
+            exec_simple(shell, &plain)
+        } else {
+            status
+        });
+    }
+    // Set outside this function, it stays what it is there.
+    let status = exec_simple(shell, &plain);
+    Some(if status == 0 { give(shell) } else { status })
+}
+
+/// Do the assignment `target=word`, where the word has the value `value`. The
+/// target may be an item (`a[1]`) and may end in a `+`.
+fn assign(shell: &mut Shell, target: &str, word: &Word, value: Value) {
+    let (name, appends) = match target.strip_suffix('+') {
+        Some(name) => (name, true),
+        None => (target, false),
+    };
+    if let Some((list, index)) = name.strip_suffix(']').and_then(|n| n.split_once('[')) {
+        let item = crate::expand::item_name(shell, list, index);
+        if shell.expand_failed {
+            return;
+        }
+        let mut text = value.into_text();
+        if appends {
+            text.insert_str(0, &shell.get_var(&item).unwrap_or_default());
+        }
+        shell.set_var(&item, &text);
+        return;
+    }
+    if let [WordPart::Pairs(items)] = word.parts.as_slice() {
+        assign_pairs(shell, name, items, appends);
+        return;
+    }
+    // `m=()` empties a list with names, which stays one.
+    if shell.is_map(name) && !matches!(&value, Value::List(items) if items.is_empty()) {
+        errln!("intentshell: {name}: write the keys: {name}=([key]=value)");
+        shell.expand_failed = true;
+        return;
+    }
+    let value = if appends {
+        appended(shell, name, value)
+    } else {
+        value
+    };
+    let is_map = shell.is_map(name);
+    match value {
+        Value::Text(s) => shell.set_var(name, &s),
+        Value::List(items) => shell.set_list(name, items),
+    }
+    if is_map {
+        shell.make_map(name);
+    }
+}
+
+/// `name=([key]=value ...)`. An item without a key comes after the one before.
+fn assign_pairs(shell: &mut Shell, name: &str, items: &[(Option<Word>, Word)], appends: bool) {
+    let is_map = shell.is_map(name);
+    let mut next = 0i64;
+    if appends {
+        next = shell.list_keys(name).len() as i64;
+    } else {
+        shell.set_list(name, Vec::new());
+        if is_map {
+            shell.make_map(name);
+        }
+    }
+    for (key, value) in items {
+        let value = expand_word_single(shell, value);
+        let key = match key {
+            Some(key) if is_map => expand_word_single(shell, key),
+            Some(key) => {
+                next = expand_int(shell, &key.raw_approx());
+                next.to_string()
+            }
+            None if is_map => {
+                errln!("intentshell: {name}: write the key of '{value}': [key]={value}");
+                shell.expand_failed = true;
+                return;
+            }
+            None => next.to_string(),
+        };
+        if shell.expand_failed {
+            return;
+        }
+        next += 1;
+        shell.set_var(&format!("{name}[{key}]"), &value);
+    }
+}
+
 /// `name+=value`: text is added to the end of text, items to a list.
 fn appended(shell: &Shell, name: &str, value: Value) -> Value {
     let old = match shell.get_list(name) {
@@ -686,6 +824,9 @@ fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
     }
     shell.subst_status = None;
     shell.expand_failed = false;
+    if let Some(status) = declare_lists(shell, cmd) {
+        return status;
+    }
     let args = expand_words(shell, &cmd.words);
     if expansion_failed(shell) {
         return 1;
@@ -695,21 +836,17 @@ fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
     // that of the last `$(...)`.
     if args.is_empty() {
         for (k, v) in &cmd.assignments {
-            let value = expand_value(shell, v);
+            let value = match v.parts.as_slice() {
+                [WordPart::Pairs(_)] => Value::Text(v.raw_approx()),
+                _ => expand_value(shell, v),
+            };
             if expansion_failed(shell) {
                 return 1;
             }
             if shell.xtrace {
                 trace(&[format!("{k}={}", quote_if_needed(&shown(&value)))]);
             }
-            let (k, value) = match k.strip_suffix('+') {
-                Some(name) => (name, appended(shell, name, value)),
-                None => (k.as_str(), value),
-            };
-            match value {
-                Value::Text(s) => shell.set_var(k, &s),
-                Value::List(items) => shell.set_list(k, items),
-            }
+            assign(shell, k, v, value);
         }
         let redirs = expand_redirects(shell, &cmd.redirects);
         let status = shell.subst_status.take().unwrap_or(0);
@@ -1148,6 +1285,9 @@ fn call_function(
     let saved_getopts = shell.getopts;
     let saved_vars = shell.vars.clone();
     let saved_lists = shell.lists.clone();
+    let saved_keys = shell.keys.clone();
+    let saved_refs = shell.refs.clone();
+    let saved_through = std::mem::take(&mut shell.through_refs);
     let saved_attributes = shell.attributes.clone();
     let params = fdef
         .params
@@ -1156,6 +1296,8 @@ fn call_function(
         .map(|(i, p)| (p.clone(), args.get(i).cloned().unwrap_or_default()));
     for (k, v) in params.chain(assigns.iter().cloned()) {
         shell.lists.remove(&k);
+        shell.keys.remove(&k);
+        shell.refs.remove(&k);
         shell.vars.insert(k, v);
     }
     shell.function_depth += 1;
@@ -1170,11 +1312,24 @@ fn call_function(
     let vars = std::mem::replace(&mut shell.vars, saved_vars);
     let lists = std::mem::replace(&mut shell.lists, saved_lists);
     let attributes = std::mem::replace(&mut shell.attributes, saved_attributes);
-    // What `declare -g` named stays as the function left it.
-    for name in &shell.globals {
+    let keys = std::mem::replace(&mut shell.keys, saved_keys);
+    shell.refs = saved_refs;
+    // What `declare -g` named stays as the function left it, and so does what
+    // it set through a reference.
+    let through = std::mem::replace(&mut shell.through_refs, saved_through);
+    for name in shell.globals.iter().chain(&through) {
         carry(name, &vars, &mut shell.vars);
         carry(name, &lists, &mut shell.lists);
+        carry(name, &keys, &mut shell.keys);
         carry(name, &attributes, &mut shell.attributes);
+    }
+    // The caller may have it from its own caller in the same way.
+    if shell.function_depth > 0 {
+        let own: Vec<String> = through
+            .into_iter()
+            .filter(|t| shell.refs.values().any(|r| r == t))
+            .collect();
+        shell.through_refs.extend(own);
     }
     if shell.function_depth == 0 {
         shell.globals.clear();

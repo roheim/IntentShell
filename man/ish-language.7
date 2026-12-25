@@ -254,6 +254,11 @@ The value with the first match, or every match, replaced.
 Without
 .BI / text
 the match is removed.
+A
+.B #
+or
+.B %
+after the first slash allows only a match at the start or the end.
 .TP
 .BI ${ NAME :\- text }
 The value, or
@@ -350,6 +355,35 @@ Inside the brackets, patterns become file names,
 adds the items of another list, and
 .BI $( command )
 adds one item for each line of output.
+.PP
+The way
+.BR bash (1)
+writes them works too:
+.BR "a=(x y)" ,
+.BR a[1]=z ,
+.BR "a+=(w)" ,
+.B \(dq${a[@]}\(dq
+(one word for each item),
+.B \(dq${a[*]}\(dq
+(one word),
+.B ${#a[@]}
+and
+.B ${!a[@]}
+(the keys).
+.B "unset \(aqa[0]\(aq"
+removes an item and the ones after it move up.
+.PP
+.B "declare \-A m=([key]=value)"
+makes a list with names as keys, used as
+.B ${m[key]}
+and
+.BR m[key]=value .
+.B "declare \-n r=name"
+makes
+.B r
+stand for the variable
+.BR name ;
+in a function, what is set through it stays set for the caller.
 .PP
 Only a value that both starts with
 .B [
@@ -975,14 +1009,8 @@ and
 .B read
 keeps backslashes.
 .IP \(bu 3
-Arrays are written as lists:
-.B a=[x y]
-and
 .B $a
-instead of
-.B a=(x y)
-and
-.BR \(dq${a[@]}\(dq .
+is all items of an array, not the first.
 .IP \(bu 3
 Function variables are always local to the call.
 .PP

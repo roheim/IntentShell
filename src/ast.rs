@@ -266,6 +266,7 @@ impl Word {
         let mut out = String::new();
         for p in &self.parts {
             match p {
+                WordPart::Pairs(_) => out.push_str(&p.raw_approx()),
                 WordPart::Literal(s) => out.push_str(s),
                 WordPart::SingleQuoted(s) => {
                     out.push('\'');
@@ -324,6 +325,9 @@ pub enum WordPart {
     Arith(String),
     /// `[a b c]` as the value of an assignment.
     List(Vec<Word>),
+    /// `([key]=a b)` as the value of an assignment: items, some with their
+    /// place.
+    Pairs(Vec<(Option<Word>, Word)>),
 }
 
 /// What `${name...}` does with the variable.
@@ -339,6 +343,18 @@ pub enum ParamOp {
     Length,
     /// `${name[expr]}`
     Index(String),
+    /// `${name[expr]...}` with one of the other operators.
+    Item { index: String, op: Box<ParamOp> },
+    /// `${name[@]}`, and `${name[*]}` with `star`: all items, which inside
+    /// double quotes are one word each, or with `star` one word.
+    All {
+        star: bool,
+        op: Option<Box<ParamOp>>,
+    },
+    /// `${#name[@]}`
+    Count,
+    /// `${!name[@]}`
+    Keys { star: bool },
     /// `${x:?message}`: the variable must not be empty.
     Required(Word),
     /// `${x:offset}`, `${x:offset:length}`
@@ -361,8 +377,10 @@ pub enum ParamOp {
     TrimStart { pattern: Word, longest: bool },
     /// `${name%pat}`, `${name%%pat}`
     TrimEnd { pattern: Word, longest: bool },
-    /// `${name/pat/with}`, `${name//pat/with}`
+    /// `${name/pat/with}`, `${name//pat/with}`, and with an `anchor` of `#` or
+    /// `%` only at the start or the end.
     Replace {
+        anchor: Option<char>,
         pattern: Word,
         with: Word,
         all: bool,
@@ -392,6 +410,16 @@ impl WordPart {
                     .collect::<Vec<_>>()
                     .join(" ")
             ),
+            WordPart::Pairs(items) => {
+                let items: Vec<String> = items
+                    .iter()
+                    .map(|(key, value)| match key {
+                        Some(key) => format!("[{}]={}", key.raw_approx(), value.raw_approx()),
+                        None => value.raw_approx(),
+                    })
+                    .collect();
+                format!("({})", items.join(" "))
+            }
             WordPart::CmdSubst(cmd) => format!("$({cmd})"),
             WordPart::ProcSubst { reads, command } => {
                 format!("{}({command})", if *reads { '>' } else { '<' })

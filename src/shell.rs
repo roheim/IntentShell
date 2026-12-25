@@ -97,6 +97,13 @@ pub struct Shell {
     /// Items of the variables that hold a list. `vars` has the same names with
     /// the items joined by spaces.
     pub lists: HashMap<String, Vec<String>>,
+    /// The keys of the lists made with `declare -A`, in the order of the items.
+    pub keys: HashMap<String, Vec<String>>,
+    /// `declare -n`: names that stand for another variable.
+    pub refs: HashMap<String, String>,
+    /// Variables that this function set through a reference, which its caller
+    /// gets.
+    pub through_refs: HashSet<String>,
     pub aliases: HashMap<String, String>,
     /// Aliases being run now. Their names mean the command itself, so
     /// `alias ls='ls -l'` works and a circle of aliases ends.
@@ -215,6 +222,12 @@ pub struct Shell {
     pub event_sink: Option<std::path::PathBuf>,
 }
 
+/// `list[key]` in its two parts. The key is settled: a name, or a number.
+pub fn split_item(name: &str) -> Option<(&str, &str)> {
+    let (list, key) = name.strip_suffix(']')?.split_once('[')?;
+    crate::parser::is_valid_ident(list).then_some((list, key))
+}
+
 impl Shell {
     pub fn new(interactive: bool) -> Self {
         let intentshell_home = env::var_os("INTENTSHELL_HOME")
@@ -233,6 +246,9 @@ impl Shell {
         let mut shell = Self {
             vars: HashMap::new(),
             lists: HashMap::new(),
+            keys: HashMap::new(),
+            refs: HashMap::new(),
+            through_refs: HashSet::new(),
             aliases: HashMap::new(),
             active_aliases: Vec::new(),
             in_startup: false,
@@ -351,17 +367,15 @@ impl Shell {
             "#" => Some(self.positional_args.len().to_string()),
             "@" => Some(self.positional_args.join(" ")),
             // `"$*"` joins with the first character of a set `IFS`.
-            "*" => {
-                let with = match self.vars.get("IFS") {
-                    Some(ifs) => ifs.chars().take(1).collect(),
-                    None => " ".to_string(),
-                };
-                Some(self.positional_args.join(&with))
-            }
+            "*" => Some(self.positional_args.join(&self.separator())),
             "0" => Some(self.script_name.clone()),
             "!" => self.last_background.map(|pid| pid.to_string()),
             "PWD" => Some(self.cwd().to_string_lossy().to_string()),
             _ => {
+                if let Some((list, key)) = split_item(name) {
+                    return self.get_item(list, key);
+                }
+                let name = self.resolve(name);
                 if let Ok(idx) = name.parse::<usize>() {
                     if idx >= 1 {
                         return self.positional_args.get(idx - 1).cloned();
@@ -411,11 +425,125 @@ impl Shell {
     }
 
     /// The items of a list variable, or of `$@`.
+    /// What `"$*"` puts between the arguments.
+    pub fn separator(&self) -> String {
+        match self.vars.get("IFS") {
+            Some(ifs) => ifs.chars().take(1).collect(),
+            None => " ".to_string(),
+        }
+    }
+
     pub fn get_list(&self, name: &str) -> Option<&[String]> {
         if name == "@" {
             return Some(&self.positional_args);
         }
-        self.lists.get(name).map(Vec::as_slice)
+        self.lists.get(self.resolve(name)).map(Vec::as_slice)
+    }
+
+    /// The variable that `name` stands for: itself unless `declare -n` said
+    /// otherwise.
+    pub fn resolve<'a>(&'a self, name: &'a str) -> &'a str {
+        let mut name = name;
+        // A circle of references ends somewhere in it.
+        for _ in 0..8 {
+            match self.refs.get(name) {
+                Some(other) => name = other,
+                None => break,
+            }
+        }
+        name
+    }
+
+    /// [`Shell::resolve`] for a variable about to change.
+    fn target(&mut self, name: &str) -> String {
+        let target = self.resolve(name).to_string();
+        if target != name && self.function_depth > 0 {
+            self.through_refs.insert(target.clone());
+        }
+        target
+    }
+
+    pub fn is_map(&self, name: &str) -> bool {
+        self.keys.contains_key(self.resolve(name))
+    }
+
+    /// The keys of a list: names for one of `declare -A`, else 0, 1, 2, ...
+    pub fn list_keys(&self, name: &str) -> Vec<String> {
+        match (self.keys.get(self.resolve(name)), self.get_list(name)) {
+            (Some(keys), _) => keys.clone(),
+            (None, Some(items)) => (0..items.len()).map(|i| i.to_string()).collect(),
+            (None, None) => self.get_var(name).map(|_| "0".into()).into_iter().collect(),
+        }
+    }
+
+    /// Where the item `key` is, which is a name or a number.
+    fn place(&self, name: &str, key: &str) -> Option<usize> {
+        if let Some(keys) = self.keys.get(self.resolve(name)) {
+            return keys.iter().position(|k| k == key);
+        }
+        let len = match self.get_list(name) {
+            Some(items) => items.len(),
+            None => usize::from(self.get_var(name).is_some()),
+        };
+        let at: i64 = key.trim().parse().ok()?;
+        let at = if at < 0 { at + len as i64 } else { at };
+        usize::try_from(at).ok()
+    }
+
+    fn get_item(&self, name: &str, key: &str) -> Option<String> {
+        let at = self.place(name, key)?;
+        match self.get_list(name) {
+            Some(items) => items.get(at).cloned(),
+            None => self.get_var(name).filter(|_| at == 0),
+        }
+    }
+
+    /// Set one item. A list grows as far as it has to, with empty items.
+    fn set_item(&mut self, name: &str, key: &str, value: &str) {
+        let name = self.target(name);
+        if self.is_protected(&name) {
+            return;
+        }
+        let value = self.converted(&name, value);
+        let mut items = match self.get_list(&name) {
+            Some(items) => items.to_vec(),
+            None => self.get_var(&name).into_iter().collect(),
+        };
+        let mut keys = self.keys.get(&name).cloned();
+        let at = match (self.place(&name, key), &mut keys) {
+            (Some(at), _) if at < 1 << 24 => at,
+            (None, Some(keys)) => {
+                keys.push(key.to_string());
+                items.len()
+            }
+            _ => {
+                errln!("intentshell: {name}[{key}]: there is no such place");
+                self.expand_failed = true;
+                return;
+            }
+        };
+        if items.len() <= at {
+            items.resize(at + 1, String::new());
+        }
+        items[at] = value;
+        self.store_list(&name, items, keys);
+    }
+
+    /// Give a list all its items, and its keys if it has names.
+    fn store_list(&mut self, name: &str, items: Vec<String>, keys: Option<Vec<String>>) {
+        self.store(name, items.join(" "));
+        self.lists.insert(name.to_string(), items);
+        if let Some(keys) = keys {
+            self.keys.insert(name.to_string(), keys);
+        }
+    }
+
+    /// `declare -A NAME`: a list with names as keys, empty unless it is one.
+    pub fn make_map(&mut self, name: &str) {
+        let name = self.target(name);
+        if !self.keys.contains_key(&name) && !self.is_protected(&name) {
+            self.store_list(&name, Vec::new(), Some(Vec::new()));
+        }
     }
 
     /// For `name+=value` as an argument of `export` and the like: the name
@@ -428,11 +556,11 @@ impl Shell {
     }
 
     pub fn set_list(&mut self, name: &str, items: Vec<String>) {
-        if self.is_protected(name) {
+        let name = self.target(name);
+        if self.preview.is_some() || self.is_protected(&name) {
             return;
         }
-        self.store(name, items.join(" "));
-        self.lists.insert(name.to_string(), items);
+        self.store_list(&name, items, None);
     }
 
     /// Is `name` readonly? Then say so and make the command fail, which ends
@@ -448,15 +576,24 @@ impl Shell {
     }
 
     pub fn set_var(&mut self, name: &str, value: &str) {
-        if self.preview.is_some() || self.is_protected(name) {
+        if self.preview.is_some() {
             return;
         }
-        let value = self.converted(name, value);
-        self.store(name, value);
+        if let Some((list, key)) = split_item(name) {
+            self.set_item(list, key, value);
+            return;
+        }
+        let name = self.target(name);
+        if self.is_protected(&name) {
+            return;
+        }
+        let value = self.converted(&name, value);
+        self.store(&name, value);
     }
 
     fn store(&mut self, name: &str, value: String) {
         self.lists.remove(name);
+        self.keys.remove(name);
         let export =
             self.options.allexport && crate::parser::is_valid_ident(name) && !value.contains('\0');
         if export || env::var_os(name).is_some() {
@@ -540,11 +677,30 @@ impl Shell {
     }
 
     pub fn unset_var(&mut self, name: &str) {
+        if let Some((list, key)) = split_item(name) {
+            let list = self.target(list);
+            let at = self.place(&list, key);
+            if self.is_protected(&list) {
+                return;
+            }
+            let mut items = self.get_list(&list).map(<[_]>::to_vec).unwrap_or_default();
+            if let Some(at) = at.filter(|at| *at < items.len()) {
+                items.remove(at);
+                let mut keys = self.keys.get(&list).cloned();
+                if let Some(keys) = &mut keys {
+                    keys.remove(at);
+                }
+                self.store_list(&list, items, keys);
+            }
+            return;
+        }
+        let name = &self.target(name);
         if self.is_protected(name) {
             return;
         }
         self.vars.remove(name);
         self.lists.remove(name);
+        self.keys.remove(name);
         self.attributes.remove(name);
         env::remove_var(name);
     }
