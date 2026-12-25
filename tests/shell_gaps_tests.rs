@@ -607,7 +607,11 @@ fn functions_can_be_written_as_in_sh() {
     assert_eq!(stdout("f() { echo \"$1-$#\"; }; f a b"), "a-2\n");
     assert_eq!(stdout("f ()\n{\n  return 3\n}\nf; echo $?"), "3\n");
     assert_eq!(stdout("x=1; f() ( x=2; echo $x ); f; echo $x"), "2\n1\n");
-    assert_eq!(stdout("f() { echo b; echo a; }; f | sort"), "a\nb\n");
+    // Windows has no Unix `sort`.
+    assert_eq!(
+        stdout("f() { echo b; echo a; }; f | while read l do echo got $l end"),
+        "got b\ngot a\n"
+    );
     assert!(intentshell::parser::parse_script("f() { echo; } > log").is_err());
     assert!(intentshell::parser::parse_script("f() echo").is_err());
 }
