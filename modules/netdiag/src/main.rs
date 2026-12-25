@@ -153,12 +153,7 @@ fn cmd_port(mut args: Vec<String>) -> Result<i32, String> {
 /// Print the certificate report; returns 0 ok, 1 expired/expiring/mismatch.
 fn report(host: &str, c: &der::Cert, warn_days: i64) -> i32 {
     let days = (c.not_after - now()).div_euclid(86400);
-    println!("tls   subject  {}", c.subject_cn);
-    println!("tls   issuer   {}", c.issuer_cn);
     println!("tls   valid    {} .. {}", fmt_date(c.not_before), fmt_date(c.not_after));
-    if !c.sans.is_empty() {
-        println!("tls   names    {}", c.sans.join(", "));
-    }
     let mut status = 0;
     if now() < c.not_before {
         println!("tls   FAIL  certificate is not valid yet");
