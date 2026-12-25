@@ -57,6 +57,35 @@ status is 0. It fits on one line, too:
 match $answer y, yes then echo "go on" else exit 1 end
 ```
 
+## case
+
+`case` is written as in `sh` and works as `match` does:
+
+```ish
+case $file in
+  *.jpg|*.png) echo image ;;
+  *.txt)       echo text ;;
+  *)           echo other ;;
+esac
+```
+
+The first pattern that fits wins. `;&` and `;;&` are not supported. Inside
+`$( )`, write the pattern as `(a)`.
+
+## [[ ... ]]
+
+`[[ EXPRESSION ]]` tests strings, numbers and files. Its words are not split or
+matched with file names, so a variable needs no quotes.
+
+```ish
+if [[ -f $f && $f == *.log ]] then echo log end
+```
+
+It has the tests of [`test`](../builtins.md#tests-and-io), with `&&`, `||`, `!`
+and parentheses. `==` and `!=` take a pattern on the right; a pattern held in a
+variable is plain text, as in `match`. `<` and `>` compare strings. There is no
+`=~`.
+
 ## for
 
 ```ish
@@ -153,6 +182,9 @@ first command that fails outside a `try`. `set +e` turns this off. `set -e` has
 no effect at the interactive prompt or while startup files run.
 
 ## Functions
+
+The `sh` form `name() { ...; }` works too. It has no named parameters, so it
+reads `$1`, `$2` and so on, and `name() ( ... )` runs in a subshell.
 
 ```ish
 fn greet(name, greeting)

@@ -51,10 +51,42 @@ pub enum StmtKind {
     Group(Vec<Statement>),
     /// `( ... )`: commands whose changes to the shell are undone.
     Subshell(Vec<Statement>),
+    /// `[[ ... ]]`.
+    Cond(Box<CondExpr>),
     Return(Option<Word>),
     Break,
     Continue,
     Intent(String),
+}
+
+/// The expression between `[[` and `]]`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CondExpr {
+    Or(Box<CondExpr>, Box<CondExpr>),
+    And(Box<CondExpr>, Box<CondExpr>),
+    Not(Box<CondExpr>),
+    /// `-f WORD` and the other tests of one word.
+    Unary(String, Word),
+    /// `A == B` and the other comparisons.
+    Binary(Word, String, Word),
+    /// A word alone: is it not empty?
+    Word(Word),
+}
+
+impl CondExpr {
+    /// Every word of the expression.
+    pub fn words(&self) -> Vec<&Word> {
+        match self {
+            CondExpr::Or(a, b) | CondExpr::And(a, b) => {
+                let mut words = a.words();
+                words.extend(b.words());
+                words
+            }
+            CondExpr::Not(a) => a.words(),
+            CondExpr::Unary(_, w) | CondExpr::Word(w) => vec![w],
+            CondExpr::Binary(a, _, b) => vec![a, b],
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

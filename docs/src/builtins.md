@@ -42,7 +42,7 @@ syntax highlighting colors as a builtin.
 | `trap COMMAND EVENT ...`, `trap - EVENT ...`, `trap` | Run `COMMAND` on `EXIT`, `HUP`, `INT` or `TERM`, stop doing so, or list the traps. An empty command ignores the signal. A trap runs when the command that was running has finished. Windows has only `EXIT`. |
 | `getopts OPTSTRING NAME [ARG ...]` | Read the next option of `ARG ...` (default `$1 ...`) into `NAME`, its value into `OPTARG`. A `:` after a letter means it takes a value; a leading `:` turns off the messages. Status 1 when the options are done; `OPTIND` is the first argument left. |
 | `time PIPELINE` | Run it and print the elapsed and CPU time to standard error. CPU time covers programs, not builtins, and is zero on Windows. |
-| `true`, `false` | Return 0 and 1. |
+| `true`, `false`, `:` | Return 0, 1 and 0. |
 | `shift [n]` | Drop the first `n` (default 1) positional parameters. Status 1 if there are fewer. |
 
 Three aliases exist from the start: `ll` for `files`, `..` for `cd ..` and `...`

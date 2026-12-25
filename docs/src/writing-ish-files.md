@@ -316,8 +316,6 @@ source "$here/lib.ish"
 | You might write | Write instead |
 |---|---|
 | `fi`, `done` | `end` (`fi` and `done` are also accepted) |
-| `name() { ...; }` | `fn name(a, b) ... end` |
-| `case $f in *.jpg) ... ;; esac` | `match $f *.jpg then ... end` |
 | `a=(x y)`, `"${a[@]}"`, `${#a[@]}` | `a=[x y]`, `$a`, `${#a}` |
 
 More in [Differences from POSIX sh](limitations.md). If a script must also run

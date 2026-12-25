@@ -530,8 +530,11 @@ fn lex_list_assignment(chars: &[char], i: &mut usize) -> Result<Option<Word>, Le
     while peek(chars, j).is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
         j += 1;
     }
+    // `NAME=[...]` or `NAME+=[...]`.
+    let appends = peek(chars, j) == Some('+');
+    j += usize::from(appends);
     let name: String = chars[*i..j].iter().collect();
-    if !crate::parser::is_valid_ident(&name)
+    if !crate::parser::is_valid_ident(name.strip_suffix('+').unwrap_or(&name))
         || peek(chars, j) != Some('=')
         || peek(chars, j + 1) != Some('[')
     {
@@ -1184,22 +1187,47 @@ pub fn needs_continuation(input: &str) -> bool {
             // Check unbalanced control-flow blocks (if/for/while/fn/match/try vs end)
             let mut depth: isize = 0;
             let mut at_stmt_start = true;
+            // The `)` after a pattern of `case` closes no `(`.
+            // For each open `case`, how many `(` were open before it.
+            let (mut cases, mut parens) = (Vec::new(), 0usize);
+            // `name()` still needs its body.
+            let filled: Vec<&Token> = tokens
+                .iter()
+                .map(|t| &t.token)
+                .filter(|t| **t != Token::Newline)
+                .collect();
+            if matches!(
+                filled.as_slice(),
+                [.., Token::Word(_), Token::LParen, Token::RParen]
+            ) {
+                return true;
+            }
             for st in &tokens {
                 match &st.token {
                     Token::Semi | Token::Newline | Token::AndAnd | Token::OrOr | Token::Pipe => {
                         at_stmt_start = true;
                     }
                     Token::LParen => {
+                        parens += 1;
                         depth += 1;
                         at_stmt_start = true;
                     }
                     Token::RParen => {
-                        depth -= isize::from(depth > 0);
+                        if cases.last().map_or(true, |before| parens > *before) {
+                            depth -= isize::from(depth > 0);
+                            parens = parens.saturating_sub(1);
+                        }
                         at_stmt_start = true;
                     }
                     Token::Word(w) => {
                         if let Some(s) = w.as_literal().filter(|_| w.is_plain_literal()) {
-                            if at_stmt_start
+                            if at_stmt_start && s == "case" {
+                                cases.push(parens);
+                                depth += 1;
+                                at_stmt_start = false;
+                            } else if s == "esac" && cases.pop().is_some() {
+                                depth -= isize::from(depth > 0);
+                            } else if at_stmt_start
                                 && matches!(
                                     s.as_str(),
                                     "if" | "for" | "while" | "until" | "fn" | "match" | "try" | "{"

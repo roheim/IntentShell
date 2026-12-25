@@ -522,9 +522,6 @@ impl<'a> Walker<'a> {
             if last_word.ends_with('=') {
                 message = "a list is written with brackets, not parentheses".into();
                 "write NAME=[a b c]"
-            } else if after[1..].trim_start().starts_with(')') {
-                message = "a function is not defined with ()".into();
-                "write fn NAME(a, b) ... end"
             } else {
                 "quote ( and ) to use them as text"
             }
@@ -539,7 +536,13 @@ impl<'a> Walker<'a> {
             ""
         } else if message.contains("to close") {
             let block = message.rsplit('\'').nth(1).unwrap_or("").to_string();
-            message = format!("this '{block}' is never closed with 'end'");
+            let closer = match block.as_str() {
+                "case" => "esac",
+                "[[" => "]]",
+                "{" => "}",
+                _ => "end",
+            };
+            message = format!("this '{block}' is never closed with '{closer}'");
             if src.lines().any(|l| l.contains("else if ")) {
                 "'else if' opens another block that needs its own end; use elif"
             } else if block == "for" && !after.lines().next().unwrap_or("").contains(" do") {
@@ -694,6 +697,11 @@ impl<'a> Walker<'a> {
                 self.body(body, ctx);
                 self.body(catch_body.as_deref().unwrap_or(&[]), ctx);
             }
+            StmtKind::Cond(expr) => {
+                for w in expr.words() {
+                    self.word(w, at, ctx, None);
+                }
+            }
             StmtKind::Return(word) => {
                 if let Some(w) = word {
                     self.word(w, at, ctx, None);
@@ -824,10 +832,18 @@ impl<'a> Walker<'a> {
     fn command(&mut self, c: &SimpleCommand, ctx: Ctx) {
         let at = self.base + c.start;
         for (name, value) in &c.assignments {
+            // `name+=value` reads the variable too, and may start it.
+            let (name, appends) = match name.strip_suffix('+') {
+                Some(name) => (name, true),
+                None => (name.as_str(), false),
+            };
             self.word(value, at, ctx, Some(name));
             self.list_value(name, value, at);
-            let kind = value_kind(value);
-            self.assign(name, kind, literal(value), at, ctx, !c.words.is_empty());
+            let (kind, text) = match appends {
+                true => (Kind::Unknown, None),
+                false => (value_kind(value), literal(value)),
+            };
+            self.assign(name, kind, text, at, ctx, !c.words.is_empty());
         }
         for w in &c.words {
             self.word(w, at, ctx, None);
@@ -979,6 +995,7 @@ impl<'a> Walker<'a> {
         }
         for (w, t) in args.iter().zip(texts) {
             if let Some((n, v)) = crate::parser::try_split_assignment(w) {
+                let n = n.trim_end_matches('+').to_string();
                 let list =
                     matches!(v.parts.first(), Some(WordPart::Literal(s)) if s.starts_with('['));
                 if list && args.len() > 1 {
@@ -1909,15 +1926,7 @@ fn foreign_word(c: &Call) -> Option<(String, String)> {
             format!("to assign, write {name}=VALUE; to compare, use test"),
         ));
     }
-    if let Some((v, _)) = name.split_once("+=") {
-        if is_valid_ident(v) {
-            return Some((
-                "+= is not supported".into(),
-                format!("write {v}=$(({v} + 1)), {v}=\"${v}text\" or {v}=[${v} item]"),
-            ));
-        }
-    }
-    if name.len() > 1 && name.starts_with('[') && name != "[[" {
+    if name.len() > 1 && name.starts_with('[') {
         return Some((
             format!("'{name}' is run as a command"),
             "put a space after the [".into(),
@@ -1932,8 +1941,10 @@ fn foreign_word(c: &Call) -> Option<(String, String)> {
             format!("'{name}' does not belong to a block here"),
             "the block may have been closed too early".into(),
         )),
-        "case" | "esac" => unsupported("use match: match $x *.jpg then ... else ... end"),
-        "[[" => unsupported("use test or [ ]"),
+        "esac" | "]]" => Some((
+            format!("'{name}' closes a block, but none is open here"),
+            "remove it, or look for what opens it".into(),
+        )),
         "function" => unsupported("write fn NAME(a, b) ... end"),
         "declare" | "typeset" => unsupported("use local in a function, or NAME=value"),
         "let" => unsupported("write n=$((n + 1))"),

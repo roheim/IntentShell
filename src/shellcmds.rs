@@ -73,7 +73,8 @@ pub fn local(shell: &mut Shell, args: &[String]) -> i32 {
         return 1;
     }
     for a in args {
-        match a.split_once('=') {
+        let assignment = a.split_once('=').map(|(k, v)| shell.appending(k, v));
+        match assignment.as_ref().map(|(k, v)| (*k, v.as_str())) {
             Some((name, value)) if crate::parser::is_valid_ident(name) => {
                 shell.set_var(name, value)
             }
@@ -105,8 +106,9 @@ pub fn readonly(shell: &mut Shell, args: &[String]) -> i32 {
         return 0;
     }
     for a in args {
-        let (name, value) = match a.split_once('=') {
-            Some((name, value)) => (name, Some(value)),
+        let assignment = a.split_once('=').map(|(k, v)| shell.appending(k, v));
+        let (name, value) = match assignment.as_ref() {
+            Some((name, value)) => (*name, Some(value.as_str())),
             None => (a.as_str(), None),
         };
         if !crate::parser::is_valid_ident(name) {

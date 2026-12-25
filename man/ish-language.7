@@ -657,6 +657,38 @@ If nothing fits, the status is 0.
 match $file *.jpg, *.png then echo image else echo other end
 .fi
 .RE
+.SS case
+.B case
+.I word
+.B in
+.IB pattern | pattern ) " commands " ;;
+\&...
+.B esac
+is written as in
+.BR sh (1)
+and works as
+.B match
+does.
+.B ;&
+and
+.B ;;&
+are not supported.
+.SS [[ ... ]]
+.BI [[ " expression " ]]
+tests strings, numbers and files with the tests of
+.BR test ,
+and
+.BR && ,
+.BR || ,
+.B !
+and parentheses.
+Words are not split or matched with file names.
+.B ==
+and
+.B !=
+take a pattern on the right, though a pattern held in a variable is plain text.
+There is no
+.BR =~ .
 .SS for
 .RS
 .nf
@@ -758,6 +790,11 @@ first command that fails outside a
 turns this off.
 It has no effect at the interactive prompt or while startup files run.
 .SS Functions
+The
+.BR sh (1)
+form
+.IB name "() { " commands "; }"
+works too, without named parameters.
 .RS
 .nf
 fn \fIname\fR(\fIparam\fR, \fIparam\fR)
@@ -816,16 +853,12 @@ See
 .SH DIFFERENCES FROM POSIX SH
 .IP \(bu 3
 Blocks end with
-.BR end ;
-.B case
-is written
-.BR match .
+.BR end .
 .IP \(bu 3
 No word splitting: use quoting for glob safety, not for spaces.
 .IP \(bu 3
 No
-.BR [[ ,
-.BR : ,
+.BR ((...)) ,
 .BR declare ,
 .B ulimit
 or parameter-expansion operators other than those listed above.
