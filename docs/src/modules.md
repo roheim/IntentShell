@@ -359,6 +359,8 @@ The bundled modules are all native. Each has its own page.
 |---|---|---|
 | [`apache`](apache.md) | `apache` | Apache HTTPD 2.4 |
 | [`backup`](backup.md) | `backup` | scheduled, restore-tested backups |
+| [`certfw`](certfw.md) | `cert`, `fw` | certificate expiry, open ports, firewall |
+| [`disk`](disk.md) | `space` | disk space and safe cleanup |
 | [`docker`](docker.md) | `dk` | Docker and Podman |
 | [`git`](git.md) | `gx` | local git repositories |
 | [`kubernetes`](kubernetes.md) | `kube` | Kubernetes pods, logs and restarts |
@@ -367,15 +369,19 @@ The bundled modules are all native. Each has its own page.
 | [`mysql`](mysql.md) | `mydb` | MySQL and MariaDB |
 | [`netdiag`](netdiag.md) | `netdiag` | DNS, ports and TLS certificates |
 | [`nginx`](nginx.md) | `ngx` | NGINX |
+| [`packages`](packages.md) | `pkg` | apt, dnf, pacman and Homebrew packages |
 | [`postgres`](postgres.md) | `pgdb` | PostgreSQL |
 | [`redis`](redis.md) | `redis` | Redis and Valkey |
+| [`schedule`](schedule.md) | `sched` | cron jobs and systemd timers |
 | [`services`](services.md) | `svc` | systemd and launchd services |
 | [`ssh`](ssh.md) | `sshx` | SSH hosts, keys and tunnels |
+| [`terraform`](terraform.md) | `tf` | Terraform and OpenTofu |
 
 Most are a directory under `modules/` with `main.rs`, the Rust source, built as
 `[[bin]] name = "ish-module-NAME"` in the root `Cargo.toml`.
 `modules/dbcommon/lib.rs` is shared code that the two database modules include
-with `#[path]`.
+with `#[path]`, and `modules/modcommon/lib.rs` holds helpers (options, tables, confirmation)
+shared by `certfw`, `disk`, `packages`, `schedule` and `terraform`.
 
 `backup`, `netdiag`, `redis` and `services` are standalone crates instead (`modules/NAME/Cargo.toml`
 with `src/main.rs`, not part of the shell's build). The module packager builds them itself.
