@@ -84,7 +84,7 @@ For a shorter overview with links to every guide, see [FEATURES.md](FEATURES.md)
   - Prefix-aware history navigation (`Up`/`Down`), multi-line continuation, and persistent history (`~/.intentshell/history`)
 
 - **Real Scripting Core**
-  - Quotes, escapes, `$VAR`, `${VAR:-default}`, `$(...)`, `~`, globs (`*`, `?`, `[...]`, `**`)
+  - Quotes, escapes, `$VAR`, `${VAR:-default}`, `$(...)`, `( ... )` subshells, `{ ...; }` groups, `~`, globs (`*`, `?`, `[...]`, `**`)
   - String operators: `${#name}`, `${file%.txt}`, `${path##*/}`, `${path/old/new}`
   - Lists: `hosts=[web1 web2]`, `for h in $hosts do ... end`, `${hosts[0]}`, `lines=[$(cmd)]`
   - Pipelines (`|`), chains (`&&`, `||`, `;`), redirections (`>`, `>>`, `<`, `2>`, `2>>`, `2>&1`, `>&2`, `&>`, `&>>`), background jobs (`&`, `jobs`, `fg`)

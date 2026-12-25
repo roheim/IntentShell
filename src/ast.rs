@@ -45,6 +45,10 @@ pub enum StmtKind {
         body: Vec<Statement>,
         catch_body: Option<Vec<Statement>>,
     },
+    /// `{ ...; }`: commands that are redirected or piped as one.
+    Group(Vec<Statement>),
+    /// `( ... )`: commands whose changes to the shell are undone.
+    Subshell(Vec<Statement>),
     Return(Option<Word>),
     Break,
     Continue,
@@ -79,8 +83,8 @@ pub struct Pipeline {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     Simple(SimpleCommand),
-    /// `if`, `for`, `while`, `match`, `try`, `return`, `break` or `continue`
-    /// used as a command, with the redirections written after it.
+    /// `if`, `for`, `while`, `match`, `try`, `{ }`, `( )`, `return`, `break`
+    /// or `continue` used as a command, with the redirections written after it.
     Block {
         kind: Box<StmtKind>,
         redirects: Vec<Redirect>,

@@ -582,9 +582,27 @@ fn only_reads(line: &str) -> bool {
 fn split_blocks(segments: Vec<&str>) -> Vec<String> {
     let mut out = Vec::new();
     let mut in_block = false;
+    // Subshells not yet closed.
+    let mut open = 0;
     for segment in segments {
         let mut command: Vec<String> = Vec::new();
-        for word in crate::explain::split_words_simple(segment) {
+        for mut word in crate::explain::split_words_simple(segment) {
+            // `(rm x)` and `{ rm x; }` run `rm`.
+            if command.is_empty() {
+                if word == "{" || word == "}" {
+                    continue;
+                }
+                let bare = word.trim_start_matches('(');
+                open += word.len() - bare.len();
+                word = bare.to_string();
+            }
+            while open > 0 && word.ends_with(')') && !word.contains("$(") {
+                word.pop();
+                open -= 1;
+            }
+            if word.is_empty() {
+                continue;
+            }
             in_block |= command.is_empty()
                 && matches!(
                     word.as_str(),

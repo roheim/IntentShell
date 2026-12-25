@@ -37,6 +37,7 @@ pub mod scrub;
 pub mod sha256;
 pub mod shell;
 pub mod snapshot;
+pub mod subshell;
 pub mod sys;
 pub mod sysextra;
 pub mod sysinfo;

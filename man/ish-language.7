@@ -647,6 +647,16 @@ loop;
 .B continue
 skips to its next iteration.
 Outside a loop they are ignored.
+.SS Groups and subshells
+.B "{ a; b; }"
+runs commands as one, to redirect or pipe them together.
+.B "( a; b )"
+also undoes what the commands changed in the shell (variables, environment,
+aliases, functions, options, directory), and
+.B exit
+ends only the subshell.
+.B $(...)
+keeps its changes to itself in the same way.
 .SS try and set \-e
 .RS
 .nf
@@ -761,10 +771,7 @@ Blocks end with
 is written
 .BR match ,
 and there is no
-.BR until ,
-subshell
-.BR ( ... )
-or brace group.
+.BR until .
 .IP \(bu 3
 No word splitting: use quoting for glob safety, not for spaces.
 .IP \(bu 3

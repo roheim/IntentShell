@@ -1,0 +1,105 @@
+//! What `( ... )` and `$(...)` keep to themselves.
+//!
+//! Both run inside the shell's own process, so instead of forking the state is
+//! set aside first and put back afterwards: variables and the environment,
+//! aliases, functions, arguments, options, hooks, modules and the directory.
+//! Files, and background jobs that were started, stay.
+
+use std::collections::{HashMap, HashSet};
+use std::env;
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+use crate::shell::Shell;
+
+/// Run `f`, then put the shell's state back as it was.
+pub fn isolated<T>(shell: &mut Shell, f: impl FnOnce(&mut Shell) -> T) -> T {
+    let saved = Saved::take(shell);
+    let out = f(shell);
+    saved.restore(shell);
+    out
+}
+
+struct Saved {
+    vars: HashMap<String, String>,
+    lists: HashMap<String, Vec<String>>,
+    environment: Vec<(OsString, OsString)>,
+    aliases: HashMap<String, String>,
+    functions: HashMap<String, crate::shell::FunctionDef>,
+    positional_args: Vec<String>,
+    directory: Option<PathBuf>,
+    prev_dir: Option<PathBuf>,
+    options: (bool, bool, bool, bool, bool),
+    hooks: HashMap<String, Vec<crate::hooks::HookEntry>>,
+    providers: HashMap<String, crate::info::ProviderEntry>,
+    modules: Vec<crate::modules::ModuleState>,
+    native_commands: HashMap<String, PathBuf>,
+}
+
+impl Saved {
+    fn take(shell: &Shell) -> Saved {
+        Saved {
+            vars: shell.vars.clone(),
+            lists: shell.lists.clone(),
+            environment: env::vars_os().collect(),
+            aliases: shell.aliases.clone(),
+            functions: shell.functions.clone(),
+            positional_args: shell.positional_args.clone(),
+            directory: env::current_dir().ok(),
+            prev_dir: shell.prev_dir.clone(),
+            options: (
+                shell.errexit,
+                shell.nounset,
+                shell.xtrace,
+                shell.pipefail,
+                shell.config.auto_snapshot,
+            ),
+            hooks: shell.hooks.clone(),
+            providers: shell.providers.clone(),
+            modules: shell.modules.clone(),
+            native_commands: shell.native_commands.clone(),
+        }
+    }
+
+    fn restore(self, shell: &mut Shell) {
+        shell.vars = self.vars;
+        shell.lists = self.lists;
+        restore_environment(self.environment);
+        shell.aliases = self.aliases;
+        shell.functions = self.functions;
+        shell.positional_args = self.positional_args;
+        if let Some(dir) = self.directory {
+            if env::current_dir().ok().as_ref() != Some(&dir) {
+                if let Err(e) = env::set_current_dir(&dir) {
+                    errln!("intentshell: cannot go back to {}: {e}", dir.display());
+                }
+            }
+        }
+        shell.prev_dir = self.prev_dir;
+        (
+            shell.errexit,
+            shell.nounset,
+            shell.xtrace,
+            shell.pipefail,
+            shell.config.auto_snapshot,
+        ) = self.options;
+        shell.hooks = self.hooks;
+        shell.providers = self.providers;
+        shell.modules = self.modules;
+        shell.native_commands = self.native_commands;
+    }
+}
+
+fn restore_environment(saved: Vec<(OsString, OsString)>) {
+    let kept: HashSet<&OsString> = saved.iter().map(|(k, _)| k).collect();
+    for (name, _) in env::vars_os() {
+        if !kept.contains(&name) {
+            env::remove_var(name);
+        }
+    }
+    for (name, value) in &saved {
+        if env::var_os(name).as_ref() != Some(value) {
+            env::set_var(name, value);
+        }
+    }
+}

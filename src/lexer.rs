@@ -354,7 +354,7 @@ fn starts_command(tokens: &[SpannedToken]) -> bool {
 pub(crate) fn opens_body(word: &str) -> bool {
     matches!(
         word,
-        "if" | "then" | "elif" | "else" | "while" | "do" | "try" | "catch" | "!"
+        "if" | "then" | "elif" | "else" | "while" | "do" | "try" | "catch" | "!" | "{"
     )
 }
 
@@ -877,12 +877,15 @@ pub fn needs_continuation(input: &str) -> bool {
             let mut at_stmt_start = true;
             for st in &tokens {
                 match &st.token {
-                    Token::Semi
-                    | Token::Newline
-                    | Token::AndAnd
-                    | Token::OrOr
-                    | Token::Pipe
-                    | Token::RParen => {
+                    Token::Semi | Token::Newline | Token::AndAnd | Token::OrOr | Token::Pipe => {
+                        at_stmt_start = true;
+                    }
+                    Token::LParen => {
+                        depth += 1;
+                        at_stmt_start = true;
+                    }
+                    Token::RParen => {
+                        depth -= isize::from(depth > 0);
                         at_stmt_start = true;
                     }
                     Token::Word(w) => {
@@ -890,12 +893,13 @@ pub fn needs_continuation(input: &str) -> bool {
                             if at_stmt_start
                                 && matches!(
                                     s.as_str(),
-                                    "if" | "for" | "while" | "fn" | "match" | "try"
+                                    "if" | "for" | "while" | "fn" | "match" | "try" | "{"
                                 )
                             {
                                 depth += 1;
-                                at_stmt_start = s == "try";
-                            } else if depth > 0 && matches!(s.as_str(), "end" | "fi" | "done") {
+                                at_stmt_start = matches!(s.as_str(), "try" | "{");
+                            } else if depth > 0 && matches!(s.as_str(), "end" | "fi" | "done" | "}")
+                            {
                                 depth -= 1;
                                 at_stmt_start = true;
                             } else {

@@ -167,6 +167,8 @@ fn highlight_standard(line: &str) -> String {
                     | "match"
                     | "try"
                     | "catch"
+                    | "{"
+                    | "}"
             ) {
                 out.push_str(&format!("{BOLD}{MAGENTA}{word}{RESET}"));
             } else if matches!(
