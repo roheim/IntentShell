@@ -29,27 +29,25 @@ would, so check for them when you port a script.
 | You write | What `ish` does | Instead |
 |---|---|---|
 | `read line` | backslashes are kept, as with `read -r` | |
-| `IFS=:` | only `read` uses it; `$var` and `"$*"` are not affected | `read -a`, or the [string operators](language/expansion.md#string-operators) |
-| `$LINENO` | is empty | |
+| `IFS=:` | only `read` and `"$*"` use it; `$var` is not split | `read -a`, or the [string operators](language/expansion.md#string-operators) |
+| `${NAME@Q}` | always writes single quotes | |
 
 ## Not supported
 
 These produce an error or "command not found", or are treated as plain text.
 `ish check` finds most of them in a script:
 
-- `((...))`, `~user`
-- `=~` in `[[ ... ]]` (there are no regular expressions), `;&` and `;;&` in
-  `case`, and redirections after the body of `name() { ... }`
+- `;&` and `;;&` in `case`, and redirections after the body of `name() { ... }`
 - parameter expansion other than the listed
-  [string operators](language/expansion.md#string-operators): no `${!NAME}` or
-  `${NAME@Q}`, and `^^` and `,,` take no pattern
-- decimal numbers in `$((...))`
+  [string operators](language/expansion.md#string-operators), such as
+  `${!PREFIX*}`
+- in a regular expression after `=~`: back-references (`\1`) and `\w`, `\d`, `\b`
 - redirection of file descriptors other than 0, 1 and 2 (`3>`, `exec 3<file`),
   `>|` and `<>`
 - `set` options other than `-e`, `-f`, `-u`, `-x` and `-o pipefail`
 - the builtins `declare`, `let`, `select`, `mapfile`, `pushd`,
   `popd`, `suspend`, `times` and `hash`
-- `cd -P`, `export -p` and `-n`, `wait -n` and `test -v`
+- `cd -P`, `export -p` and `-n`, and `wait -n`
 - `trap` for signals other than `HUP`, `INT` and `TERM`, and `ERR` or `DEBUG`
 - reading `/etc/profile` or `~/.profile` (see [Configuration](configuration.md))
 

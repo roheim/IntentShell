@@ -21,10 +21,15 @@ pub struct Canon {
 /// extension removed. Splits on both `/` and `\`.
 pub fn base_name(token: &str) -> &str {
     let name = token.rsplit(['/', '\\']).next().unwrap_or(token);
-    let lower_len = name.len();
     for ext in [".exe", ".cmd", ".bat", ".com", ".ps1"] {
-        if lower_len > ext.len() && name[lower_len - ext.len()..].eq_ignore_ascii_case(ext) {
-            return &name[..lower_len - ext.len()];
+        let Some(at) = name.len().checked_sub(ext.len()).filter(|at| *at > 0) else {
+            continue;
+        };
+        if name
+            .get(at..)
+            .is_some_and(|end| end.eq_ignore_ascii_case(ext))
+        {
+            return &name[..at];
         }
     }
     name

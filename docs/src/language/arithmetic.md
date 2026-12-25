@@ -1,7 +1,6 @@
 # Arithmetic
 
-`$((expression))` evaluates an integer expression and is replaced by the
-result.
+`$((expression))` evaluates an expression and is replaced by the result.
 
 ```ish
 x=7
@@ -14,9 +13,41 @@ echo $((x == 7 ? 100 : 200))   # 100
 echo $((0x10 + 1))         # 17
 ```
 
-Values are signed 64-bit integers that wrap on overflow. Numbers are decimal or
-hexadecimal (`0x1F`). A variable that is unset, empty or not a number counts as
+Whole numbers are signed 64-bit integers that wrap on overflow. They are written
+in decimal or hexadecimal (`0x1F`). A variable that is unset, empty or not a number counts as
 0. `$?` may be used. Whitespace is ignored.
+
+## Decimal numbers
+
+A number with a decimal point makes the result a decimal number too. Without
+one, `/` drops the remainder:
+
+```ish
+echo $((7 / 2)) $((7 / 2.0))    # 3 3.5
+echo $((0.5 + 0.25))            # 0.75
+echo $((2 ** 0.5 > 1.4))        # 1
+```
+
+A decimal result that is whole prints without a point, so `$((1.5 * 2))` is `3`.
+The bit operators and shifts need whole numbers. `sh` and `bash` have no
+decimal numbers here.
+
+## Commands
+
+`((expression))` calculates and prints nothing. Its status is 0 when the result
+is not 0, so it can be a condition. `for` takes three expressions: one to start
+with, a condition, and one to run after every turn. Each may be left out.
+
+```ish
+((count += 1))
+if ((count > 3)) then echo many end
+
+for ((i = 0; i < 3; i++)) do
+  echo $i
+end
+```
+
+With `set -e`, a `((...))` whose result is 0 ends the script, as in `bash`.
 
 ## Operators
 

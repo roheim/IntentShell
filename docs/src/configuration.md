@@ -106,7 +106,7 @@ end
 | `NO_COLOR` | If set, never use colors. Colors are also off when output is not a terminal. | unset |
 
 `HOME` (for `~`, the default state directory and the startup files; `USERPROFILE`
-on Windows), `XDG_CONFIG_HOME` (for `ish/ishrc`) and `PATH` are read as usual.
+on Windows), `OLDPWD` (for `~-` and `cd -`), `XDG_CONFIG_HOME` (for `ish/ishrc`) and `PATH` are read as usual.
 
 > **Keys and custom URLs.** With `INTENTSHELL_LLM_URL` set, the `auto` provider
 > uses it first and sends `OPENAI_API_KEY` to it as a bearer token. Only point

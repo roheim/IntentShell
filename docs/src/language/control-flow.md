@@ -83,8 +83,21 @@ if [[ -f $f && $f == *.log ]] then echo log end
 
 It has the tests of [`test`](../builtins.md#tests-and-io), with `&&`, `||`, `!`
 and parentheses. `==` and `!=` take a pattern on the right; a pattern held in a
-variable is plain text, as in `match`. `<` and `>` compare strings. There is no
-`=~`.
+variable is plain text, as in `match`. `<` and `>` compare strings.
+
+`=~` takes an extended regular expression on the right. The text that matched is
+then in `${BASH_REMATCH[0]}`, and that of each `( )` in the items after it.
+Quoted text matches as it is; the value of an unquoted variable is an
+expression.
+
+```ish
+if [[ $tag =~ ^v([0-9]+)\.([0-9]+)$ ]] then
+  echo "major ${BASH_REMATCH[1]}, minor ${BASH_REMATCH[2]}"
+end
+```
+
+For numbers there is also [`((...))`](arithmetic.md#commands), as in
+`if ((n > 3)) then`.
 
 ## for
 
@@ -98,7 +111,7 @@ The words after `in` are expanded, including globs and command substitutions,
 and the body runs once for each result with the variable set to it. The
 variable keeps its last value after the loop. `done` is accepted in place of
 `end`. `for a in "$@"` visits each argument. A `for` without `in` is a parse
-error. Because there is no word splitting, `for w in $text` iterates once. To
+error, except for [`for ((i = 0; i < 3; i++))`](arithmetic.md#commands). Because there is no word splitting, `for w in $text` iterates once. To
 loop over lines, put them in a [list](expansion.md#lists) or read them with
 `while read`:
 

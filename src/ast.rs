@@ -53,6 +53,15 @@ pub enum StmtKind {
     Subshell(Vec<Statement>),
     /// `[[ ... ]]`.
     Cond(Box<CondExpr>),
+    /// `(( ... ))`.
+    Arith(String),
+    /// `for ((init; condition; step))`.
+    ForArith {
+        init: String,
+        condition: String,
+        step: String,
+        body: Vec<Statement>,
+    },
     Return(Option<Word>),
     Break,
     Continue,
@@ -137,6 +146,8 @@ pub struct SimpleCommand {
     pub redirects: Vec<Redirect>,
     /// Byte offset in the parsed source.
     pub start: usize,
+    /// Its line there, counted from 1.
+    pub line: usize,
     pub raw: String,
 }
 
@@ -272,8 +283,17 @@ pub enum ParamOp {
         offset: String,
         length: Option<String>,
     },
-    /// `${x^^}`, `${x,,}`, and `${x^}`, `${x,}` for the first letter only.
-    Case { upper: bool, all: bool },
+    /// `${x^^}`, `${x,,}`, and `${x^}`, `${x,}` for the first letter only;
+    /// with a pattern, only the letters it matches.
+    Case {
+        upper: bool,
+        all: bool,
+        pattern: Option<Word>,
+    },
+    /// `${!name}`: the variable whose name `name` holds.
+    Indirect,
+    /// `${x@Q}`, `${x@U}`, `${x@L}`, `${x@u}`.
+    Transform(char),
     /// `${name#pat}`, `${name##pat}`
     TrimStart { pattern: Word, longest: bool },
     /// `${name%pat}`, `${name%%pat}`

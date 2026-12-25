@@ -2,6 +2,7 @@
 
 use std::fs::{self, File, Metadata};
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::io::{AsFd, AsRawFd, FromRawFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
@@ -435,8 +436,13 @@ pub fn fork_plain() -> io::Result<Option<u32>> {
     if pid > 0 {
         return Ok(Some(pid as u32));
     }
-    // SAFETY: a plain signal disposition.
-    unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
+    // A copy that writes to a program that has ended, as in
+    // `head -n1 <(while true do echo y end)`, ends too.
+    // SAFETY: plain signal dispositions.
+    unsafe {
+        libc::signal(libc::SIGINT, libc::SIG_DFL);
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
     TERMINAL.store(-1, Ordering::Relaxed);
     Ok(None)
 }
@@ -717,6 +723,21 @@ pub fn user_name() -> String {
         std::ffi::CStr::from_ptr((*record).pw_name)
             .to_string_lossy()
             .into_owned()
+    }
+}
+
+/// The home directory of the user called `name`.
+pub fn user_home(name: &str) -> Option<std::path::PathBuf> {
+    let name = std::ffi::CString::new(name).ok()?;
+    // SAFETY: getpwnam returns null or a pointer to a static record, whose
+    // directory is copied out before anything else can call it again.
+    unsafe {
+        let record = libc::getpwnam(name.as_ptr());
+        if record.is_null() || (*record).pw_dir.is_null() {
+            return None;
+        }
+        let dir = std::ffi::CStr::from_ptr((*record).pw_dir);
+        Some(std::ffi::OsStr::from_bytes(dir.to_bytes()).into())
     }
 }
 

@@ -119,7 +119,7 @@ pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
         }
         "true" | ":" => 0,
         "false" => 1,
-        "test" | "[" => cmd_test(name, args),
+        "test" | "[" => cmd_test(shell, name, args),
         "jobs" => cmd_jobs(shell),
         "fg" => cmd_fg(shell, args),
         "wait" => cmd_wait(shell, args),
@@ -203,7 +203,8 @@ pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
 fn cmd_cd(shell: &mut Shell, args: &[String]) -> i32 {
     let target = if let Some(arg) = args.first() {
         if arg == "-" {
-            match shell.prev_dir.clone() {
+            let previous = shell.prev_dir.clone();
+            match previous.or_else(|| env::var_os("OLDPWD").map(PathBuf::from)) {
                 Some(p) => {
                     outln!("{}", p.display());
                     p
@@ -224,6 +225,7 @@ fn cmd_cd(shell: &mut Shell, args: &[String]) -> i32 {
     match env::set_current_dir(&target) {
         Ok(()) => {
             shell.prev_dir = Some(current.clone());
+            env::set_var("OLDPWD", &current);
             let hook_args = [
                 current.display().to_string(),
                 shell.cwd().display().to_string(),
@@ -506,7 +508,7 @@ fn cmd_source(shell: &mut Shell, args: &[String]) -> i32 {
     }
 }
 
-fn cmd_test(name: &str, args: &[String]) -> i32 {
+fn cmd_test(shell: &Shell, name: &str, args: &[String]) -> i32 {
     let mut slice = args;
     if name == "[" {
         if slice.last().map(|s| s.as_str()) == Some("]") {
@@ -516,7 +518,7 @@ fn cmd_test(name: &str, args: &[String]) -> i32 {
             return 2;
         }
     }
-    match crate::test_expr::eval(slice) {
+    match crate::test_expr::eval_in(shell, slice) {
         Ok(true) => 0,
         Ok(false) => 1,
         Err(e) => {

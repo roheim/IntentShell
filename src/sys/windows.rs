@@ -474,3 +474,7 @@ pub fn resource_limit(_flag: char) -> Option<(u64, u64)> {
 pub fn set_resource_limit(_flag: char, _soft: u64, _hard: u64) -> io::Result<()> {
     Err(no_substitution())
 }
+
+pub fn user_home(_name: &str) -> Option<std::path::PathBuf> {
+    None
+}

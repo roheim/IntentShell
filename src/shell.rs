@@ -101,6 +101,8 @@ pub struct Shell {
     pub pipefail: bool,
     /// `set -f`: patterns are not matched with file names.
     pub noglob: bool,
+    /// The line of the command that is running, for `$LINENO`.
+    pub line: usize,
     /// Process substitutions of the commands now running.
     pub procsubs: Vec<crate::procsub::ProcSub>,
     /// Processes to collect when they end, which no job stands for.
@@ -205,6 +207,7 @@ impl Shell {
             xtrace: false,
             pipefail: false,
             noglob: false,
+            line: 0,
             procsubs: Vec::new(),
             orphans: Vec::new(),
             changed_limits: Vec::new(),
@@ -296,7 +299,15 @@ impl Shell {
             "?" => Some(self.last_status.to_string()),
             "$" => Some(std::process::id().to_string()),
             "#" => Some(self.positional_args.len().to_string()),
-            "@" | "*" => Some(self.positional_args.join(" ")),
+            "@" => Some(self.positional_args.join(" ")),
+            // `"$*"` joins with the first character of a set `IFS`.
+            "*" => {
+                let with = match self.vars.get("IFS") {
+                    Some(ifs) => ifs.chars().take(1).collect(),
+                    None => " ".to_string(),
+                };
+                Some(self.positional_args.join(&with))
+            }
             "0" => Some(self.script_name.clone()),
             "!" => self.last_background.map(|pid| pid.to_string()),
             "PWD" => Some(self.cwd().to_string_lossy().to_string()),
@@ -336,6 +347,7 @@ impl Shell {
                 ];
                 Some(flags.iter().filter(|f| f.0).map(|f| f.1).collect())
             }
+            "LINENO" => Some(self.line.to_string()),
             "SECONDS" => Some(self.started.elapsed().as_secs().to_string()),
             "UID" => crate::sys::process_owner().map(|id| id.to_string()),
             "PPID" => crate::sys::parent_id().map(|id| id.to_string()),

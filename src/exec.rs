@@ -10,7 +10,10 @@ use crate::ast::{
     StmtKind,
 };
 use crate::builtins::{is_builtin, run_builtin};
-use crate::expand::{expand_pattern, expand_value, expand_word_single, expand_words, Value};
+use crate::expand::{
+    expand_arith, expand_pattern, expand_regex, expand_value, expand_word_single, expand_words,
+    Value,
+};
 use crate::intent::{handle_intent_interactive, looks_like_natural_language};
 use crate::ioctx::{self, Dest, ErrSink, Handover, Scope, Sink, Source};
 use crate::jobs::{self, Member};
@@ -261,6 +264,16 @@ fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
                 None => failed,
             }
         }
+        StmtKind::Arith(text) => {
+            let value = expand_arith(shell, text);
+            i32::from(expansion_failed(shell) || !value.truth())
+        }
+        StmtKind::ForArith {
+            init,
+            condition,
+            step,
+            body,
+        } => exec_for_arithmetic(shell, init, condition, step, body),
         StmtKind::Cond(expr) => {
             let result = eval_cond(shell, expr);
             if expansion_failed(shell) {
@@ -309,7 +322,7 @@ fn eval_cond(shell: &mut Shell, expr: &CondExpr) -> Result<bool, String> {
         CondExpr::Word(w) => !expand_word_single(shell, w).is_empty(),
         CondExpr::Unary(op, w) => {
             let value = expand_word_single(shell, w);
-            crate::test_expr::eval(&[op.clone(), value])?
+            crate::test_expr::eval_in(shell, &[op.clone(), value])?
         }
         CondExpr::Binary(a, op, b) => {
             let a = expand_word_single(shell, a);
@@ -317,6 +330,15 @@ fn eval_cond(shell: &mut Shell, expr: &CondExpr) -> Result<bool, String> {
                 "=" | "==" | "!=" => {
                     let pattern = expand_pattern(shell, b);
                     Pattern::new(&pattern).matches(&a) != (op == "!=")
+                }
+                "=~" => {
+                    // Quoted text stands for itself; the rest, also from a
+                    // variable, is the expression.
+                    let regex = crate::regex::Regex::new(&expand_regex(shell, b))?;
+                    let found = regex.captures(&a)?;
+                    let matched = found.is_some();
+                    shell.set_list("BASH_REMATCH", found.unwrap_or_default());
+                    matched
                 }
                 "<" => a < expand_word_single(shell, b),
                 ">" => a > expand_word_single(shell, b),
@@ -327,6 +349,35 @@ fn eval_cond(shell: &mut Shell, expr: &CondExpr) -> Result<bool, String> {
             }
         }
     })
+}
+
+fn exec_for_arithmetic(
+    shell: &mut Shell,
+    init: &str,
+    condition: &str,
+    step: &str,
+    body: &[Statement],
+) -> i32 {
+    // Any of the three may be left out.
+    let run = |shell: &mut Shell, text: &str, missing: bool| {
+        if text.trim().is_empty() {
+            return missing;
+        }
+        expand_arith(shell, text).truth()
+    };
+    run(shell, init, true);
+    let mut status = 0;
+    while !expansion_failed(shell) && run(shell, condition, true) && !shell.unwinding() {
+        status = exec_block(shell, body);
+        if shell.unwinding() || loop_should_break(shell) {
+            break;
+        }
+        run(shell, step, true);
+    }
+    if expansion_failed(shell) {
+        return 1;
+    }
+    status
 }
 
 /// `( ... )`: what it changes in the shell is undone at the end, and `exit` or
@@ -427,7 +478,7 @@ fn exec_list(shell: &mut Shell, list: &List) -> i32 {
         // A block has already dealt with the failures inside it. A subshell
         // has only ended itself.
         let block = matches!(pipe.commands.as_slice(), [Command::Block { kind, .. }]
-            if !matches!(**kind, StmtKind::Subshell(_) | StmtKind::Cond(_)));
+            if !matches!(**kind, StmtKind::Subshell(_) | StmtKind::Cond(_) | StmtKind::Arith(_)));
         if status != 0 && !tested && !block {
             command_failed(shell, status);
         }
@@ -530,6 +581,7 @@ fn appended(shell: &Shell, name: &str, value: Value) -> Value {
 }
 
 fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
+    shell.line = cmd.line;
     shell.subst_status = None;
     shell.expand_failed = false;
     let args = expand_words(shell, &cmd.words);

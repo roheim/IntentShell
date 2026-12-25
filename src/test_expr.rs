@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::Path;
 
+use crate::shell::Shell;
 use crate::sys;
 
 /// Operators that take one operand.
@@ -16,6 +17,19 @@ pub const BINARY: &[&str] = &[
 
 /// Evaluate the words of a `test`. An `Err` is a mistake in the expression,
 /// which is status 2 and neither true nor false.
+/// [`eval`] with `-v NAME`, which asks the shell whether a variable is set.
+pub fn eval_in(shell: &Shell, args: &[String]) -> Result<bool, String> {
+    match args {
+        [op, name] if op == "-v" => {
+            Ok(shell.get_list(name).is_some() || shell.get_var(name).is_some())
+        }
+        [not, op, name] if not == "!" && op == "-v" => {
+            Ok(!eval_in(shell, &[op.clone(), name.clone()])?)
+        }
+        _ => eval(args),
+    }
+}
+
 pub fn eval(args: &[String]) -> Result<bool, String> {
     // Up to three words the number of words decides what they are, so that
     // `test "$x" = -a` works whatever `$x` holds.

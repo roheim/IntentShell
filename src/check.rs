@@ -697,6 +697,26 @@ impl<'a> Walker<'a> {
                 self.body(body, ctx);
                 self.body(catch_body.as_deref().unwrap_or(&[]), ctx);
             }
+            StmtKind::Arith(text) => self.arithmetic(text, at, ctx, None),
+            StmtKind::ForArith {
+                init,
+                condition,
+                step,
+                body,
+            } => {
+                for text in [init, condition, step] {
+                    if !text.trim().is_empty() {
+                        self.arithmetic(text, at, ctx, None);
+                    }
+                }
+                self.body(
+                    body,
+                    Ctx {
+                        in_loop: true,
+                        ..ctx
+                    },
+                );
+            }
             StmtKind::Cond(expr) => {
                 for w in expr.words() {
                     self.word(w, at, ctx, None);
@@ -1172,8 +1192,10 @@ impl<'a> Walker<'a> {
                     );
                 }
             }
-            ([a, _], [Some(op), _]) if plain(a) && *op != "!" && !UNARY.contains(op) => {
-                let hint = format!("it knows {}", UNARY.join(" "));
+            ([a, _], [Some(op), _])
+                if plain(a) && !matches!(*op, "!" | "-v") && !UNARY.contains(op) =>
+            {
+                let hint = format!("it knows {} -v", UNARY.join(" "));
                 let message = if op.starts_with('-') && op.len() > 1 {
                     format!("'test' has no {op}, so this fails")
                 } else {
@@ -1316,7 +1338,12 @@ impl<'a> Walker<'a> {
                                 self.assign(name, Kind::Text, None, at, ctx, false);
                             }
                         }
-                        ParamOp::Length | ParamOp::Case { .. } => {}
+                        ParamOp::Length | ParamOp::Indirect | ParamOp::Transform(_) => {}
+                        ParamOp::Case { pattern, .. } => {
+                            if let Some(p) = pattern {
+                                self.word(p, at, ctx, updates);
+                            }
+                        }
                         ParamOp::Required(w) => {
                             self.guarded.insert(name.clone());
                             self.word(w, at, ctx, updates);
@@ -1405,7 +1432,7 @@ impl<'a> Walker<'a> {
                 let hint = if text.contains("$#") || text.contains("$@") {
                     "store it in a variable first: n=$#"
                 } else if text.contains('.') {
-                    "arithmetic is in whole numbers"
+                    "a decimal number is written like 1.5"
                 } else {
                     ""
                 };

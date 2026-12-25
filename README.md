@@ -94,7 +94,8 @@ For a shorter overview with links to every guide, see [FEATURES.md](FEATURES.md)
   - Error handling: `try ... catch ... end`, and `set -e` for a whole script
   - Functions and blocks work in pipes and redirections: `cat hosts | while read h do ... end`, `report > out.txt`
   - `x=$(cmd)` keeps the status of `cmd`; `"$@"` passes arguments on one by one
-  - Integer arithmetic: `$((x + 1))` supports `+ - * / %`, comparisons, `&& ||`, bit ops, shifts, `?:`, parentheses, and hex literals
+  - Arithmetic: `$((x + 1))` supports `+ - * / %`, comparisons, `&& ||`, bit ops, shifts, `?:`, parentheses, hex literals and decimal numbers (`1.5`); `((n > 3))` is a condition and `for ((i=0; i<3; i++))` a loop
+  - Regular expressions: `[[ $tag =~ ^v([0-9]+) ]]`, with the matches in `BASH_REMATCH`
   - How to write `.ish` scripts: [docs/src/writing-ish-files.md](docs/src/writing-ish-files.md)
   - Syntax colors for `.ish` files in VS Code: [docs/src/editors.md](docs/src/editors.md)
   - Loop control: `break` and `continue` inside `for` / `while`; `$?` holds the last exit status

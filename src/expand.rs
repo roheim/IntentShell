@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::arith::Num;
 use crate::ast::{ParamOp, Word, WordPart};
 use crate::pattern::{escape, Pattern};
 use crate::shell::Shell;
@@ -10,6 +11,24 @@ pub fn expand_words(shell: &mut Shell, words: &[Word]) -> Vec<String> {
     for w in words {
         let expanded = expand_word_with_glob(shell, w);
         out.extend(expanded);
+    }
+    out
+}
+
+/// A word as a regular expression: what was quoted matches as it is.
+pub(crate) fn expand_regex(shell: &mut Shell, word: &Word) -> String {
+    let mut out = String::new();
+    for part in &word.parts {
+        let quoted = matches!(part, WordPart::SingleQuoted(_) | WordPart::DoubleQuoted(_));
+        let one = Word {
+            parts: vec![part.clone()],
+        };
+        for c in expand_word_single(shell, &one).chars() {
+            if quoted && ".[]()*+?{}|^$\\".contains(c) {
+                out.push('\\');
+            }
+            out.push(c);
+        }
     }
     out
 }
@@ -240,7 +259,16 @@ fn command_output(shell: &mut Shell, cmd: &str) -> String {
 /// that needed the value does not run.
 /// Plain names are looked up by the evaluator; `${...}` with an operator and
 /// `$(...)` are expanded first.
-fn expand_arith(shell: &mut Shell, expr: &str) -> i64 {
+/// [`expand_arith`] where only a whole number makes sense.
+fn expand_int(shell: &mut Shell, expr: &str) -> i64 {
+    expand_arith(shell, expr).int().unwrap_or_else(|e| {
+        errln!("intentshell: arithmetic: {e}");
+        shell.expand_failed = true;
+        0
+    })
+}
+
+pub(crate) fn expand_arith(shell: &mut Shell, expr: &str) -> Num {
     let mut text = expr.to_string();
     if expr.contains("${") || expr.contains("$(") || expr.contains('`') {
         let chars: Vec<char> = expr.chars().collect();
@@ -273,7 +301,7 @@ fn expand_arith(shell: &mut Shell, expr: &str) -> i64 {
         Err(e) => {
             errln!("intentshell: arithmetic: {e}");
             shell.expand_failed = true;
-            0
+            Num::Int(0)
         }
     }
 }
@@ -287,8 +315,8 @@ fn expand_param(shell: &mut Shell, name: &str, op: &ParamOp) -> Value {
     // `${@:2}` counts arguments, from `$0` as argument 0.
     if let ParamOp::Substring { offset, length } = op {
         if name == "@" || name == "*" {
-            let offset = expand_arith(shell, offset);
-            let length = length.as_ref().map(|l| expand_arith(shell, l));
+            let offset = expand_int(shell, offset);
+            let length = length.as_ref().map(|l| expand_int(shell, l));
             let mut all = vec![shell.script_name.clone()];
             all.extend(shell.positional_args.iter().cloned());
             let chosen = slice(&all, offset, length);
@@ -337,8 +365,8 @@ fn expand_param(shell: &mut Shell, name: &str, op: &ParamOp) -> Value {
         }
         ParamOp::Default(_) | ParamOp::Assign(_) | ParamOp::Required(_) => base,
         ParamOp::Substring { offset, length } => {
-            let offset = expand_arith(shell, offset);
-            let length = length.as_ref().map(|l| expand_arith(shell, l));
+            let offset = expand_int(shell, offset);
+            let length = length.as_ref().map(|l| expand_int(shell, l));
             match base {
                 Value::Text(s) => {
                     let chars: Vec<char> = s.chars().collect();
@@ -347,7 +375,37 @@ fn expand_param(shell: &mut Shell, name: &str, op: &ParamOp) -> Value {
                 Value::List(items) => Value::List(slice(&items, offset, length).to_vec()),
             }
         }
-        ParamOp::Case { upper, all } => map(&|s| change_case(s, *upper, *all)),
+        ParamOp::Case {
+            upper,
+            all,
+            pattern,
+        } => {
+            let only = pattern
+                .as_ref()
+                .map(|p| Pattern::new(&expand_pattern(shell, p)));
+            map(&|s| change_case(s, *upper, *all, only.as_ref()))
+        }
+        ParamOp::Indirect => {
+            let other = base.into_text();
+            match shell.get_list(&other) {
+                Some(items) => Value::List(items.to_vec()),
+                None if crate::parser::is_valid_ident(&other) || other.parse::<usize>().is_ok() => {
+                    Value::Text(value_of(shell, &other))
+                }
+                None => {
+                    errln!("intentshell: {name}: '{other}' is not the name of a variable");
+                    shell.expand_failed = true;
+                    Value::Text(String::new())
+                }
+            }
+        }
+        ParamOp::Transform(kind) => map(&|s| match kind {
+            // Quoted so that the shell reads it back as this text.
+            'Q' => format!("'{}'", s.replace('\'', "'\\''")),
+            'U' => s.to_uppercase(),
+            'L' => s.to_lowercase(),
+            _ => change_case(s, true, false, None),
+        }),
         ParamOp::Length => Value::Text(
             match &base {
                 Value::Text(s) => s.chars().count(),
@@ -361,7 +419,7 @@ fn expand_param(shell: &mut Shell, name: &str, op: &ParamOp) -> Value {
                 Value::Text(s) => vec![s],
                 Value::List(items) => items,
             };
-            let mut i = expand_arith(shell, expr);
+            let mut i = expand_int(shell, expr);
             if i < 0 {
                 i += items.len() as i64;
             }
@@ -403,21 +461,17 @@ fn slice<T>(items: &[T], offset: i64, length: Option<i64>) -> &[T] {
     &items[start as usize..end.clamp(start, len) as usize]
 }
 
-fn change_case(s: &str, upper: bool, all: bool) -> String {
-    let convert = |s: &str| {
-        if upper {
-            s.to_uppercase()
-        } else {
-            s.to_lowercase()
+fn change_case(s: &str, upper: bool, all: bool, only: Option<&Pattern>) -> String {
+    let mut out = String::with_capacity(s.len());
+    for (i, c) in s.chars().enumerate() {
+        let chosen = (all || i == 0) && only.map_or(true, |p| p.matches(&c.to_string()));
+        match (chosen, upper) {
+            (false, _) => out.push(c),
+            (true, true) => out.extend(c.to_uppercase()),
+            (true, false) => out.extend(c.to_lowercase()),
         }
-    };
-    match s.chars().next() {
-        Some(first) if !all => {
-            let rest = &s[first.len_utf8()..];
-            convert(&first.to_string()) + rest
-        }
-        _ => convert(s),
     }
+    out
 }
 
 /// Expand a word used as a pattern (`match`, `${x%pat}`). As with file
@@ -429,16 +483,24 @@ pub fn expand_pattern(shell: &mut Shell, word: &Word) -> String {
 }
 
 pub fn expand_tilde(s: &str) -> String {
-    if s == "~" {
-        if let Some(home) = crate::sys::home_dir() {
-            return home.to_string_lossy().to_string();
-        }
-    } else if let Some(rest) = s.strip_prefix("~/") {
-        if let Some(home) = crate::sys::home_dir() {
-            return home.join(rest).to_string_lossy().to_string();
-        }
+    let Some(rest) = s.strip_prefix('~') else {
+        return s.to_string();
+    };
+    let (user, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let home = match user {
+        "" => crate::sys::home_dir(),
+        "+" => std::env::current_dir().ok(),
+        "-" => std::env::var_os("OLDPWD").map(PathBuf::from),
+        name => crate::sys::user_home(name),
+    };
+    let Some(home) = home else {
+        return s.to_string();
+    };
+    if rest.contains('/') {
+        home.join(path).to_string_lossy().to_string()
+    } else {
+        home.to_string_lossy().to_string()
     }
-    s.to_string()
 }
 
 pub fn expand_glob(pattern: &str) -> Vec<String> {
@@ -537,7 +599,10 @@ fn format_glob_path(p: &Path, is_abs: bool) -> String {
     if is_abs {
         s
     } else {
-        s.strip_prefix("./").unwrap_or(&s).to_string()
+        // On Windows the entries of `.` are called `.\name`.
+        let bare = s.strip_prefix("./");
+        let bare = bare.or_else(|| s.strip_prefix(".\\").filter(|_| cfg!(windows)));
+        bare.unwrap_or(&s).to_string()
     }
 }
 

@@ -215,7 +215,7 @@ fn set_e_and_try_see_a_failed_subshell() {
 
 #[test]
 fn stray_parentheses_are_errors() {
-    for script in ["echo a )", "x=(a b)", "((i++))", "( )", "(echo a"] {
+    for script in ["echo a )", "x=(a b)", "echo ((i))", "( )", "(echo a"] {
         assert_eq!(run(script).2, 2, "{script}");
     }
 }
@@ -639,7 +639,6 @@ fn double_brackets_test_without_splitting() {
         "n\n"
     );
     assert_eq!(stdout("set -e; [[ a == b ]]; echo reached"), "");
-    assert!(intentshell::parser::parse_script("[[ a =~ b ]]").is_err());
     assert!(intentshell::parser::parse_script("[[ a").is_err());
 }
 
@@ -765,4 +764,116 @@ fn process_substitution_reaches_a_command_by_name() {
         ("one\ntwo\ngot a\ngot b\nHi\nin\nin\nvia\ny\n", 0),
         "{err}"
     );
+    // The endless loop ended with `head`, not at the loop guard.
+    assert_eq!(err, "");
+}
+
+// ---- expansion and arithmetic ----------------------------------------------
+
+#[test]
+fn lineno_indirect_and_transforms() {
+    assert_eq!(
+        stdout("echo $LINENO\n\necho $LINENO $((LINENO + 1))"),
+        "1\n3 4\n"
+    );
+    assert_eq!(
+        stdout("x=hi; p=x; echo ${!p}; set -- a b; n=2; echo ${!n}"),
+        "hi\nb\n"
+    );
+    assert_eq!(
+        stdout("x=\"it's ab\"; echo ${x@Q}; echo ${x@U} ${x@u}"),
+        "'it'\\''s ab'\nIT'S AB It's ab\n"
+    );
+    assert_eq!(
+        stdout("x=banana; echo ${x^^a} ${x^^[bn]} ${x^b}"),
+        "bAnAnA BaNaNa Banana\n"
+    );
+    assert_eq!(stdout("IFS=:; set -- a b; echo \"$*\""), "a:b\n");
+    assert_eq!(
+        stdout("x=1; [ -v x ] && echo set; [[ -v nope ]] || echo unset"),
+        "set\nunset\n"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn tilde_with_a_name() {
+    assert_eq!(
+        stdout("echo ~root/x"),
+        stdout("echo $(sh -c 'echo ~root')/x")
+    );
+    assert_eq!(stdout("echo ~no-such-user-here"), "~no-such-user-here\n");
+    assert_eq!(
+        stdout("x=$PWD; mkdir a; cd a; test ~- = $x && test ~+/b = $x/a/b && echo same"),
+        "same\n"
+    );
+}
+
+#[test]
+fn double_parentheses_are_arithmetic() {
+    assert_eq!(stdout("i=0; ((i++)); ((i += 5)); echo $i"), "6\n");
+    assert_eq!(run("((0))").2, 1);
+    assert_eq!(run("((2 > 1))").2, 0);
+    assert_eq!(stdout("if ((3 << 2 > 11)) then echo y; fi"), "y\n");
+    assert_eq!(stdout("set -e; ((0)); echo no"), "");
+    assert_eq!(
+        stdout("for ((i=0; i<6; i++)) do if ((i == 1)) then continue; fi; ((i == 3)) && break; echo $i; done"),
+        "0\n2\n"
+    );
+    assert_eq!(stdout("((echo a); echo b)"), "a\nb\n");
+}
+
+#[test]
+fn decimal_arithmetic() {
+    assert_eq!(
+        stdout("echo $((1.5 * 2)) $((7 / 2)) $((7 / 2.0)) $((0.5 + 0.25)) $((2 ** 0.5 > 1.4))"),
+        "3 3 3.5 0.75 1\n"
+    );
+    assert_eq!(stdout("x=2.5; ((x += 1)); echo $x"), "3.5\n");
+    assert_eq!(run("echo $((1.5 & 1))").2, 1);
+    assert_eq!(run("x=abc; echo ${x:1.5}").2, 1);
+}
+
+#[test]
+fn regular_expressions() {
+    let script = "v=release-1.22; if [[ $v =~ ^release-([0-9]+)\\.([0-9]+)$ ]] then echo ${BASH_REMATCH[1]},${BASH_REMATCH[2]}; fi";
+    assert_eq!(stdout(script), "1,22\n");
+    assert_eq!(run("re='a+b'; [[ aaab =~ $re ]]").2, 0);
+    assert_eq!(run("[[ aaab =~ 'a+b' ]]").2, 1);
+    assert_eq!(run("[[ 'a+b' =~ \"a+b\" ]]").2, 0);
+    assert_eq!(run("[[ abc =~ (x|b c) || x =~ (x|y) ]]").2, 0);
+    assert_eq!(run("[[ a =~ a( ]]").2, 2);
+}
+
+#[test]
+fn risk_looks_into_substitutions_but_not_at_comparisons() {
+    use intentshell::explain::explain_command;
+    use intentshell::risk::{assess_command, RiskLevel::*};
+    for (line, level) in [
+        ("((a > 5))", Safe),
+        ("if ((a > 5)) then echo hi; fi", Safe),
+        ("echo $((a > 5))", Safe),
+        ("[[ a > b ]]", Safe),
+        ("[[ $x =~ ^a(b|c)$ ]]", Safe),
+        ("echo '$(rm -r foo)'", Safe),
+        ("echo hi # $(rm -r foo)", Safe),
+        ("echo $((a > 5)) > f", Caution),
+        ("[[ a > b ]] && rm x", Caution),
+        ("cat <(sort a) > b", Caution),
+        ("echo \"$(rm -r foo | wc -l)\"", Dangerous),
+        ("echo `rm -r foo`", Dangerous),
+        ("x=$(cd a; rm -r foo)", Dangerous),
+        ("((x=$(rm -r foo)))", Dangerous),
+        ("((rm -r a); ls)", Dangerous),
+        ("[[ $(rm -r foo) == a ]]", Dangerous),
+        ("echo [[ ; rm -r foo ; echo ]]", Dangerous),
+    ] {
+        assert_eq!(assess_command(line).level, level, "{line}");
+    }
+    // A name that is not ASCII is no reason to fail.
+    assert_eq!(assess_command("日本語 x").level, Safe);
+    let text = explain_command("((a > 5)) && echo $(rm -r foo)");
+    assert!(text.contains("evaluate arithmetic"), "{text}");
+    assert!(text.contains("a substitution runs"), "{text}");
+    assert!(!text.contains("overwrite"), "{text}");
 }
