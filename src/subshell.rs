@@ -43,11 +43,11 @@ struct Saved {
     readonly: HashSet<String>,
     traps: HashMap<String, String>,
     getopts: crate::shellcmds::Getopts,
-    mask: Option<u32>,
+    changed_mask: Option<u32>,
 }
 
 impl Saved {
-    fn take(shell: &Shell) -> Saved {
+    fn take(shell: &mut Shell) -> Saved {
         Saved {
             vars: shell.vars.clone(),
             lists: shell.lists.clone(),
@@ -71,7 +71,7 @@ impl Saved {
             readonly: shell.readonly.clone(),
             traps: shell.traps.clone(),
             getopts: shell.getopts,
-            mask: crate::sys::umask(None),
+            changed_mask: shell.changed_mask.take(),
         }
     }
 
@@ -104,7 +104,10 @@ impl Saved {
         shell.readonly = self.readonly;
         shell.traps = self.traps;
         shell.getopts = self.getopts;
-        crate::sys::umask(self.mask);
+        if let Some(mask) = shell.changed_mask {
+            crate::sys::umask(Some(mask));
+        }
+        shell.changed_mask = self.changed_mask;
         crate::shellcmds::watch_signals(shell);
     }
 }

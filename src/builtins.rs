@@ -135,7 +135,7 @@ pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
         "builtin" | "exec" => 0,
         "local" => crate::shellcmds::local(shell, args),
         "readonly" => crate::shellcmds::readonly(shell, args),
-        "umask" => crate::shellcmds::umask(args),
+        "umask" => crate::shellcmds::umask(shell, args),
         "trap" => crate::shellcmds::trap(shell, args),
         "getopts" => crate::shellcmds::getopts(shell, args),
         "shift" => {

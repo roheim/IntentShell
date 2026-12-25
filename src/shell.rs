@@ -107,6 +107,8 @@ pub struct Shell {
     /// Commands of `trap`, by event name.
     pub traps: HashMap<String, String>,
     pub getopts: crate::shellcmds::Getopts,
+    /// The file mode mask before `umask` first changed it, for `( )`.
+    pub changed_mask: Option<u32>,
     /// How many function calls, and how many `( )` or `$( )`, are running.
     pub function_depth: usize,
     pub subshell_depth: usize,
@@ -196,6 +198,7 @@ impl Shell {
             readonly: HashSet::new(),
             traps: HashMap::new(),
             getopts: Default::default(),
+            changed_mask: None,
             function_depth: 0,
             subshell_depth: 0,
             last_background: None,

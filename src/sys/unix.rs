@@ -198,9 +198,22 @@ impl Drop for TerminalLoan {
 
 /// Set the file mode mask, or only read it; returns the one before.
 pub fn umask(mode: Option<u32>) -> Option<u32> {
-    // SAFETY: umask cannot fail. Reading it means setting and restoring it.
+    // Reading it any other way means setting it for a moment, which another
+    // thread creating a file would see.
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if mode.is_none() {
+        if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+            let line = status.lines().find_map(|l| l.strip_prefix("Umask:"));
+            if let Some(mask) = line.and_then(|v| u32::from_str_radix(v.trim(), 8).ok()) {
+                return Some(mask);
+            }
+        }
+    }
+    // SAFETY: umask cannot fail.
     unsafe {
-        let old = libc::umask(mode.unwrap_or(0) as libc::mode_t);
+        // 0o077 while reading: never more open than asked for.
+        let old = libc::umask(mode.unwrap_or(0o077) as libc::mode_t);
         if mode.is_none() {
             libc::umask(old);
         }
@@ -224,12 +237,21 @@ extern "C" fn note_signal(signal: c_int) {
     PENDING.fetch_or(1 << (signal & 31), Ordering::Relaxed);
 }
 
+/// What each signal did before a trap first changed it.
+static BEFORE: std::sync::Mutex<Vec<(c_int, libc::sighandler_t)>> =
+    std::sync::Mutex::new(Vec::new());
+
 fn set_disposition(name: &str, handler: libc::sighandler_t) -> bool {
     let Some((_, signal)) = TRAPPED.iter().find(|(n, _)| *n == name) else {
         return false;
     };
+    let mut before = BEFORE.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: the handler only touches an atomic.
-    unsafe { libc::signal(*signal, handler) != libc::SIG_ERR }
+    let old = unsafe { libc::signal(*signal, handler) };
+    if old != libc::SIG_ERR && !before.iter().any(|(s, _)| s == signal) {
+        before.push((*signal, old));
+    }
+    old != libc::SIG_ERR
 }
 
 /// Note the signal for `take_signal` instead of dying of it.
@@ -242,13 +264,18 @@ pub fn ignore_signal(name: &str) -> bool {
     set_disposition(name, libc::SIG_IGN)
 }
 
-/// Give a signal back what it did before. The interactive shell ignores Ctrl-C.
-pub fn release_signal(name: &str, interactive: bool) {
-    let ignore = interactive && name == "INT";
-    set_disposition(
-        name,
-        if ignore { libc::SIG_IGN } else { libc::SIG_DFL },
-    );
+/// Give a signal back what it did before any trap. One that no trap changed
+/// stays as it is, such as `HUP` ignored by `nohup`.
+pub fn release_signal(name: &str) {
+    let Some((_, signal)) = TRAPPED.iter().find(|(n, _)| *n == name) else {
+        return;
+    };
+    let mut before = BEFORE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(at) = before.iter().position(|(s, _)| s == signal) {
+        let (_, old) = before.remove(at);
+        // SAFETY: restoring a disposition that signal() returned.
+        unsafe { libc::signal(*signal, old) };
+    }
 }
 
 /// A caught signal that has arrived: its name and number.

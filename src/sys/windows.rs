@@ -376,7 +376,7 @@ pub fn ignore_signal(_name: &str) -> bool {
     false
 }
 
-pub fn release_signal(_name: &str, _interactive: bool) {}
+pub fn release_signal(_name: &str) {}
 
 pub fn take_signal() -> Option<(&'static str, i32)> {
     None

@@ -122,7 +122,7 @@ pub fn readonly(shell: &mut Shell, args: &[String]) -> i32 {
 }
 
 /// `umask [MODE]`, in octal.
-pub fn umask(args: &[String]) -> i32 {
+pub fn umask(shell: &mut Shell, args: &[String]) -> i32 {
     let mode = match args.first() {
         None => None,
         Some(a) => match u32::from_str_radix(a, 8).ok().filter(|m| *m <= 0o777) {
@@ -135,6 +135,9 @@ pub fn umask(args: &[String]) -> i32 {
     };
     match sys::umask(mode) {
         Some(old) => {
+            if mode.is_some() {
+                shell.changed_mask.get_or_insert(old);
+            }
             if mode.is_none() {
                 outln!("{old:04o}");
             }
@@ -208,7 +211,7 @@ pub fn watch_signals(shell: &Shell) -> bool {
             Some(_) => sys::catch_signal(name),
             None if cleanup => sys::catch_signal(name),
             None => {
-                sys::release_signal(name, shell.config.interactive);
+                sys::release_signal(name);
                 true
             }
         };
