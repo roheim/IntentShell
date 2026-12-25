@@ -51,6 +51,9 @@ pub struct Transaction {
     pub command: String,
     pub entries: Vec<FileEntry>,
     pub undone: bool,
+    /// How many paths `undo` left alone because the command did not make them.
+    #[serde(skip)]
+    pub kept: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,6 +161,7 @@ impl SnapshotStore {
             command: command.to_string(),
             entries,
             undone: false,
+            kept: 0,
         };
         self.save_new(&mut tx, prefix)?;
         Ok(Some(tx))
@@ -181,6 +185,7 @@ impl SnapshotStore {
             command: format!("snap save {label}"),
             entries,
             undone: false,
+            kept: 0,
         };
         self.save_new(&mut tx, "snap")?;
         Ok(tx)
@@ -348,6 +353,38 @@ impl SnapshotStore {
         out
     }
 
+    fn made_path(&self, id: &str) -> PathBuf {
+        self.tx_dir.join(format!("{id}.made"))
+    }
+
+    /// Write down what is inside the directories that the command of record
+    /// `id` made, so that `undo` can tell it from what is added later.
+    pub fn note_made(&self, id: &str, made: &[PathBuf]) {
+        fn walk(dir: &Path, list: &mut Vec<u8>) {
+            for child in fs::read_dir(dir).into_iter().flatten().flatten() {
+                let path = child.path();
+                list.extend_from_slice(path.to_string_lossy().as_bytes());
+                list.push(0);
+                if child.file_type().is_ok_and(|t| t.is_dir()) {
+                    walk(&path, list);
+                }
+            }
+        }
+        let is_dir = |p: &&PathBuf| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+        let dirs: Vec<&PathBuf> = made.iter().filter(is_dir).collect();
+        if dirs.is_empty() {
+            return;
+        }
+        let mut list = Vec::new();
+        for dir in dirs {
+            walk(dir, &mut list);
+        }
+        // Without the list `undo` removes the whole directory.
+        if let Err(e) = fs::write(self.made_path(id), list) {
+            errln!("intentshell: undo record {id}: {e}");
+        }
+    }
+
     pub fn last_undoable_tx(&self) -> Option<Transaction> {
         self.list_transactions()
             .into_iter()
@@ -363,6 +400,12 @@ impl SnapshotStore {
         let mut tx = self.load_tx(id)?;
         let mut restored = 0usize;
         let mut removed = 0usize;
+        let made: Option<std::collections::HashSet<String>> =
+            fs::read(self.made_path(id)).ok().map(|list| {
+                list.split(|b| *b == 0)
+                    .map(|p| String::from_utf8_lossy(p).into_owned())
+                    .collect()
+            });
 
         // First recreate dirs in forward order so nested files can be written
         for entry in &tx.entries {
@@ -416,10 +459,20 @@ impl SnapshotStore {
                 EntryKind::Missing => {
                     // Path didn't exist before transaction -> remove if created
                     if let Ok(meta) = fs::symlink_metadata(p) {
-                        if meta.is_dir() {
-                            let _ = fs::remove_dir_all(p);
-                        } else {
-                            let _ = fs::remove_file(p);
+                        match &made {
+                            Some(made) if meta.is_dir() => {
+                                let kept = remove_made(p, made);
+                                tx.kept += kept;
+                                if kept > 0 {
+                                    continue;
+                                }
+                            }
+                            _ if meta.is_dir() => {
+                                let _ = fs::remove_dir_all(p);
+                            }
+                            _ => {
+                                let _ = fs::remove_file(p);
+                            }
                         }
                         removed += 1;
                     }
@@ -438,6 +491,7 @@ impl SnapshotStore {
 
     pub fn delete_tx(&self, id: &str) -> Result<(), String> {
         let path = self.tx_dir.join(format!("{id}.json"));
+        let _ = fs::remove_file(self.made_path(id));
         fs::remove_file(path).map_err(|_| format!("snapshot '{id}' not found"))
     }
 
@@ -479,6 +533,7 @@ impl SnapshotStore {
         pruned.transactions = old.len();
         if !dry_run {
             for path in old {
+                let _ = fs::remove_file(path.with_extension("made"));
                 fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             }
         }
@@ -569,6 +624,26 @@ fn normalize_path(path: &Path) -> PathBuf {
     }
 }
 
+/// Remove from `dir` what is listed in `made`, and `dir` if that empties it.
+/// Returns how many files and directories stay because they are not listed.
+fn remove_made(dir: &Path, made: &std::collections::HashSet<String>) -> usize {
+    let mut kept = 0;
+    for child in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = child.path();
+        if !made.contains(path.to_string_lossy().as_ref()) {
+            kept += 1;
+        } else if child.file_type().is_ok_and(|t| t.is_dir()) {
+            kept += remove_made(&path, made);
+        } else {
+            let _ = fs::remove_file(&path);
+        }
+    }
+    if kept == 0 {
+        let _ = fs::remove_dir(dir);
+    }
+    kept
+}
+
 /// Identifies paths that a command + redirections will mutate so we can auto-snapshot them.
 pub fn extract_mutated_paths(
     args: &[String],
@@ -584,6 +659,8 @@ pub fn extract_mutated_paths(
     if args.is_empty() {
         return targets;
     }
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let args = &args[crate::risk::behind_wrappers(&words).unwrap_or(0)..];
     let canon = crate::winvocab::canonicalize(&args[0], &args[1..]);
     let (bin, rest): (&str, Vec<&str>) = match &canon {
         Some(c) => (c.bin, c.args.iter().map(|s| s.as_str()).collect()),
@@ -602,7 +679,15 @@ pub fn extract_mutated_paths(
         "rm" | "truncate" | "touch" | "mkdir" => {
             for p in positionals {
                 if !matches!(p, "/" | "/*" | "." | "..") && !crate::winvocab::is_root_like(p) {
-                    targets.push(absolutize(Path::new(p), cwd));
+                    let mut path = absolutize(Path::new(p), cwd);
+                    // `mkdir -p a/b` also makes `a`.
+                    if bin == "mkdir" {
+                        let missing = |p: &&Path| fs::symlink_metadata(p).is_err();
+                        if let Some(top) = path.ancestors().skip(1).take_while(missing).last() {
+                            path = top.into();
+                        }
+                    }
+                    targets.push(path);
                 }
             }
         }

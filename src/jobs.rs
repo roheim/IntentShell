@@ -111,6 +111,9 @@ pub fn foreground(
         state == State::Stopped || members.iter().any(|m| m.status.is_some_and(|s| s > 128));
     let modes = sys::take_terminal(damaged);
     if state != State::Stopped {
+        if members.last().is_some_and(|m| m.status == Some(130)) {
+            sys::mark_interrupted();
+        }
         return Ok(members.iter().map(|m| m.status.unwrap_or(1)).collect());
     }
     let id = add(shell, members, command, true);

@@ -118,15 +118,17 @@ pub fn ignore_sigint_in_shell() {
 }
 
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+static WATCHING: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn note_interrupt(_signal: c_int) {
     INTERRUPTED.store(true, Ordering::Relaxed);
 }
 
-/// Note Ctrl-C from now on instead of ignoring it, for a builtin that runs
-/// several programs and has to stop starting them.
+/// Note Ctrl-C from now on instead of ignoring it, while a line typed at the
+/// prompt runs.
 pub fn watch_interrupt() {
     INTERRUPTED.store(false, Ordering::Relaxed);
+    WATCHING.store(true, Ordering::Relaxed);
     let handler: extern "C" fn(c_int) = note_interrupt;
     unsafe {
         libc::signal(libc::SIGINT, handler as libc::sighandler_t);
@@ -138,10 +140,20 @@ pub fn interrupted() -> bool {
     INTERRUPTED.load(Ordering::Relaxed)
 }
 
-/// End `watch_interrupt`.
-pub fn unwatch_interrupt() {
+/// The program in the foreground was ended by Ctrl-C, which reached only it.
+pub fn mark_interrupted() {
+    if WATCHING.load(Ordering::Relaxed) {
+        INTERRUPTED.store(true, Ordering::Relaxed);
+    }
+}
+
+/// End `watch_interrupt`. Ctrl-C is ignored again, unless it has a trap.
+pub fn unwatch_interrupt(trapped: bool) {
     INTERRUPTED.store(false, Ordering::Relaxed);
-    ignore_sigint_in_shell();
+    WATCHING.store(false, Ordering::Relaxed);
+    if !trapped {
+        ignore_sigint_in_shell();
+    }
 }
 
 /// Make a child process start with the default SIGINT disposition.

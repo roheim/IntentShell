@@ -263,11 +263,10 @@ or
 Their output is shown, so redirect it with
 .B "> /dev/null"
 in scripts that should stay quiet.
-Setting an
+An
 .B INTENTSHELL_*
-variable in a startup file does not change the configuration of the running
-shell, because those variables are read earlier; use the matching builtin
-instead.
+variable that a startup file exports takes effect there, except
+.BR INTENTSHELL_HOME .
 See
 .BR ish\-config (5).
 .SH ENVIRONMENT

@@ -21,7 +21,8 @@ Input that is not finished continues on a `···` line: an open quote, `$(`, `$
 or list, a trailing `\`, `|`, `&&` or `||`, or an `if`, `match`, `for`, `while`,
 `try` or `fn` block without its `end`. `Ctrl+C` throws the pending lines away. `ish` ignores `SIGINT` itself, so
 `Ctrl+C` at the prompt only cancels the line, while programs you start receive
-the signal as usual.
+the signal as usual. While a line runs, `Ctrl+C` ends all of it, loops and
+functions included, with status 130.
 
 Finished background jobs are announced before the next prompt:
 `✓ [1] done  sleep 5`.

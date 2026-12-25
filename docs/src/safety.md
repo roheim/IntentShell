@@ -132,10 +132,9 @@ Dry Run  ✖ DANGEROUS  (no changes made)
 Variables and globs in the command's words are expanded for the preview, which
 is why `dryrun rm *.log` can list the matching files.
 
-> **Command substitutions are executed.** `$(...)` inside the words of a
-> previewed command is run to compute the expansion. `dryrun 'echo $(touch
-> x)'` creates `x`. Do not preview a line whose substitutions have side effects.
-> A plain assignment such as `x=$(cmd)` is not evaluated by the preview.
+Nothing in the line runs. `$(...)` and `<(...)` are shown as they are written,
+with a note that their result is not known, and `$((x++))` or `${x:=y}` leave
+the variable alone.
 
 `dryrun ? GOAL` previews whatever command the [intent planner](intent.md)
 proposes for the goal.

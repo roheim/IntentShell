@@ -163,11 +163,10 @@ pub fn assess_command(cmd_line: &str) -> RiskAssessment {
                 &mut reasons,
                 "Runs with elevated root privileges (sudo).",
             );
-            idx += 1;
-            if idx >= tokens.len() {
-                continue;
-            }
         }
+        let from_xargs = crate::winvocab::base_name(tokens[idx]) == "xargs";
+        idx += behind_wrappers(&tokens[idx..]).unwrap_or(0);
+        let undoable_before = undoable;
         let raw_bin = crate::winvocab::base_name(tokens[idx]);
         let raw_args = &tokens[idx + 1..];
         let owned_args: Vec<String> = raw_args.iter().map(|a| a.to_string()).collect();
@@ -431,6 +430,11 @@ pub fn assess_command(cmd_line: &str) -> RiskAssessment {
                 );
             }
             _ => {}
+        }
+
+        // The names come from the input, so nothing could be saved.
+        if from_xargs {
+            undoable = undoable_before;
         }
 
         // Check redirections (`2>&1` and `>&2` write to no file, `where size >
@@ -795,6 +799,39 @@ fn condition_end(text: &[char]) -> Option<usize> {
         i += 1;
     }
     None
+}
+
+/// Where the command starts in `words`, past programs that run another one:
+/// `env A=1 nice -n 5 rm x` is about `rm`. `None` if there is no such program,
+/// or nothing after it.
+pub fn behind_wrappers(words: &[&str]) -> Option<usize> {
+    let mut at = 0;
+    loop {
+        // Options that take the next word, and words before the command.
+        let (with_value, mut operands) = match crate::winvocab::base_name(words.get(at)?) {
+            "env" => (&["-u", "-C", "-S"][..], 0),
+            "nice" => (&["-n"][..], 0),
+            "nohup" | "setsid" => (&[][..], 0),
+            "stdbuf" => (&["-i", "-o", "-e"][..], 0),
+            "timeout" => (&["-k", "-s"][..], 1),
+            "xargs" => (&["-I", "-n", "-P", "-L", "-d", "-a", "-s", "-E"][..], 0),
+            "sudo" => (&["-u", "-g", "-h", "-p", "-C", "-D", "-U"][..], 0),
+            _ => return (at > 0).then_some(at),
+        };
+        let assigns = matches!(words[at], "env" | "sudo");
+        at += 1;
+        while let Some(word) = words.get(at) {
+            if with_value.contains(word) {
+                at += 1;
+            } else if !word.starts_with('-') && !(assigns && word.contains('=')) {
+                if operands == 0 {
+                    break;
+                }
+                operands -= 1;
+            }
+            at += 1;
+        }
+    }
 }
 
 /// `segment` without `N>&M`, `N>&-` and `N<>`, which overwrite nothing.

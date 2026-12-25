@@ -3,8 +3,9 @@
 Builtins run inside the shell, so they can change its state, and they work in
 pipelines and with redirection like any other command. A builtin is found
 after aliases and functions and before programs in `$PATH`, so it shadows a
-program of the same name. In particular, **`env` is the structured table
-builtin, not `/usr/bin/env`**; run `/usr/bin/env` when you need the program.
+program of the same name. In particular, **`env` alone, or with one word, is
+the structured table builtin**. With options, an assignment or a command it is
+the program: `env -i sh`, `env LANG=C sort file`.
 
 `if`, `match`, `for`, `while`, `try`, `fn`, `return`, `break` and `continue`
 belong to the language, not to the builtins; see [Control flow and
@@ -32,7 +33,7 @@ syntax highlighting colors as a builtin.
 | `set -a`, `set -C`, `set -n`, `set -E`, `set -T`, `set -o` | `-a` (`allexport`) exports every variable that is set. `-C` (`noclobber`) makes `>` an error when the file exists; `>\|` still writes. `-n` (`noexec`) reads the rest of a script without running it. `-E` (`errtrace`) and `-T` (`functrace`) make functions, `( )` and `$( )` run the `ERR` and `DEBUG` traps too. `set -o` lists the options and `set +o` prints them as commands. |
 | `set -- ARG ...` | Replace `$1`, `$2`, ... with `ARG ...` (none: clear them). |
 | `unset [-v\|-f] NAME ...` | Remove variables from the shell and the environment, or with `-f` functions. Without either, a `NAME` that is no variable removes the function. |
-| `alias [NAME[=text] ...]` | Define an alias, show one (`alias NAME`), or list all. Aliases replace only the first word. |
+| `alias [NAME[=text] ...]` | Define an alias, show one (`alias NAME`), or list all. See [how the command word is resolved](language/overview.md#how-the-command-word-is-resolved). |
 | `unalias NAME ...` | Remove aliases. |
 | `type NAME ...`, `which NAME ...` | Say whether each name is an alias, a function, a builtin or a program (and its path). Status 1 if any is not found. |
 | `source FILE`, `. FILE` | Run `FILE` in the current shell, so its definitions and variables stay. `return` ends the file early. |

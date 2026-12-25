@@ -72,13 +72,11 @@ end
 # snap off > /dev/null
 ```
 
-> **Environment variables set in a startup file are too late for `INTENTSHELL_*`
-> settings.** The shell reads them before it runs the file, so
-> `export INTENTSHELL_AUTO_SNAP=0` there does nothing. Use the matching
-> builtin (`snap off`, `ai provider`, `ai model`, `ai auto`) or set the variable
-> in the environment you start `ish` from. In the other direction, a builtin in
-> a startup file wins over the variable: `ai provider ollama` overrides
-> `INTENTSHELL_LLM_PROVIDER=offline`.
+> **`INTENTSHELL_*` variables can be exported in a startup file too.** They take
+> effect at that line, except `INTENTSHELL_HOME`, which the shell needs before
+> it can find the file. A builtin further down wins over the variable, and an
+> `export` further down wins over the builtin. Outside startup files, exporting
+> one changes only the shells that are started later.
 
 ## Environment variables
 

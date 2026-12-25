@@ -8,7 +8,7 @@ use std::thread::{self, JoinHandle};
 use crate::ansi::{paint, DIM, MAGENTA, RED, YELLOW};
 use crate::ast::{
     ArmEnd, Command, CondExpr, FdOp, List, ListOp, Pipeline, Redirect, RedirectKind, SimpleCommand,
-    Statement, StmtKind,
+    Statement, StmtKind, Word, WordPart,
 };
 use crate::builtins::{is_builtin, run_builtin};
 use crate::expand::{
@@ -144,12 +144,20 @@ pub fn exec_statement(shell: &mut Shell, stmt: &Statement) -> i32 {
     if shell.options.noexec {
         return 0;
     }
-    closing_substitutions(shell, |shell| {
+    let mark = shell.made.borrow().len();
+    let status = closing_substitutions(shell, |shell| {
         if stmt.background {
             return run_in_background(shell, stmt);
         }
         exec_kind(shell, &stmt.kind)
-    })
+    });
+    // A background command is still at work, so there is no telling yet.
+    for (id, made) in shell.made.get_mut().split_off(mark) {
+        if !stmt.background {
+            shell.snapshots.note_made(&id, &made);
+        }
+    }
+    status
 }
 
 fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
@@ -218,18 +226,12 @@ fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
             body,
         } => {
             let mut status = 0;
-            let mut guard = 0usize;
             while (exec_condition(shell, condition) == 0) != *until && !shell.unwinding() {
                 status = exec_block(shell, body);
                 if shell.unwinding() {
                     break;
                 }
                 if loop_should_break(shell) {
-                    break;
-                }
-                guard += 1;
-                if guard > 1_000_000 {
-                    errln!("intentshell: while loop iteration guard reached");
                     break;
                 }
             }
@@ -728,6 +730,12 @@ fn exec_simple(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
     if expansion_failed(shell) {
         return 1;
     }
+    if name_is_quoted(cmd) {
+        shell.active_aliases.push(args[0].clone());
+        let status = run_command(shell, &args, &assigns, &redirs, &cmd.raw);
+        shell.active_aliases.pop();
+        return status;
+    }
     run_command(shell, &args, &assigns, &redirs, &cmd.raw)
 }
 
@@ -797,19 +805,94 @@ fn trace_command(shell: &Shell, args: &[String], assigns: &[(String, String)]) {
     }
 }
 
-/// The text that alias `name` stands for, unless it starts with itself.
+/// The text that alias `name` stands for, unless it is being run already.
 fn alias_text(shell: &Shell, name: &str) -> Option<String> {
     shell
         .aliases
         .get(name)
-        .filter(|text| text.split_whitespace().next() != Some(name))
+        .filter(|_| !shell.active_aliases.iter().any(|a| a == name))
         .cloned()
+}
+
+/// Is the name of the command quoted (`\ls`, `'ls'`)? Then no alias is meant.
+fn name_is_quoted(cmd: &SimpleCommand) -> bool {
+    let quoted = |p: &WordPart| matches!(p, WordPart::SingleQuoted(_) | WordPart::DoubleQuoted(_));
+    (cmd.assignments.is_empty() && cmd.raw.trim_start().starts_with('\\'))
+        || cmd
+            .words
+            .first()
+            .is_some_and(|w| w.parts.iter().any(quoted))
+}
+
+/// `args` with the aliases in front replaced, and the names of these. Aliases
+/// that are more than a command with its words (a pipeline, a redirection)
+/// give `None`: they are run as text.
+fn expand_aliases(shell: &mut Shell, args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
+    let mut args = args.to_vec();
+    let mut used: Vec<String> = Vec::new();
+    // Where a name that may be an alias is. An alias that ends in a blank
+    // makes the word after it one too, as in `alias sudo='sudo '`.
+    let mut at = 0;
+    while let Some(name) = args.get(at).cloned() {
+        let Some(text) = alias_text(shell, &name).filter(|_| !used.contains(&name)) else {
+            break;
+        };
+        let words = plain_words(&text)?;
+        let words = expand_words(shell, &words);
+        let next = at + words.len();
+        args.splice(at..=at, words);
+        used.push(name);
+        if text.ends_with([' ', '\t']) {
+            // The words so far are settled only if they are not aliases.
+            let again = alias_text(shell, &args[at]).is_some_and(|_| !used.contains(&args[at]));
+            if !again {
+                at = next;
+            }
+        }
+    }
+    (!args.is_empty()).then_some((args, used))
+}
+
+/// The words of `text` if it is one command and nothing else.
+fn plain_words(text: &str) -> Option<Vec<Word>> {
+    let mut script = parse_script(text).ok()?;
+    let statement = script.statements.pop()?;
+    let StmtKind::List(mut list) = statement.kind else {
+        return None;
+    };
+    let plain = script.statements.is_empty()
+        && !statement.background
+        && list.rest.is_empty()
+        && !list.first.negated
+        && !list.first.timed
+        && list.first.commands.len() == 1;
+    match list.first.commands.pop()? {
+        Command::Simple(c)
+            if plain
+                && c.assignments.is_empty()
+                && c.redirects.is_empty()
+                && !c.words.is_empty() =>
+        {
+            Some(c.words)
+        }
+        _ => None,
+    }
+}
+
+/// `env NAME=VALUE PROGRAM`, `env -i` and the like are for the program. The
+/// builtin is the table: `env`, `env WORD` and `env --json`.
+fn runs_program(args: &[String]) -> bool {
+    let options = |a: &&String| a.starts_with('-') && *a != "--json";
+    args.iter().filter(|a| *a != "--json").count() > 1
+        || args.iter().any(|a| a.contains('='))
+        || args.iter().any(|a| options(&a))
 }
 
 /// `where` is also an English word and a Windows program: it is the table
 /// filter only when it has input or is followed by a comparison.
 fn is_builtin_call(args: &[String]) -> bool {
     is_builtin(&args[0])
+        && !(args[0] == "env" && runs_program(&args[1..]))
         && (args[0] != "where"
             || args.len() == 1
             || ioctx::stdin_redirected()
@@ -850,16 +933,27 @@ fn run_command(
         return exec_replace(shell, &args[1..], assigns, redirs);
     }
 
-    // Check alias expansion (single level, avoid infinite recursion)
-    if let Some(mut expanded) = alias_text(shell, bin).filter(|_| !plain) {
-        for a in &args[1..] {
-            expanded.push(' ');
-            expanded.push_str(&quote_if_needed(a));
-        }
-        if !maybe_auto_snapshot(shell, &[], &written_files(redirs), raw) {
-            return 1;
-        }
-        return with_redirects(redirs, || eval_script(shell, &expanded));
+    if let Some(mut text) = alias_text(shell, bin).filter(|_| !plain) {
+        let mark = shell.active_aliases.len();
+        let status = if let Some((words, used)) = expand_aliases(shell, args) {
+            shell.active_aliases.extend(used);
+            run_command(shell, &words, assigns, redirs, raw)
+        } else {
+            if !maybe_auto_snapshot(shell, &[], &written_files(redirs), raw) {
+                return 1;
+            }
+            shell.active_aliases.push(bin.clone());
+            for a in &args[1..] {
+                text.push(' ');
+                text.push_str(&quote_if_needed(a));
+            }
+            for (name, value) in assigns.iter().rev() {
+                text.insert_str(0, &format!("{name}={} ", quote_if_needed(value)));
+            }
+            with_redirects(redirs, || eval_script(shell, &text))
+        };
+        shell.active_aliases.truncate(mark);
+        return status;
     }
 
     // Shell function call
@@ -877,7 +971,9 @@ fn run_command(
 
     // Builtins
     let piped_file = redirs.iter().any(|(k, _)| k.feeds_stdin());
-    if is_builtin_call(args) || (piped_file && is_builtin(bin)) {
+    if is_builtin_call(args)
+        || (piped_file && is_builtin(bin) && !(bin == "env" && runs_program(&args[1..])))
+    {
         shell.expand_failed = false;
         // `IFS=: read a b`: these see what is assigned in front of them.
         let status = if matches!(
@@ -1733,6 +1829,8 @@ enum Work<'a> {
     Internal {
         args: Vec<String>,
         assigns: Vec<(String, String)>,
+        /// The name was quoted, so it is no alias.
+        quoted: bool,
     },
     Block(&'a StmtKind),
     Assignments(&'a SimpleCommand),
@@ -1781,7 +1879,7 @@ fn expand_stage<'a>(shell: &mut Shell, cmd: &'a Command, first: bool) -> Stage<'
             }
         }
     };
-    let args = expand_words(shell, &cmd.words);
+    let mut args = expand_words(shell, &cmd.words);
     if args.is_empty() {
         return Stage {
             work: Work::Assignments(cmd),
@@ -1791,13 +1889,32 @@ fn expand_stage<'a>(shell: &mut Shell, cmd: &'a Command, first: bool) -> Stage<'
     }
     let assigns = expand_assignments(shell, cmd);
     let redirs = expand_redirects(shell, &cmd.redirects);
+    let quoted = name_is_quoted(cmd);
+    let mut settled = quoted;
+    // A program behind an alias runs beside the others, like any program.
+    if !quoted && alias_text(shell, &args[0]).is_some() {
+        if let Some((words, _)) = expand_aliases(shell, &args) {
+            let name = &words[0];
+            if !shell.functions.contains_key(name)
+                && !is_builtin(name)
+                && !matches!(name.as_str(), "command" | "builtin" | "exec")
+            {
+                args = words;
+                settled = true;
+            }
+        }
+    }
     let bin = &args[0];
-    let internal = alias_text(shell, bin).is_some()
+    let internal = (!settled && alias_text(shell, bin).is_some())
         || shell.functions.contains_key(bin)
         || is_builtin_call(&args)
-        || (!first && is_builtin(bin));
+        || (!first && is_builtin(bin) && !(bin == "env" && runs_program(&args[1..])));
     let work = if internal {
-        Work::Internal { args, assigns }
+        Work::Internal {
+            args,
+            assigns,
+            quoted,
+        }
     } else if let Some(rewritten) = native_rewrite(shell, &args, &assigns) {
         match rewritten {
             Ok(r) => Work::External {
@@ -1979,8 +2096,18 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[Command]) -> i32 {
 
 fn run_internal_stage(shell: &mut Shell, stage: &Stage) -> i32 {
     match &stage.work {
-        Work::Internal { args, assigns } => {
-            run_command(shell, args, assigns, &stage.redirs, stage.raw)
+        Work::Internal {
+            args,
+            assigns,
+            quoted,
+        } => {
+            let mark = shell.active_aliases.len();
+            if *quoted {
+                shell.active_aliases.push(args[0].clone());
+            }
+            let status = run_command(shell, args, assigns, &stage.redirs, stage.raw);
+            shell.active_aliases.truncate(mark);
+            status
         }
         Work::Block(kind) => exec_redirected_block(shell, kind, &stage.redirs, stage.raw),
         Work::Assignments(cmd) => exec_simple(shell, cmd),
@@ -2055,6 +2182,11 @@ fn maybe_auto_snapshot(
         shell.config.auto_snapshot_max_bytes,
     ) {
         Ok(Some(tx)) => {
+            let new = tx.entries.iter().filter(|e| !e.existed);
+            let new: Vec<_> = new.map(|e| e.path.clone().into()).collect();
+            if !new.is_empty() {
+                shell.made.borrow_mut().push((tx.id.clone(), new));
+            }
             if shell.config.interactive {
                 errln!(
                     "{}",

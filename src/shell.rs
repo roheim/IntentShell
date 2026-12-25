@@ -98,6 +98,17 @@ pub struct Shell {
     /// the items joined by spaces.
     pub lists: HashMap<String, Vec<String>>,
     pub aliases: HashMap<String, String>,
+    /// Aliases being run now. Their names mean the command itself, so
+    /// `alias ls='ls -l'` works and a circle of aliases ends.
+    pub active_aliases: Vec<String>,
+    /// Startup files are running: `INTENTSHELL_*` set there takes effect.
+    pub in_startup: bool,
+    /// A preview is being made. Commands in it are kept here instead of being
+    /// run, and variables do not change.
+    pub preview: Option<Vec<String>>,
+    /// Directories that commands made, by record, until what they put inside
+    /// is written down for `undo`.
+    pub made: std::cell::RefCell<Vec<(String, Vec<std::path::PathBuf>)>>,
     pub functions: HashMap<String, FunctionDef>,
     pub positional_args: Vec<String>,
     pub last_status: i32,
@@ -223,6 +234,10 @@ impl Shell {
             vars: HashMap::new(),
             lists: HashMap::new(),
             aliases: HashMap::new(),
+            active_aliases: Vec::new(),
+            in_startup: false,
+            preview: None,
+            made: Default::default(),
             functions: HashMap::new(),
             positional_args: Vec::new(),
             last_status: 0,
@@ -433,7 +448,7 @@ impl Shell {
     }
 
     pub fn set_var(&mut self, name: &str, value: &str) {
-        if self.is_protected(name) {
+        if self.preview.is_some() || self.is_protected(name) {
             return;
         }
         let value = self.converted(name, value);
@@ -446,6 +461,7 @@ impl Shell {
             self.options.allexport && crate::parser::is_valid_ident(name) && !value.contains('\0');
         if export || env::var_os(name).is_some() {
             env::set_var(name, &value);
+            self.apply_setting(name);
         }
         self.vars.insert(name.to_string(), value);
     }
@@ -490,6 +506,29 @@ impl Shell {
         };
         self.vars.insert(name.to_string(), val.clone());
         env::set_var(name, val);
+        self.apply_setting(name);
+    }
+
+    /// The shell reads `INTENTSHELL_*` before the startup files. One that a
+    /// startup file exports takes effect here.
+    fn apply_setting(&mut self, name: &str) {
+        if !self.in_startup || !name.starts_with("INTENTSHELL_") {
+            return;
+        }
+        let now = Config::default();
+        match name {
+            "INTENTSHELL_AUTO_SNAP" => self.config.auto_snapshot = now.auto_snapshot,
+            "INTENTSHELL_SNAP_MAX_MB" => {
+                self.config.auto_snapshot_max_bytes = now.auto_snapshot_max_bytes;
+            }
+            "INTENTSHELL_AUTO_INTENT" => self.config.auto_intent = now.auto_intent,
+            "INTENTSHELL_LLM_PROVIDER" => self.config.llm_provider = now.llm_provider,
+            "INTENTSHELL_LLM_MODEL" => self.config.llm_model = now.llm_model,
+            "INTENTSHELL_LLM_URL" => self.config.llm_url = now.llm_url,
+            "INTENTSHELL_THEME" => crate::theme::init_from_env(),
+            // The others are read when they are needed.
+            _ => {}
+        }
     }
 
     /// Programs no longer get the variable; the shell keeps it.
@@ -511,12 +550,14 @@ impl Shell {
     }
 
     /// Is something unwinding the evaluator (`exit`, `return`, a failure on
-    /// its way to `catch`, or a pipe whose reader is gone)?
+    /// its way to `catch`, a pipe whose reader is gone, or Ctrl-C at the
+    /// prompt)?
     pub fn unwinding(&self) -> bool {
         self.should_exit.is_some()
             || self.return_signal.is_some()
             || self.fail_signal.is_some()
             || crate::ioctx::pipe_closed()
+            || crate::sys::interrupted()
     }
 
     pub fn git_branch(&self) -> Option<String> {

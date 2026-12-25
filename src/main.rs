@@ -154,7 +154,17 @@ fn main() {
 
                 let cwd_str = shell.cwd().to_string_lossy().to_string();
                 intentshell::hooks::run(&mut shell, "preexec", &[trimmed.to_string()]);
-                let code = eval_script(&mut shell, trimmed);
+                // A trap for INT sees Ctrl-C itself.
+                let watch = !shell.traps.contains_key("INT");
+                if watch {
+                    intentshell::sys::watch_interrupt();
+                }
+                let mut code = eval_script(&mut shell, trimmed);
+                if watch && intentshell::sys::interrupted() {
+                    code = 130;
+                    shell.last_status = code;
+                }
+                intentshell::sys::unwatch_interrupt(shell.traps.contains_key("INT"));
                 shell.return_signal = None;
                 intentshell::hooks::run(
                     &mut shell,

@@ -10,11 +10,9 @@ A builtin is found after aliases and functions and before programs in
 a builtin therefore shadows a program of the same name.
 In particular
 .B env
-is the structured table builtin described below, not
-.BR env (1);
-run
-.B /usr/bin/env
-to get the program.
+alone or with one word is the structured table builtin described below.
+With options, an assignment or a command it is the program
+.BR env (1).
 .PP
 The list below is the complete set.
 It is also what tab completion offers and what syntax highlighting colors as
@@ -135,7 +133,9 @@ that is no variable removes the function.
 Define an alias, show one (\c
 .BI alias " NAME" ),
 or, with no arguments, list all aliases.
-Aliases replace only the first word of a command.
+See
+.BR ish\-language (7)
+for how they are expanded.
 .B ish
 starts with three aliases:
 .B ll

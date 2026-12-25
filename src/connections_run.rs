@@ -512,14 +512,8 @@ pub fn cmd(shell: &mut Shell, args: &[String]) -> i32 {
     progress(0);
     crate::ioctx::flush();
     // In a script, Ctrl-C ends the shell and every `ssh` with it.
-    if interactive {
-        crate::sys::watch_interrupt();
-    }
     let outcomes = run_all(&commands, options.jobs, options.timeout, progress);
-    let interrupted = interactive && crate::sys::interrupted();
-    if interactive {
-        crate::sys::unwatch_interrupt();
-    }
+    let interrupted = crate::sys::interrupted();
     if show {
         err!("\r\x1b[K");
     }

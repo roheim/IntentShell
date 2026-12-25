@@ -140,8 +140,12 @@ The first word of a simple command is resolved in this order:
 An
 .B alias
 of that name.
-Only the first word is replaced, and an alias whose text begins with its own
-name is not expanded again.
+A quoted name
+.RB ( \(rsls )
+is no alias.
+The text may start with another alias, or with its own name, which then means
+the command.
+An alias that ends in a blank makes the next word an alias too.
 .IP 2. 3
 A shell function defined with
 .BR fn .
@@ -819,7 +823,9 @@ end
 .RE
 .PP
 Runs the body for as long as the condition succeeds.
-A loop that would run more than one million times is stopped with an error.
+At the prompt
+.B Ctrl+C
+stops an endless loop.
 .SS break and continue
 .B break
 leaves the innermost
