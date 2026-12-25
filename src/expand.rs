@@ -151,14 +151,17 @@ fn expand_fields(shell: &mut Shell, parts: &[WordPart]) -> Vec<Field> {
                 cur.pattern.push_str(&text.replace('\\', "\\\\"));
             }
             WordPart::DoubleQuoted(inner) => {
-                let is_args = |p: &WordPart| matches!(p, WordPart::Var(n) if n == "@");
+                // `"$@"` and `"${@:2}"` keep one word for each argument.
+                let is_args = |p: &WordPart| matches!(p, WordPart::Var(n) | WordPart::Param { name: n, op: ParamOp::Substring { .. }, .. } if n == "@");
                 if inner.is_empty() {
                     f.push("");
                 }
                 for p in inner {
                     if is_args(p) {
-                        let items = shell.positional_args.clone();
-                        f.push_items(&items);
+                        match p {
+                            WordPart::Var(_) => f.push_items(&shell.positional_args.clone()),
+                            _ => f.push_value(expand_part(shell, p)),
+                        }
                     } else {
                         let s = expand_part(shell, p).into_text();
                         f.push(&s);
@@ -271,6 +274,21 @@ fn expand_param(shell: &mut Shell, name: &str, op: &ParamOp) -> Value {
         op,
         ParamOp::Default(_) | ParamOp::Assign(_) | ParamOp::Alternative(_) | ParamOp::Required(_)
     );
+    // `${@:2}` counts arguments, from `$0` as argument 0.
+    if let ParamOp::Substring { offset, length } = op {
+        if name == "@" || name == "*" {
+            let offset = expand_arith(shell, offset);
+            let length = length.as_ref().map(|l| expand_arith(shell, l));
+            let mut all = vec![shell.script_name.clone()];
+            all.extend(shell.positional_args.iter().cloned());
+            let chosen = slice(&all, offset, length);
+            return if name == "@" {
+                Value::List(chosen.to_vec())
+            } else {
+                Value::Text(chosen.join(" "))
+            };
+        }
+    }
     let base = match shell.get_list(name) {
         Some(items) => Value::List(items.to_vec()),
         None if may_be_unset => Value::Text(shell.get_var(name).unwrap_or_default()),

@@ -32,6 +32,7 @@ with `end`.
 |---|---|
 | `\c` | quotes the next character, also in patterns: `rm \*` removes a file called `*` |
 | `'...'` | everything literal |
+| `$'...'` | literal, with escapes such as `\n`, `\t`, `\x41` and `\u00e9` decoded |
 | `"..."` | keeps spacing; expands `$VAR`, `${VAR}`, `$(...)` and `$((...))`. A backslash escapes only `"`, `\`, `$` and a backquote inside; before any other character it stays. |
 
 ```ish

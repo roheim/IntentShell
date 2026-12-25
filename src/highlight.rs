@@ -77,9 +77,12 @@ fn highlight_standard(line: &str) -> String {
         if c == '\'' {
             let start = i;
             i += 1;
+            // In `$'...'` a backslash quotes the closing quote too.
+            let ansi = start > 0 && chars[start - 1] == '$';
             while i < chars.len() && chars[i] != '\'' {
-                i += 1;
+                i += if ansi && chars[i] == '\\' { 2 } else { 1 };
             }
+            i = i.min(chars.len());
             if i < chars.len() {
                 i += 1;
             }

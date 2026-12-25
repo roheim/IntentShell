@@ -93,15 +93,10 @@ pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
             0
         }
         "echo" => cmd_echo(args),
-        "printf" => cmd_printf(args),
+        "printf" => cmd_printf(shell, args),
         "export" => cmd_export(shell, args),
         "set" => cmd_set(shell, args),
-        "unset" => {
-            for a in args {
-                shell.unset_var(a);
-            }
-            0
-        }
+        "unset" => cmd_unset(shell, args),
         "alias" => cmd_alias(shell, args),
         "unalias" => {
             for a in args {
@@ -274,7 +269,37 @@ fn cmd_echo(args: &[String]) -> i32 {
     0
 }
 
-fn cmd_printf(args: &[String]) -> i32 {
+/// `unset [-v|-f] NAME...`: a variable, or with `-f` a function. Without
+/// either, the function goes when there is no such variable.
+fn cmd_unset(shell: &mut Shell, args: &[String]) -> i32 {
+    let (option, names) = match args.first().map(String::as_str) {
+        Some(o @ ("-f" | "-v")) => (Some(o), &args[1..]),
+        _ => (None, args),
+    };
+    for name in names {
+        let is_var = shell.get_var(name).is_some() || shell.get_list(name).is_some();
+        if option == Some("-f") || (option.is_none() && !is_var) {
+            shell.functions.remove(name);
+        }
+        if option != Some("-f") {
+            shell.unset_var(name);
+        }
+    }
+    0
+}
+
+fn cmd_printf(shell: &mut Shell, args: &[String]) -> i32 {
+    // `printf -v NAME FORMAT ...` puts the text into NAME.
+    let (target, args) = match args {
+        [option, name, rest @ ..] if option == "-v" => {
+            if !crate::parser::is_valid_ident(name) {
+                errln!("intentshell: printf: '{name}' is not a name");
+                return 2;
+            }
+            (Some(name), rest)
+        }
+        _ => (None, args),
+    };
     let args = match args.first() {
         Some(a) if a == "--" => &args[1..],
         _ => args,
@@ -283,7 +308,10 @@ fn cmd_printf(args: &[String]) -> i32 {
         return 0;
     };
     let (text, problem) = crate::printf::format(fmt, &args[1..], unescape);
-    out!("{text}");
+    match target {
+        Some(name) => shell.set_var(name, &text),
+        None => out!("{text}"),
+    }
     match problem {
         Some(p) => {
             errln!("intentshell: printf: {p}");
@@ -591,32 +619,66 @@ fn pause(shell: &mut Shell) {
     }
 }
 
+/// `read [-r] [-p PROMPT] [-a NAME] [NAME...]`
 fn cmd_read(shell: &mut Shell, args: &[String]) -> i32 {
     let mut prompt = None;
-    let mut var_name = "REPLY".to_string();
-    let mut i = 0;
-    while i < args.len() {
-        if args[i] == "-p" && i + 1 < args.len() {
-            prompt = Some(args[i + 1].clone());
-            i += 2;
-        } else {
-            var_name = args[i].clone();
-            i += 1;
+    let mut list = None;
+    let mut names = Vec::new();
+    let mut args = args.iter();
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            // Backslashes are always kept as they are.
+            "-r" => {}
+            "-p" => prompt = args.next(),
+            "-a" => list = args.next(),
+            "--" => {
+                names.extend(args.by_ref());
+            }
+            option if option.starts_with('-') && option.len() > 1 => {
+                errln!("intentshell: read: unsupported option '{option}' (it has -r, -p and -a)");
+                return 2;
+            }
+            _ => names.push(a),
         }
+    }
+    if let Some(bad) = names
+        .iter()
+        .copied()
+        .chain(list)
+        .find(|n| !crate::parser::is_valid_ident(n))
+    {
+        errln!("intentshell: read: '{bad}' is not a name");
+        return 2;
     }
     if let Some(p) = prompt {
         out!("{p}");
         crate::ioctx::flush();
     }
     let mut line = String::new();
-    match crate::ioctx::read_line(&mut line) {
-        Ok(0) => 1,
-        Ok(_) => {
-            shell.set_var(&var_name, line.trim_end_matches(&['\n', '\r'][..]));
-            0
-        }
-        Err(_) => 1,
+    let status = match crate::ioctx::read_line(&mut line) {
+        Ok(0) | Err(_) => 1,
+        Ok(_) => 0,
+    };
+    let blank = |c: char| c == ' ' || c == '\t';
+    let line = line.trim_end_matches(['\n', '\r']);
+    if let Some(name) = list {
+        let items = line.split(blank).filter(|w| !w.is_empty());
+        shell.set_list(name, items.map(str::to_string).collect());
+        return status;
     }
+    let Some((last, first)) = names.split_last() else {
+        shell.set_var("REPLY", line);
+        return status;
+    };
+    // One word for each name, and what is left of the line for the last.
+    let mut rest = line.trim_matches(blank);
+    for name in first {
+        let (word, after) = rest.split_once(blank).unwrap_or((rest, ""));
+        shell.set_var(name, word);
+        rest = after.trim_start_matches(blank);
+    }
+    shell.set_var(last, rest);
+    status
 }
 
 /// `snap prune [--days N] [--all] [--dry-run]`

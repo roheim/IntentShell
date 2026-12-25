@@ -314,6 +314,15 @@ impl Shell {
                 self.random.set(x);
                 Some((x % 32768).to_string())
             }
+            "-" => {
+                let flags = [
+                    (self.errexit, 'e'),
+                    (self.config.interactive, 'i'),
+                    (self.nounset, 'u'),
+                    (self.xtrace, 'x'),
+                ];
+                Some(flags.iter().filter(|f| f.0).map(|f| f.1).collect())
+            }
             "SECONDS" => Some(self.started.elapsed().as_secs().to_string()),
             "UID" => crate::sys::process_owner().map(|id| id.to_string()),
             "PPID" => crate::sys::parent_id().map(|id| id.to_string()),

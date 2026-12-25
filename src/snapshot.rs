@@ -144,14 +144,13 @@ impl SnapshotStore {
             return Ok(None);
         }
 
-        let id = self.next_id(match kind {
+        let prefix = match kind {
             TxKind::Auto => "tx",
             TxKind::Snapshot => "snap",
             TxKind::Undo => "undo",
-        });
-
-        let tx = Transaction {
-            id,
+        };
+        let mut tx = Transaction {
+            id: String::new(),
             timestamp: now_unix(),
             kind,
             label: label.to_string(),
@@ -160,7 +159,7 @@ impl SnapshotStore {
             entries,
             undone: false,
         };
-        self.save_tx(&tx)?;
+        self.save_new(&mut tx, prefix)?;
         Ok(Some(tx))
     }
 
@@ -173,9 +172,8 @@ impl SnapshotStore {
         let mut entries = Vec::new();
         let mut total_bytes = 0u64;
         self.capture_single(dir, &mut entries, &mut total_bytes, max_bytes, true)?;
-        let id = self.next_id("snap");
-        let tx = Transaction {
-            id,
+        let mut tx = Transaction {
+            id: String::new(),
             timestamp: now_unix(),
             kind: TxKind::Snapshot,
             label: label.to_string(),
@@ -184,7 +182,7 @@ impl SnapshotStore {
             entries,
             undone: false,
         };
-        self.save_tx(&tx)?;
+        self.save_new(&mut tx, "snap")?;
         Ok(tx)
     }
 
@@ -299,6 +297,31 @@ impl SnapshotStore {
         let path = self.tx_dir.join(format!("{}.json", tx.id));
         let json = serde_json::to_string_pretty(tx).map_err(|e| e.to_string())?;
         fs::write(path, json).map_err(|e| e.to_string())
+    }
+
+    /// Save a new record under a number no other has. Another shell, or a
+    /// background job, may be saving one at the same moment.
+    fn save_new(&self, tx: &mut Transaction, prefix: &str) -> Result<(), String> {
+        self.ensure_dirs().map_err(|e| e.to_string())?;
+        let next = self.next_id(prefix);
+        let mut number: usize = next
+            .rsplit('-')
+            .next()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(1);
+        loop {
+            tx.id = format!("{prefix}-{number:04}");
+            let path = self.tx_dir.join(format!("{}.json", tx.id));
+            match fs::File::options().write(true).create_new(true).open(path) {
+                Ok(mut file) => {
+                    let json = serde_json::to_string_pretty(tx).map_err(|e| e.to_string())?;
+                    return std::io::Write::write_all(&mut file, json.as_bytes())
+                        .map_err(|e| e.to_string());
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => number += 1,
+                Err(e) => return Err(e.to_string()),
+            }
+        }
     }
 
     pub fn load_tx(&self, id: &str) -> Result<Transaction, String> {

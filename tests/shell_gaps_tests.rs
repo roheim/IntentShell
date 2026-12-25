@@ -500,3 +500,82 @@ fn kill_reaches_every_program_of_a_job() {
     let (out, err, _) = run("sleep 30 | sleep 30 & kill %1; wait %1; echo $?");
     assert!(out.ends_with("\n143\n"), "{out}{err}");
 }
+
+// ---- commands that used to run and do the wrong thing -----------------------
+
+#[test]
+fn read_gives_each_name_a_word() {
+    assert_eq!(
+        stdout("read a b c <<< ' 1  2 3 4 '; echo \"[$a][$b][$c]\""),
+        "[1][2][3 4]\n"
+    );
+    assert_eq!(
+        stdout("read -r a b <<< one; echo \"[$a][$b]\""),
+        "[one][]\n"
+    );
+    assert_eq!(stdout("read -a l <<< 'x y'; echo ${#l} ${l[1]}"), "2 y\n");
+    assert_eq!(
+        stdout("read <<< '  kept  '; echo \"[$REPLY]\""),
+        "[  kept  ]\n"
+    );
+    assert_eq!(run("read -t 1 x").2, 2);
+}
+
+#[test]
+fn argument_slices_count_arguments() {
+    assert_eq!(
+        stdout("set -- abc 'b c' d; printf '[%s]' \"${@:2}\"; echo; printf '[%s]' ${@: -1}"),
+        "[b c][d]\n[d]"
+    );
+    assert_eq!(
+        stdout("set -- a b c; printf '[%s]' \"${*:2:1}\" \"${@:1:2}\""),
+        "[b][a][b]"
+    );
+}
+
+#[test]
+fn printf_v_unset_f_flags_and_ansi_quotes() {
+    assert_eq!(stdout("printf -v x '%03d' 7; echo $x"), "007\n");
+    assert_eq!(run("fn f() echo a end; unset -f f; f").2, 127);
+    assert_eq!(run("fn f() echo a end; unset f; f").2, 127);
+    assert_eq!(stdout("f=1; fn f() echo a end; unset f; f"), "a\n");
+    assert_eq!(stdout("set -eu; echo $-"), "eu\n");
+    assert_eq!(
+        stdout(r#"printf %s $'a\tb\'c\x41\101\u00e9\q'"#),
+        "a\tb'cAAé\\q"
+    );
+    assert_eq!(stdout(r#"echo "$'x'""#), "$'x'\n");
+    assert_eq!(stdout(r#"echo $(echo $'a\')b') ${none:-$'}'}"#), "a')b }\n");
+}
+
+#[test]
+fn records_saved_at_the_same_time_keep_their_own_numbers() {
+    use intentshell::snapshot::{SnapshotStore, TxKind};
+    let d = dir();
+    std::fs::write(d.join("f"), "x").unwrap();
+    let store = SnapshotStore::new(d.join("store"));
+    let threads: Vec<_> = (0..8)
+        .map(|_| {
+            let (store, d) = (store.clone(), d.clone());
+            std::thread::spawn(move || {
+                for _ in 0..10 {
+                    store
+                        .capture_paths(&[d.join("f")], TxKind::Auto, "c", "c", &d, 1024)
+                        .unwrap();
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+    assert_eq!(store.list_transactions().len(), 80);
+}
+
+#[test]
+fn an_escaped_quote_does_not_hide_a_command_from_the_rating() {
+    use intentshell::risk::{assess_command, RiskLevel};
+    for line in [r"echo $'a\'b'; rm -r build", r"echo \'; rm -r build"] {
+        assert_ne!(assess_command(line).level, RiskLevel::Safe, "{line}");
+    }
+}

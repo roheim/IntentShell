@@ -27,6 +27,7 @@ environment.
 | `$SECONDS` | seconds since the shell started |
 | `$UID`, `$PPID` | the user's and the parent process's ID (not on Windows) |
 | `$#` | number of positional parameters |
+| `$-` | the letters of the options in effect: `e`, `i`, `u`, `x` |
 | `$@` | all positional parameters, each as its own word, quoted or not; none at all when there are none |
 | `$*` | all positional parameters joined by single spaces, as one word |
 | `$0` | the script name, or the name given to `ish -c` (otherwise `intentshell`) |

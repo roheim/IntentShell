@@ -655,10 +655,26 @@ fn split_rough_segments(cmd: &str) -> Vec<&str> {
     let bytes = cmd.as_bytes();
     let mut in_single = false;
     let mut in_double = false;
+    // In `$'...'`, where a backslash quotes the closing quote too.
+    let mut ansi = false;
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
-            b'\'' if !in_double => in_single = !in_single,
+            // What a backslash quotes does not open, close or separate.
+            b'\\'
+                if (!in_single || ansi)
+                    && matches!(
+                        bytes.get(i + 1),
+                        Some(b'\'' | b'"' | b'|' | b';' | b'&' | b'\\' | b'$')
+                    ) =>
+            {
+                i += 1
+            }
+            b'$' if !in_single && !in_double && bytes.get(i + 1) == Some(&b'\'') => {
+                (in_single, ansi) = (true, true);
+                i += 1;
+            }
+            b'\'' if !in_double => (in_single, ansi) = (!in_single, false),
             b'"' if !in_single => in_double = !in_double,
             b'|' | b';' if !in_single && !in_double => {
                 parts.push(cmd[start..i].trim());
