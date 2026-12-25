@@ -889,6 +889,10 @@ fn split_blocks(segments: Vec<&str>) -> Vec<String> {
                 if word == "{" || word == "}" {
                     continue;
                 }
+                // As does `!(rm x)`.
+                if word.starts_with("!(") {
+                    word.remove(0);
+                }
                 let bare = word.trim_start_matches('(');
                 open += word.len() - bare.len();
                 word = bare.to_string();

@@ -148,10 +148,12 @@ fn numbers_in_other_bases() {
 
 #[test]
 fn printf_quotes_shortens_and_prints_times() {
-    assert_eq!(
-        stdout("printf '%q|' 'a b' '' \"it's\" '$x*'"),
-        "a\\ b|''|it\\'s|\\$x\\*|"
-    );
+    // A backslash is part of a path on Windows, so quotes are used there.
+    let quoted = match cfg!(windows) {
+        true => "'a b'|''|'it'\\''s'|'$x*'|",
+        false => "a\\ b|''|it\\'s|\\$x\\*|",
+    };
+    assert_eq!(stdout("printf '%q|' 'a b' '' \"it's\" '$x*'"), quoted);
     assert_eq!(
         stdout("printf '%g %g %g %G' 1.5 1000000 0.0001 0.00001"),
         "1.5 1e+06 0.0001 1E-05"
@@ -236,8 +238,127 @@ fn the_command_inside_is_rated() {
         "function f { rm -rf dist; }",
         "function f() { rm -rf dist; }",
         "for x in a b; { rm -rf dist; }",
+        "!(rm -rf dist; ls)",
     ] {
         assert_eq!(assess_command(line).level, RiskLevel::Dangerous, "{line}");
     }
     assert_eq!(assess_command("command -v rm").level, RiskLevel::Safe);
+}
+
+#[test]
+fn groups_of_patterns_in_tests_and_expansions() {
+    let script = "x=aaabbb
+[[ ab == @(ab|cd) && abab == +(ab) && x == *(ab)x && ab == ?(ab) ]] && echo 1
+[[ ab == !(ab|cd) ]] || echo 2
+[[ foobar == foo!(baz) ]] && echo 3
+[[ 'a|b' == @(a\\|b|c) && 'a b' == @(a b|c) ]] && echo 4
+case $x in
+  !(aaabbb|c)) echo no;;
+  +([ab])) echo 5;;
+esac
+echo ${x##+(a)} ${x%%+(b)} ${x//@(a|b)/-} ${x/+(a)/-}
+p='@(ab|cd)'; [[ ab == $p ]] || echo text";
+    assert_eq!(stdout(script), "1\n2\n3\n4\n5\nbbb aaa ------ -bbb\ntext\n");
+    // Quoted, it is a text.
+    assert_eq!(stdout("echo '@(a|b)' @(a|b)"), "@(a|b) @(a|b)\n");
+}
+
+#[test]
+fn an_exclamation_mark_before_a_subshell_negates_it() {
+    let script = "!(false) && echo 1; if !(true); then echo no; fi; [[ !(a == b) ]] && echo 2";
+    assert_eq!(stdout(script), "1\n2\n");
+}
+
+#[test]
+fn groups_of_patterns_match_files() {
+    let d = dir();
+    std::fs::create_dir_all(d.join("sub/deep")).unwrap();
+    for f in ["a.c", "b.h", "c.o", ".d", "sub/x", "sub/deep/x"] {
+        std::fs::write(d.join(f), "").unwrap();
+    }
+    let script = "echo !(*.o|sub|home); echo @(a|b).*; echo +([a-c]).[ch]; echo @(.d|a.c)
+echo sub/?(deep)/x sub/+(x|y); echo sub/**; rm !(a.c|sub|home); echo *.*";
+    assert_eq!(
+        run_with(&d, script, "").0.replace('\\', "/"),
+        "a.c b.h\na.c b.h\na.c b.h\n.d a.c\nsub/deep/x sub/x\nsub/ sub/deep sub/deep/x sub/x\na.c\n"
+    );
+}
+
+#[test]
+fn shopt_changes_how_patterns_work() {
+    let d = dir();
+    std::fs::write(d.join(".a"), "").unwrap();
+    std::fs::write(d.join("b1"), "").unwrap();
+    let run = |script: &str| run_with(&d, script, "").0;
+    assert_eq!(run("shopt -s nullglob; echo x *.zz y '*.zz'"), "x y *.zz\n");
+    assert_eq!(
+        run("shopt -s dotglob; echo ?[a1]; shopt -u dotglob; echo ?[a1]"),
+        ".a b1\nb1\n"
+    );
+    assert_eq!(run("shopt -s nocaseglob; echo B*"), "b1\n");
+    assert_eq!(run("shopt -s failglob\necho *.zz\necho $?"), "1\n");
+    let script = "shopt -s nocasematch; x=AbA; echo ${x//a/-}
+[[ ABC == a*c && FOO =~ ^f(o+)$ ]] && echo ${BASH_REMATCH[1]}
+case Q in q) echo q;; esac; [ A = a ] || echo test";
+    assert_eq!(run(script), "-b-\nOO\nq\ntest\n");
+}
+
+#[test]
+fn shopt_shows_and_checks_options() {
+    assert_eq!(
+        stdout("shopt -q nullglob || echo off; shopt -s nullglob; (shopt -u nullglob; shopt -p nullglob); shopt nullglob"),
+        "off\nshopt -u nullglob\nnullglob       \ton\n"
+    );
+    assert_eq!(
+        stdout("shopt -so errexit; shopt -po errexit; false; echo no"),
+        "set -o errexit\n"
+    );
+    let (_, err, status) = run_with(&dir(), "shopt -s nope", "");
+    assert!(err.contains("nope") && status == 1, "{err}");
+    // Setting what always holds is fine, the opposite is not.
+    assert_eq!(
+        run_with(&dir(), "shopt -s checkwinsize histappend", "").2,
+        0
+    );
+    assert_eq!(run_with(&dir(), "shopt -s cdspell", "").2, 1);
+}
+
+#[test]
+fn shopt_changes_other_commands() {
+    assert_eq!(
+        stdout("shopt -s xpg_echo; echo 'a\\tb'; echo -E 'a\\tb'"),
+        "a\tb\na\\tb\n"
+    );
+    assert_eq!(
+        stdout("shopt -s execfail; exec ./missing; echo $?"),
+        "127\n"
+    );
+    assert_eq!(
+        stdout("set -e; x=$(false; echo a); echo $x; shopt -s inherit_errexit; x=$(false; echo a) || true; echo $x; x=$(false; echo a); echo no"),
+        "a\na\n"
+    );
+}
+
+#[test]
+fn source_looks_in_path_and_takes_arguments() {
+    let d = dir();
+    std::fs::create_dir_all(d.join("lib")).unwrap();
+    std::fs::write(d.join("lib/tool"), "echo \"tool $# $1\"\n").unwrap();
+    std::fs::write(d.join("here"), "echo \"here $1\"\n").unwrap();
+    let script =
+        "PATH=lib; set -- z; . tool a b; source here; echo $1; shopt -u sourcepath; . tool";
+    let (out, err, status) = run_with(&d, script, "");
+    assert_eq!(out, "tool 2 a\nhere z\nz\n");
+    assert!(err.contains("tool") && status == 1, "{err}");
+}
+
+#[test]
+fn a_variable_can_describe_itself() {
+    let script = "x=\"it's\"; echo \"${x@A}\"; declare -ir n=3; echo \"${n@A} ${n@a}\"
+l=(1 'b c'); echo \"${l[@]@A}\"; printf '<%s>' \"${l[@]@k}\"; echo; echo \"${l[@]@K}\"
+e='a\\tb'; echo \"${e@E}\"; echo \"[${none@A}${none@a}]\"; set -- a 'b c'; echo \"${@@A}\"";
+    assert_eq!(
+        stdout(script),
+        "x='it'\\''s'\ndeclare -ir n='3' ir\ndeclare -a l=('1' 'b c')\n<0><1><1><b c>\n0 '1' 1 'b c'\na\tb\n[]\nset -- 'a' 'b c'\n"
+    );
 }

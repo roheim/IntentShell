@@ -955,6 +955,17 @@ impl<'a> Walker<'a> {
             }
             "type" | "which" => self.commands.extend(texts.into_iter().flatten()),
             "export" | "set" => self.set_or_export(name, args, &texts, at, ctx),
+            "shopt" => {
+                let of_set = texts
+                    .iter()
+                    .flatten()
+                    .any(|t| t.starts_with('-') && t.contains('o'));
+                for t in texts.iter().flatten().filter(|_| !of_set) {
+                    if !t.starts_with('-') && !crate::shopt::exists(t) {
+                        self.error(at, format!("'shopt' has no option {t}"), "shopt lists them");
+                    }
+                }
+            }
             "read" => self.read_builtin(&texts, at, ctx),
             "declare" | "typeset" => self.set_or_export("export", args, &texts, at, ctx),
             "let" => {
@@ -2109,7 +2120,7 @@ fn foreign_word(c: &Call) -> Option<(String, String)> {
             format!("'{name}' closes a block, but none is open here"),
             "remove it, or look for what opens it".into(),
         )),
-        "shopt" | "setopt" => unsupported(""),
+        "setopt" => unsupported("set -o and shopt switch options"),
         _ => None,
     }
 }

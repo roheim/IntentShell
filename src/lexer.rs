@@ -1,5 +1,6 @@
 use crate::ast::FdOp;
 use crate::ast::{ParamOp, Word, WordPart};
+use crate::pattern::opens_group;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Token {
@@ -128,6 +129,17 @@ pub fn tokenize_at(input: &str) -> Result<Vec<SpannedToken>, (LexError, usize)> 
                 let body = doc.body(&chars, &mut i).map_err(|e| (e, at))?;
                 tokens[token].token = Token::HereDoc(body);
             }
+            continue;
+        }
+        if c == '!' && peek(&chars, i + 1) == Some('(') && negates_subshell(&chars, i, &tokens) {
+            i += 1;
+            tokens.push(SpannedToken {
+                token: Token::Word(Word {
+                    parts: vec![WordPart::Literal("!".into())],
+                }),
+                start,
+                end: byte_offsets[i],
+            });
             continue;
         }
         // What follows `=~` is one regular expression.
@@ -834,6 +846,43 @@ enum WordMode {
     Regex,
 }
 
+/// Where the `)` is that closes the `(` at `open`, on the same line.
+fn group_end(chars: &[char], open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut quote = None;
+    let mut i = open;
+    while let Some(c) = peek(chars, i).filter(|c| *c != '\n') {
+        match (quote, c) {
+            (Some(q), _) if q == c => quote = None,
+            (None | Some('"'), '\\') => i += 1,
+            (Some(_), _) => {}
+            (None, '\'' | '"') => quote = Some(c),
+            (None, '(') => depth += 1,
+            (None, ')') => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Is the `!(` at `i` the negation of a subshell, and not a pattern?
+fn negates_subshell(chars: &[char], i: usize, tokens: &[SpannedToken]) -> bool {
+    let is = |t: &SpannedToken, word: &str| matches!(&t.token, Token::Word(w) if w.as_literal().as_deref() == Some(word));
+    if tokens.last().is_some_and(|t| is(t, "[[")) {
+        return true;
+    }
+    // An arm of `case` looks like `!(a|b)) ...`.
+    let arm = tokens.iter().any(|t| is(t, "case"))
+        && group_end(chars, i + 1).is_some_and(|end| peek(chars, end + 1) == Some(')'));
+    starts_command(tokens) && !arm
+}
+
 fn at_process_substitution(chars: &[char], i: usize) -> bool {
     matches!(peek(chars, i), Some('<' | '>')) && peek(chars, i + 1) == Some('(')
 }
@@ -842,6 +891,8 @@ fn lex_word(chars: &[char], i: &mut usize, mode: WordMode) -> Result<Word, LexEr
     let mut parts: Vec<WordPart> = Vec::new();
     let mut lit = String::new();
     let mut brackets = 0usize;
+    // Groups such as `@(a|b)` that are open here.
+    let mut groups = 0usize;
 
     let flush = |lit: &mut String, parts: &mut Vec<WordPart>| {
         if !lit.is_empty() {
@@ -877,6 +928,17 @@ fn lex_word(chars: &[char], i: &mut usize, mode: WordMode) -> Result<Word, LexEr
                 *i += 2;
                 continue;
             }
+        } else if groups > 0 {
+            match c {
+                '(' => groups += 1,
+                ')' => groups -= 1,
+                _ => {}
+            }
+        } else if opens_group(c, peek(chars, *i + 1)) && group_end(chars, *i + 1).is_some() {
+            groups = 1;
+            lit.extend([c, '(']);
+            *i += 2;
+            continue;
         } else if mode != WordMode::Operand && is_delimiter(c) {
             break;
         }
@@ -910,6 +972,7 @@ fn lex_word(chars: &[char], i: &mut usize, mode: WordMode) -> Result<Word, LexEr
                 *i += 2;
                 if mode == WordMode::Operand
                     || matches!(next, '*' | '?' | '[' | ']' | '{' | '}' | ',')
+                    || (groups > 0 && matches!(next, '(' | ')' | '|'))
                 {
                     // Keep the character from acting as a pattern.
                     flush(&mut lit, &mut parts);
@@ -977,17 +1040,33 @@ fn lex_word(chars: &[char], i: &mut usize, mode: WordMode) -> Result<Word, LexEr
 
 /// The rest of `$'...'`, where backslash escapes are decoded.
 fn lex_ansi_quoted(chars: &[char], i: &mut usize) -> Result<String, LexError> {
+    let (text, closed) = decode_ansi(chars, i, true);
+    closed.then_some(text).ok_or(LexError::UnclosedSingleQuote)
+}
+
+/// `text` with the backslash escapes of `$'...'` decoded.
+pub(crate) fn decode_escapes(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    decode_ansi(&chars, &mut 0, false).0
+}
+
+/// Decode up to the closing quote, or with `quoted` false to the end. The
+/// second result tells if there was a closing quote.
+fn decode_ansi(chars: &[char], i: &mut usize, quoted: bool) -> (String, bool) {
     let mut out = String::new();
     while let Some(&c) = chars.get(*i) {
         *i += 1;
-        if c == '\'' {
-            return Ok(out);
+        if c == '\'' && quoted {
+            return (out, true);
         }
         if c != '\\' {
             out.push(c);
             continue;
         }
-        let Some(&e) = chars.get(*i) else { break };
+        let Some(&e) = chars.get(*i) else {
+            out.push(c);
+            break;
+        };
         *i += 1;
         // Up to `most` digits of `radix`, after those already read.
         let mut number = |radix: u32, most: usize, mut value: u32, mut read: usize| {
@@ -1022,7 +1101,7 @@ fn lex_ansi_quoted(chars: &[char], i: &mut usize) -> Result<String, LexError> {
             None => out.extend(['\\', e]),
         }
     }
-    Err(LexError::UnclosedSingleQuote)
+    (out, false)
 }
 
 fn lex_double_quoted(chars: &[char], i: &mut usize) -> Result<Vec<WordPart>, LexError> {
@@ -1275,7 +1354,11 @@ fn param_op(rest: &[char], quoted: bool) -> Option<Result<ParamOp, LexError>> {
                     pattern: (!body.is_empty()).then(|| pattern(body)).transpose()?,
                 }
             }
-            ('@', Some(&c @ ('Q' | 'U' | 'L' | 'u'))) if rest.len() == 2 => ParamOp::Transform(c),
+            ('@', Some(&c @ ('Q' | 'U' | 'L' | 'u' | 'A' | 'E' | 'K' | 'a' | 'k')))
+                if rest.len() == 2 =>
+            {
+                ParamOp::Transform(c)
+            }
             ('#' | '%', next) => {
                 let longest = next == Some(&rest[0]);
                 let pattern = pattern(&rest[if longest { 2 } else { 1 }..])?;

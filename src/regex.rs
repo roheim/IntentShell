@@ -27,14 +27,18 @@ enum Node {
 
 impl Node {
     /// Does this part, which stands for one character, match `c`?
-    fn takes(&self, c: char) -> bool {
+    /// With `any_case`, `A` is as good as `a`.
+    fn takes(&self, c: char, any_case: bool) -> bool {
+        let either = |test: &dyn Fn(char) -> bool| {
+            test(c) || any_case && (c.to_lowercase().any(test) || c.to_uppercase().any(test))
+        };
         match self {
-            Node::Char(own) => *own == c,
+            Node::Char(own) => either(&|c| *own == c),
             Node::Any => true,
             Node::Class { negated, items } => {
                 let inside = items.iter().any(|item| match item {
-                    Item::Range(a, b) => (*a..=*b).contains(&c),
-                    Item::Named(f) => f(c),
+                    Item::Range(a, b) => either(&|c| (*a..=*b).contains(&c)),
+                    Item::Named(f) => either(&|c| f(c)),
                 });
                 inside != *negated
             }
@@ -51,6 +55,7 @@ enum Item {
 pub struct Regex {
     alternatives: Vec<Vec<Node>>,
     groups: usize,
+    any_case: bool,
 }
 
 /// Where each group matched, the whole match first.
@@ -70,7 +75,14 @@ impl Regex {
         Ok(Regex {
             alternatives,
             groups: p.groups,
+            any_case: false,
         })
+    }
+
+    /// Take `A` and `a` for the same if `yes`.
+    pub fn ignoring_case(mut self, yes: bool) -> Regex {
+        self.any_case = yes;
+        self
     }
 
     /// The text of the first match in `text` and of its groups, or `None`.
@@ -78,6 +90,7 @@ impl Regex {
         let chars: Vec<char> = text.chars().collect();
         let mut m = Matcher {
             text: &chars,
+            any_case: self.any_case,
             spans: vec![None; self.groups + 1],
             steps: 0,
         };
@@ -291,6 +304,7 @@ pub(crate) fn named_class(name: &str) -> Result<fn(char) -> bool, String> {
 type Rest<'a> = dyn FnMut(&mut Matcher<'_>, usize) -> bool + 'a;
 
 struct Matcher<'t> {
+    any_case: bool,
     text: &'t [char],
     spans: Spans,
     steps: usize,
@@ -316,7 +330,7 @@ impl Matcher<'_> {
         let here = self.text.get(at).copied();
         match node {
             Node::Char(_) | Node::Any | Node::Class { .. } => {
-                here.is_some_and(|c| node.takes(c)) && rest(self, at + 1)
+                here.is_some_and(|c| node.takes(c, self.any_case)) && rest(self, at + 1)
             }
             Node::Again(number) => match self.spans[*number] {
                 Some((a, b)) => {
@@ -363,7 +377,7 @@ impl Matcher<'_> {
             let run = self.text[at..]
                 .iter()
                 .take(most.unwrap_or(usize::MAX))
-                .take_while(|c| node.takes(**c))
+                .take_while(|c| node.takes(**c, self.any_case))
                 .count();
             self.steps += run;
             return (least..=run).rev().any(|n| rest(self, at + n));

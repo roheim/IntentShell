@@ -252,6 +252,7 @@ fn describe_binary(bin: &str, args: &[String]) -> &'static str {
         "select" => "show a menu and run commands for the item chosen",
         "declare" | "typeset" => "set variables with attributes",
         "let" => "calculate",
+        "shopt" => "show or switch options about patterns and the like",
         "mapfile" | "readarray" => "read lines into a list",
         "pushd" => "go to a directory and remember the current one",
         "popd" => "go back to the directory that pushd left",
@@ -467,6 +468,15 @@ fn split_pipeline_stages(cmd: &str) -> Vec<(String, String)> {
         match bytes[i] {
             b'\'' if !in_double => in_single = !in_single,
             b'"' if !in_single => in_double = !in_double,
+            // The `|` in a pattern such as `@(a|b)` is no pipe.
+            c if !in_single
+                && !in_double
+                && crate::pattern::opens_group(c as char, bytes.get(i + 1).map(|c| *c as char))
+                && !cmd[start..i].trim().is_empty() =>
+            {
+                let end = cmd[i..].find([')', '\n', '\'', '"']);
+                i += end.filter(|end| bytes[i + end] == b')').unwrap_or(0);
+            }
             // `>|` writes to a file.
             b'|' if !in_single && !in_double && i > 0 && bytes[i - 1] == b'>' => {}
             b'|' if !in_single && !in_double => {
