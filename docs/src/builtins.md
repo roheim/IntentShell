@@ -86,7 +86,8 @@ if test -f a && test -f b then echo both end
 | Command | What it does |
 |---|---|
 | `jobs` | List background jobs started with `&`. |
-| `fg [%id]` | Wait for a job (the latest by default) and return its exit status. |
+| `fg [%id]` | Wait for a job (the latest by default) and return its exit status. `Ctrl+C` reaches the job while it does. |
+| `wait [%id\|PID ...]` | Wait until the named jobs, or all of them, have ended. The status is that of the last one named, 0 with no argument, 127 for a job there is none of. |
 | `bg` | Prints a notice. Background jobs already run asynchronously. |
 
 ## Safety and intent

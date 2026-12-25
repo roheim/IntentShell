@@ -134,3 +134,29 @@ fn special_variables_have_values() {
     assert!(lines[2].parse::<u32>().unwrap() < 32768, "{out}");
     assert_eq!(lines[3], "0", "{out}");
 }
+
+// ---- background jobs ------------------------------------------------------
+
+#[cfg(unix)]
+#[test]
+fn wait_returns_the_status_of_a_job() {
+    let out = stdout("sh -c 'exit 3' & wait %1; echo $?; sleep 0 & wait; echo $?");
+    let statuses: Vec<&str> = out.lines().filter(|l| !l.starts_with('[')).collect();
+    assert_eq!(statuses, ["3", "0"], "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn background_jobs_have_their_own_process_group() {
+    let out = stdout("sh -c 'ps -o pgid= -p $$' & wait; sh -c 'ps -o pgid= -p $$'");
+    let groups: Vec<&str> = out.lines().skip(1).map(str::trim).collect();
+    assert_eq!(groups.len(), 2, "{out}");
+    assert_ne!(groups[0], groups[1], "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn kill_takes_a_job_number() {
+    let out = stdout("sleep 30 & kill %1; wait %1; echo $?");
+    assert!(out.ends_with("143\n"), "{out}");
+}

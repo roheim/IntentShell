@@ -117,6 +117,8 @@ pub struct Shell {
     /// Child handles of background jobs, by job id (kept so they can be polled and waited on).
     pub job_children: HashMap<usize, std::process::Child>,
     pub next_job_id: usize,
+    /// Exit statuses of ended background jobs that `wait` has not asked about.
+    pub job_statuses: Vec<(Job, i32)>,
     pub history: History,
     pub snapshots: SnapshotStore,
     pub config: Config,
@@ -189,6 +191,7 @@ impl Shell {
             jobs: Vec::new(),
             job_children: HashMap::new(),
             next_job_id: 1,
+            job_statuses: Vec::new(),
             history,
             snapshots,
             config,
@@ -371,16 +374,22 @@ impl Shell {
             if !job.running {
                 continue;
             }
-            let done = match self.job_children.get_mut(&job.id) {
-                Some(child) => !matches!(child.try_wait(), Ok(None)),
-                None => true,
+            let status = match self.job_children.get_mut(&job.id) {
+                Some(child) => match child.try_wait() {
+                    Ok(None) => continue,
+                    Ok(Some(status)) => crate::sys::exit_status_code(status),
+                    Err(_) => 127,
+                },
+                None => 127,
             };
-            if done {
-                self.job_children.remove(&job.id);
-                job.running = false;
-                finished.push(job.clone());
-            }
+            self.job_children.remove(&job.id);
+            job.running = false;
+            finished.push(job.clone());
+            self.job_statuses.push((job.clone(), status));
         }
+        // Only so many are kept for `wait`.
+        let extra = self.job_statuses.len().saturating_sub(100);
+        self.job_statuses.drain(..extra);
         self.jobs.retain(|j| j.running);
         finished
     }

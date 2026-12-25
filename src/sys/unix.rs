@@ -153,6 +153,49 @@ pub fn restore_sigint_in_child(command: &mut Command) {
     }
 }
 
+/// Start a background job in a process group of its own, so that Ctrl-C and
+/// Ctrl-\\ at the terminal reach only the foreground.
+pub fn separate_job(command: &mut Command) {
+    command.process_group(0);
+    // Nothing resumes a stopped job but `fg`, which only waits, so keep Ctrl-Z
+    // from stopping one.
+    unsafe {
+        command.pre_exec(|| {
+            libc::signal(libc::SIGTSTP, libc::SIG_IGN);
+            Ok(())
+        });
+    }
+}
+
+/// The terminal, lent to a job; taken back on drop.
+pub struct TerminalLoan;
+
+/// Make the job led by `pid` the terminal's foreground, if the shell is that
+/// now. Ctrl-C then reaches the job and not the shell.
+pub fn lend_terminal(pid: u32) -> Option<TerminalLoan> {
+    // SAFETY: plain calls on the standard input descriptor.
+    let owned = unsafe { libc::tcgetpgrp(libc::STDIN_FILENO) == libc::getpgrp() };
+    (owned && give_terminal(pid as libc::pid_t)).then_some(TerminalLoan)
+}
+
+fn give_terminal(group: libc::pid_t) -> bool {
+    // A process outside the foreground group gets SIGTTOU for this call.
+    // SAFETY: the previous disposition is put back right after.
+    unsafe {
+        let old = libc::signal(libc::SIGTTOU, libc::SIG_IGN);
+        let ok = libc::tcsetpgrp(libc::STDIN_FILENO, group) == 0;
+        libc::signal(libc::SIGTTOU, old);
+        ok
+    }
+}
+
+impl Drop for TerminalLoan {
+    fn drop(&mut self) {
+        // SAFETY: getpgrp cannot fail.
+        give_terminal(unsafe { libc::getpgrp() });
+    }
+}
+
 /// Ask a child process to end.
 pub fn terminate(child: &mut std::process::Child) {
     // Not yet waited for, so the id still belongs to this child.

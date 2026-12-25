@@ -35,7 +35,7 @@ script:
   `${NAME^^}`, `${NAME:?message}` or `${!NAME}`
 - arithmetic assignment (`+=`, `++`), exponentiation, octal numbers
 - redirection of file descriptors other than 0, 1 and 2 (`3>`)
-- builtins `eval`, `exec`, `local`, `wait`, `trap`, `getopts`, `ulimit`,
+- builtins `eval`, `exec`, `local`, `trap`, `getopts`, `ulimit`,
   `umask`, `command`, `builtin` and `readonly`
 - running a builtin, function, pipeline or list in the background
 - job suspension and `Ctrl+Z`; `bg` only prints a notice
