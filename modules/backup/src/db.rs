@@ -58,7 +58,10 @@ impl Db {
 
     pub fn label(&self) -> String {
         match self {
-            Db::Sqlite(p) => Path::new(p).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or("sqlite".into()),
+            Db::Sqlite(p) => Path::new(p)
+                .file_name()
+                .map(|f| f.to_string_lossy().to_string())
+                .unwrap_or("sqlite".into()),
             Db::Postgres(n) | Db::Mysql(n) | Db::Mongo(n) => n.clone(),
             Db::Cmd(l, _) => l.clone(),
         }
@@ -137,31 +140,60 @@ impl Db {
         };
         apply(&mut c, env);
         let f = File::create(out).map_err(|e| format!("{}: {e}", out.display()))?;
-        let o = c.stdin(Stdio::null()).stdout(f).stderr(Stdio::piped()).output().map_err(|e| e.to_string())?;
+        let o = c
+            .stdin(Stdio::null())
+            .stdout(f)
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| e.to_string())?;
         if !o.status.success() {
-            return Err(format!("{} dump failed ({}): {}", self.label(), o.status, last_lines(String::from_utf8_lossy(&o.stderr).trim(), 5)));
+            return Err(format!(
+                "{} dump failed ({}): {}",
+                self.label(),
+                o.status,
+                last_lines(String::from_utf8_lossy(&o.stderr).trim(), 5)
+            ));
         }
         nonempty(out)
     }
 
     /// Prove the dump can be restored. Returns what was actually done:
     /// "restored into a scratch database" or a weaker "structure only" note.
-    pub fn restore_check(&self, dump: &Path, env: &[(String, String)], work: &Path) -> Result<String, String> {
+    pub fn restore_check(
+        &self,
+        dump: &Path,
+        env: &[(String, String)],
+        work: &Path,
+    ) -> Result<String, String> {
         match self {
             Db::Sqlite(_) => {
                 need("sqlite3")?;
                 let scratch = work.join("restore-check.sqlite");
                 let f = File::open(dump).map_err(|e| e.to_string())?;
-                let o = Command::new("sqlite3").arg(&scratch).stdin(f).output().map_err(|e| e.to_string())?;
+                let o = Command::new("sqlite3")
+                    .arg(&scratch)
+                    .stdin(f)
+                    .output()
+                    .map_err(|e| e.to_string())?;
                 if !o.status.success() {
-                    return Err(format!("restore failed: {}", String::from_utf8_lossy(&o.stderr).trim()));
+                    return Err(format!(
+                        "restore failed: {}",
+                        String::from_utf8_lossy(&o.stderr).trim()
+                    ));
                 }
-                let ok = run(Command::new("sqlite3").arg(&scratch).arg("PRAGMA integrity_check;"))?;
+                let ok = run(Command::new("sqlite3")
+                    .arg(&scratch)
+                    .arg("PRAGMA integrity_check;"))?;
                 if ok.trim() != "ok" {
                     return Err(format!("integrity_check: {}", ok.trim()));
                 }
-                let n = run(Command::new("sqlite3").arg(&scratch).arg("SELECT count(*) FROM sqlite_master WHERE type='table';"))?;
-                Ok(format!("restored into a scratch database, integrity ok, {} tables", n.trim()))
+                let n = run(Command::new("sqlite3")
+                    .arg(&scratch)
+                    .arg("SELECT count(*) FROM sqlite_master WHERE type='table';"))?;
+                Ok(format!(
+                    "restored into a scratch database, integrity ok, {} tables",
+                    n.trim()
+                ))
             }
             Db::Postgres(_) => {
                 let scratch = format!("ish_restore_test_{}", std::process::id());
@@ -172,7 +204,16 @@ impl Db {
                     run(&mut c).is_ok()
                 } {
                     let mut c = Command::new("psql");
-                    c.args(["--no-password", "-v", "ON_ERROR_STOP=1", "-q", "-d", &scratch, "-f"]).arg(dump);
+                    c.args([
+                        "--no-password",
+                        "-v",
+                        "ON_ERROR_STOP=1",
+                        "-q",
+                        "-d",
+                        &scratch,
+                        "-f",
+                    ])
+                    .arg(dump);
                     c.stdout(Stdio::null());
                     apply(&mut c, env);
                     let r = run(&mut c);
@@ -182,7 +223,8 @@ impl Db {
                     let _ = run(&mut d);
                     r.map(|_| "restored into a scratch database".to_string())
                 } else {
-                    contains(dump, "PostgreSQL database dump").map(|_| "structure only (no server to restore into)".into())
+                    contains(dump, "PostgreSQL database dump")
+                        .map(|_| "structure only (no server to restore into)".into())
                 }
             }
             Db::Mysql(_) => {
@@ -196,24 +238,33 @@ impl Db {
                         None => c.stdin(Stdio::null()),
                     };
                     let o = c.output().map_err(|e| e.to_string())?;
-                    if o.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&o.stderr).trim().to_string()) }
+                    if o.status.success() {
+                        Ok(())
+                    } else {
+                        Err(String::from_utf8_lossy(&o.stderr).trim().to_string())
+                    }
                 };
-                if have("mysql") && mysql(&["-e", &format!("CREATE DATABASE `{scratch}`")], None).is_ok() {
+                if have("mysql")
+                    && mysql(&["-e", &format!("CREATE DATABASE `{scratch}`")], None).is_ok()
+                {
                     let r = mysql(&[&scratch], Some(dump));
                     let _ = mysql(&["-e", &format!("DROP DATABASE `{scratch}`")], None);
                     r.map(|_| "restored into a scratch database".to_string())
                 } else {
-                    contains(dump, "Dump").map(|_| "structure only (no server to restore into)".into())
+                    contains(dump, "Dump")
+                        .map(|_| "structure only (no server to restore into)".into())
                 }
             }
             Db::Mongo(_) => {
                 if have("mongorestore") {
                     let mut c = Command::new("mongorestore");
-                    c.args(["--dryRun", "--gzip", "--quiet"]).arg(format!("--archive={}", dump.display()));
+                    c.args(["--dryRun", "--gzip", "--quiet"])
+                        .arg(format!("--archive={}", dump.display()));
                     apply(&mut c, env);
                     run(&mut c).map(|_| "mongorestore --dryRun read the whole archive".to_string())
                 } else {
-                    run(Command::new("gzip").arg("-t").arg(dump)).map(|_| "structure only (gzip stream intact)".into())
+                    run(Command::new("gzip").arg("-t").arg(dump))
+                        .map(|_| "structure only (gzip stream intact)".into())
                 }
             }
             Db::Cmd(..) => nonempty(dump).map(|n| format!("non-empty ({})", size(n))),
@@ -222,7 +273,11 @@ impl Db {
 }
 
 fn need(t: &str) -> Result<(), String> {
-    if have(t) { Ok(()) } else { Err(format!("{t} not found in PATH")) }
+    if have(t) {
+        Ok(())
+    } else {
+        Err(format!("{t} not found in PATH"))
+    }
 }
 
 fn apply(c: &mut Command, env: &[(String, String)]) {
@@ -232,13 +287,23 @@ fn apply(c: &mut Command, env: &[(String, String)]) {
 }
 
 fn nonempty(p: &Path) -> Result<u64, String> {
-    let n = std::fs::metadata(p).map(|m| m.len()).map_err(|e| format!("{}: {e}", p.display()))?;
-    if n == 0 { Err(format!("{} is empty", p.display())) } else { Ok(n) }
+    let n = std::fs::metadata(p)
+        .map(|m| m.len())
+        .map_err(|e| format!("{}: {e}", p.display()))?;
+    if n == 0 {
+        Err(format!("{} is empty", p.display()))
+    } else {
+        Ok(n)
+    }
 }
 
 fn contains(p: &Path, needle: &str) -> Result<(), String> {
     let t = std::fs::read(p).map_err(|e| e.to_string())?;
-    if String::from_utf8_lossy(&t).contains(needle) { Ok(()) } else { Err(format!("dump does not look like a {needle}")) }
+    if String::from_utf8_lossy(&t).contains(needle) {
+        Ok(())
+    } else {
+        Err(format!("dump does not look like a {needle}"))
+    }
 }
 
 #[cfg(test)]
@@ -246,8 +311,14 @@ mod tests {
     use super::*;
     #[test]
     fn parse_kinds() {
-        assert_eq!(Db::parse("sqlite:/a/b.db").unwrap().file_name(), "sqlite.b.db.sql");
-        assert_eq!(Db::parse("cmd:x=echo hi").unwrap(), Db::Cmd("x".into(), "echo hi".into()));
+        assert_eq!(
+            Db::parse("sqlite:/a/b.db").unwrap().file_name(),
+            "sqlite.b.db.sql"
+        );
+        assert_eq!(
+            Db::parse("cmd:x=echo hi").unwrap(),
+            Db::Cmd("x".into(), "echo hi".into())
+        );
         assert!(Db::parse("postgres:a b").is_err());
         assert!(Db::parse("sqlite:rel.db").is_err());
         assert!(Db::parse("nothing").is_err());

@@ -689,7 +689,8 @@ read < $W/two
 eq "$REPLY" reply-line
 check "read defaults to REPLY"
 echo answer > $W/three
-eq "$(read -p 'Q> ' ans < $W/three)" "Q> "
+read -p 'Q> ' ans < $W/three > $W/prompt
+eq "$(cat $W/prompt)" "Q> "
 check "read -p prints the prompt"
 eq "$ans" answer
 check "read -p stores the answer"
@@ -795,8 +796,8 @@ fg > /dev/null
 check "fg waits for it"
 has "$(jobs)" "No background jobs"
 check "jobs is empty afterwards"
-has "$(bg)" "Background jobs"
-check "bg"
+has "$(bg 2>&1)" "no matching job"
+check "bg says when there is no job"
 
 section "builtins: info"
 

@@ -39,24 +39,36 @@ impl Job {
     }
 
     pub fn parse(name: &str, text: &str) -> Result<Job, String> {
-        let mut j = Job { name: name.to_string(), keep: 7, ..Job::default() };
+        let mut j = Job {
+            name: name.to_string(),
+            keep: 7,
+            ..Job::default()
+        };
         for (i, line) in text.lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            let (k, v) = line.split_once('=').ok_or(format!("{name}.job line {}: expected key = value", i + 1))?;
+            let (k, v) = line
+                .split_once('=')
+                .ok_or(format!("{name}.job line {}: expected key = value", i + 1))?;
             let (k, v) = (k.trim(), v.trim().to_string());
             match k {
                 "path" => j.paths.push(v),
                 "exclude" => j.excludes.push(v),
                 "db" => j.dbs.push(v),
                 "env" => {
-                    let (a, b) = v.split_once('=').ok_or(format!("{name}.job line {}: env needs KEY=VALUE", i + 1))?;
+                    let (a, b) = v
+                        .split_once('=')
+                        .ok_or(format!("{name}.job line {}: env needs KEY=VALUE", i + 1))?;
                     j.env.push((a.trim().to_string(), b.to_string()));
                 }
                 "dest" => j.dest = Some(v),
-                "keep" => j.keep = v.parse().map_err(|_| format!("{name}.job line {}: keep must be a number", i + 1))?,
+                "keep" => {
+                    j.keep = v
+                        .parse()
+                        .map_err(|_| format!("{name}.job line {}: keep must be a number", i + 1))?
+                }
                 "schedule" => j.schedule = Some(v),
                 "verify" => j.verify = Some(v),
                 "on_success" => j.on_success = Some(v),
@@ -74,7 +86,10 @@ impl Job {
             return Err(format!("invalid job name '{}'", self.name));
         }
         if self.paths.is_empty() && self.dbs.is_empty() {
-            return Err(format!("job '{}' has nothing to back up (add path = or db =)", self.name));
+            return Err(format!(
+                "job '{}' has nothing to back up (add path = or db =)",
+                self.name
+            ));
         }
         for p in &self.paths {
             if !p.starts_with('/') {
@@ -108,7 +123,12 @@ impl Job {
             s += &format!("dest = {d}\n");
         }
         s += &format!("keep = {}\n", self.keep);
-        for (k, v) in [("schedule", &self.schedule), ("verify", &self.verify), ("on_success", &self.on_success), ("on_failure", &self.on_failure)] {
+        for (k, v) in [
+            ("schedule", &self.schedule),
+            ("verify", &self.verify),
+            ("on_success", &self.on_success),
+            ("on_failure", &self.on_failure),
+        ] {
             if let Some(v) = v {
                 s += &format!("{k} = {v}\n");
             }
@@ -121,7 +141,8 @@ impl Job {
 
     pub fn load(name: &str) -> Result<Job, String> {
         let p = job_path(name);
-        let t = fs::read_to_string(&p).map_err(|_| format!("no such job '{name}' (see: backup list)"))?;
+        let t = fs::read_to_string(&p)
+            .map_err(|_| format!("no such job '{name}' (see: backup list)"))?;
         Job::parse(name, &t)
     }
 
@@ -146,7 +167,12 @@ pub fn all_names() -> Vec<String> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|e| e.file_name().to_string_lossy().strip_suffix(".job").map(str::to_string))
+        .filter_map(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .strip_suffix(".job")
+                .map(str::to_string)
+        })
         .collect();
     v.sort();
     v
@@ -183,7 +209,10 @@ pub struct State(pub BTreeMap<String, String>);
 impl State {
     pub fn load(name: &str) -> State {
         let mut m = BTreeMap::new();
-        for l in fs::read_to_string(state_path(name)).unwrap_or_default().lines() {
+        for l in fs::read_to_string(state_path(name))
+            .unwrap_or_default()
+            .lines()
+        {
             if let Some((k, v)) = l.split_once('=') {
                 m.insert(k.to_string(), v.to_string());
             }
@@ -195,7 +224,11 @@ impl State {
         if let Some(d) = p.parent() {
             let _ = fs::create_dir_all(d);
         }
-        let s: String = self.0.iter().map(|(k, v)| format!("{k}={}\n", v.replace('\n', " "))).collect();
+        let s: String = self
+            .0
+            .iter()
+            .map(|(k, v)| format!("{k}={}\n", v.replace('\n', " ")))
+            .collect();
         let _ = fs::write(p, s);
     }
     pub fn get(&self, k: &str) -> &str {
