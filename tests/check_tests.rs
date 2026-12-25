@@ -100,7 +100,7 @@ const MISTAKES: &[(&str, usize, usize, &str)] = &[
     ("test $HOME=a", 1, 1, "always true"),
     ("x=1; if test $x > 3 then echo a end", 1, 9, "redirection"),
     ("[ ! -Q $HOME ]", 1, 1, "no -Q"),
-    ("test -O $HOME", 1, 1, "no -Q"),
+    ("test -Q $HOME", 1, 1, "no -Q"),
     ("test a -lte b", 1, 1, "cannot compare"),
     ("test 1.5 -gt 1", 1, 1, "whole numbers"),
     ("[ a = b]", 1, 1, "needs a ']'"),
