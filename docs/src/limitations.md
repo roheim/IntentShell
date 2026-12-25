@@ -64,24 +64,17 @@ These produce an error or "command not found", or are treated as plain text.
 
 ## Behavior that surprises people
 
-- **A glob that matches nothing stays as typed**, so `rm *.nothing` tries to
+- **A glob that matches nothing stays as typed**, as in `sh`, so `rm *.nothing` tries to
   delete a file literally called `*.nothing`.
 - **A value in brackets is a list.** `ids=[1 2 3]` has three items, and
   `HOST=[::1]` has one. Quote the value to keep the brackets.
-- **`env` is a builtin table**, not the `env` program.
 - **`find rust files` runs `find`.** Automatic natural-language detection only
   triggers when the first word is *not* an existing command. Prefix the line
   with `?` to be sure. See [The intent bar](intent.md#automatic-detection).
-- **`dryrun` runs command substitutions.** `$(...)` inside a previewed command
-  line is executed to compute the preview. See
-  [Risk levels, explain and dry run](safety.md#dry-run).
-- **`undo` removes what a command created**, including anything that has since
-  been put inside it. See [Snapshots and undo](snapshots.md).
-- **Aliases are single-level** and replace only the first word of a command.
 - **Startup files run before scripts**, so a script can behave differently on
   two machines. See [Scripts](language/scripts.md).
-- **`INTENTSHELL_*` variables exported in a startup file have no effect**,
-  because the shell reads them first.
+- **`INTENTSHELL_HOME` in a startup file has no effect**, because the shell
+  finds that file with it.
 
 ## Writing portable scripts
 

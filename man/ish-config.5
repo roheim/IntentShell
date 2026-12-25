@@ -114,24 +114,10 @@ Settings that are read from the environment at startup
 .BR INTENTSHELL_LLM_MODEL ,
 .BR INTENTSHELL_LLM_URL ,
 .BR INTENTSHELL_THEME )
-cannot be changed by
-.B export
-in a startup file, because the shell has already read them by then.
-Commands in a startup file take effect after the environment has been read, so
-.B "ai provider ollama"
-in
-.I config.intentshell
-overrides
-.BR INTENTSHELL_LLM_PROVIDER=offline .
-Use
-.BR "snap on|off" ,
-.BR "ai provider" ,
-.B "ai model"
-and
-.B "ai auto"
-in the file instead, or set the variable in the environment from which you
-start
-.BR ish .
+can also be exported in a startup file, where they take effect at that line.
+A command further down, such as
+.BR "ai provider ollama" ,
+wins over the variable.
 There is no builtin for the snapshot size limit or the custom endpoint URL.
 .SH NAMED CONNECTIONS
 .I /etc/ish/connections.conf

@@ -683,11 +683,6 @@ fn cmd_bg(shell: &mut Shell, args: &[String]) -> i32 {
 /// `wait [%JOB|PID ...]`: until the jobs end. The status is that of the last
 /// one named, or 0 when none is.
 fn cmd_wait(shell: &mut Shell, args: &[String]) -> i32 {
-    // At the prompt Ctrl-C ends the wait; a script is ended by it anyway.
-    let watching = shell.config.interactive;
-    if watching {
-        sys::watch_interrupt();
-    }
     let mut status = 0;
     // A signal that has a trap ends the wait, and then the trap runs.
     let trapped = || sys::signal_waiting().filter(|s| *s != "CHLD");
@@ -701,16 +696,13 @@ fn cmd_wait(shell: &mut Shell, args: &[String]) -> i32 {
             if !shell.jobs.iter().any(|j| !j.stopped) {
                 break 127;
             }
-            if trapped().is_some() || (watching && sys::interrupted()) {
+            if trapped().is_some() || sys::interrupted() {
                 break 0;
             }
             pause(shell);
         };
     } else if args.is_empty() {
-        while trapped().is_none()
-            && shell.jobs.iter().any(|j| !j.stopped)
-            && !(watching && sys::interrupted())
-        {
+        while trapped().is_none() && shell.jobs.iter().any(|j| !j.stopped) && !sys::interrupted() {
             pause(shell);
         }
         shell.job_statuses.clear();
@@ -722,7 +714,7 @@ fn cmd_wait(shell: &mut Shell, args: &[String]) -> i32 {
         };
         while trapped().is_none()
             && shell.jobs.iter().any(|j| named(j) && !j.stopped)
-            && !(watching && sys::interrupted())
+            && !sys::interrupted()
         {
             pause(shell);
         }
@@ -744,11 +736,9 @@ fn cmd_wait(shell: &mut Shell, args: &[String]) -> i32 {
     if let Some(number) = trapped().and_then(sys::signal_number) {
         status = 128 + number;
     }
-    if watching {
-        if sys::interrupted() {
-            status = 130;
-        }
-        sys::unwatch_interrupt();
+    // Ctrl-C at the prompt; a script is ended by it anyway.
+    if sys::interrupted() {
+        status = 130;
     }
     status
 }
@@ -1052,6 +1042,12 @@ fn cmd_undo(shell: &mut Shell, args: &[String]) -> i32 {
                 paint(&tx.id, BOLD),
                 paint(&tx.command, CYAN)
             );
+            if tx.kept > 0 {
+                outln!(
+                    "  {} item(s) added after the command are still there",
+                    tx.kept
+                );
+            }
             0
         }
         Err(e) => {

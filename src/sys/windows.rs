@@ -152,11 +152,12 @@ impl Drop for RawModeGuard {
 // ---- signals and processes --------------------------------------------------
 
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+static WATCHING: AtomicBool = AtomicBool::new(false);
 
-/// Note Ctrl-C from now on, for a builtin that runs several programs and has
-/// to stop starting them.
+/// Note Ctrl-C from now on, while a line typed at the prompt runs.
 pub fn watch_interrupt() {
     INTERRUPTED.store(false, Ordering::Relaxed);
+    WATCHING.store(true, Ordering::Relaxed);
 }
 
 /// Was Ctrl-C pressed since `watch_interrupt`?
@@ -164,15 +165,21 @@ pub fn interrupted() -> bool {
     INTERRUPTED.load(Ordering::Relaxed)
 }
 
+/// Ctrl-C reaches the shell itself too, so there is nothing to do.
+pub fn mark_interrupted() {}
+
 /// End `watch_interrupt`.
-pub fn unwatch_interrupt() {
+pub fn unwatch_interrupt(_trapped: bool) {
     INTERRUPTED.store(false, Ordering::Relaxed);
+    WATCHING.store(false, Ordering::Relaxed);
 }
 
 unsafe extern "system" fn ctrl_handler(event: Dword) -> Bool {
     // Swallow Ctrl-C / Ctrl-Break in the shell itself; the foreground child
     // sharing the console still receives the event and terminates.
-    INTERRUPTED.store(true, Ordering::Relaxed);
+    if WATCHING.load(Ordering::Relaxed) {
+        INTERRUPTED.store(true, Ordering::Relaxed);
+    }
     (event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT) as Bool
 }
 

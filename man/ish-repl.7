@@ -49,6 +49,8 @@ itself, so
 .B Ctrl+C
 at the prompt only cancels the line; programs that it starts receive the
 signal normally.
+While a line runs, Ctrl+C ends all of it, loops and functions included, with
+status 130.
 .SH KEY BINDINGS
 .TP
 .B Enter

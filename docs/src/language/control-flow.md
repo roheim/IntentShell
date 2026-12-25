@@ -134,7 +134,7 @@ while test $i -lt 3 do
 end
 ```
 
-A loop that would run more than a million times is stopped with an error.
+A loop runs until its condition ends it. At the prompt `Ctrl+C` stops it.
 
 ## break and continue
 

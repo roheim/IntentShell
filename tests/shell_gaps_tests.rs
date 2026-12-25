@@ -1105,3 +1105,135 @@ fn dev_null_is_there_on_every_platform() {
         read x < /dev/null; echo $?; sh -c 'echo d; echo e >&2' > /dev/null 2>&1; echo $?";
     assert_eq!(run(script), ("1\n0\n".into(), String::new(), 0));
 }
+
+#[test]
+fn aliases_expand_as_in_sh() {
+    assert_eq!(stdout("alias a=b; alias b='echo hi'; a x"), "hi x\n");
+    // One that starts with its own name, and a circle.
+    assert_eq!(
+        stdout("alias echo='echo pre'; echo x; echo y | cat"),
+        "pre x\npre y\n"
+    );
+    let (_, err, status) = run("alias a=b; alias b=a; a");
+    assert_eq!(status, 127, "{err}");
+    assert_eq!(
+        stdout("fn f() echo \"[$1]\" end; alias f='f a'; f"),
+        "[a]\n"
+    );
+    // A blank at the end makes the next word an alias too.
+    assert_eq!(stdout("alias s='command '; alias h='echo hi'; s h"), "hi\n");
+    assert_eq!(
+        stdout("alias s='command'; alias echo='echo pre'; s echo h"),
+        "h\n"
+    );
+    // Quoting the name turns it off.
+    assert_eq!(
+        stdout("alias echo='echo pre'; 'echo' y; \"echo\" z | cat"),
+        "y\nz\n"
+    );
+    // On Windows a backslash is part of a path.
+    if !cfg!(windows) {
+        assert_eq!(
+            stdout("alias echo='echo pre'; \\echo x; \\echo z | cat"),
+            "x\nz\n"
+        );
+    }
+    // Variables in front reach the command, also when it is more than words.
+    assert_eq!(
+        stdout(
+            "alias p='sh -c \"echo \\$X\"'; X=5 p; alias q='sh -c \"echo \\$X\" | cat'; X='6 7' q"
+        ),
+        "5\n6 7\n"
+    );
+    assert_eq!(
+        stdout("alias g='for i in 1 2 do echo $i end; echo'; g 'x  y'"),
+        "1\n2\nx  y\n"
+    );
+}
+
+#[test]
+fn env_with_a_program_runs_it() {
+    assert_eq!(
+        stdout(
+            "env A=1 sh -c 'echo $A'; env -u A B=2 sh -c 'echo $B' | cat; echo in | env C=3 cat"
+        ),
+        "1\n2\nin\n"
+    );
+    assert!(stdout("env --json INTENTSHELL_HOME").contains("\"variable\": \"INTENTSHELL_HOME\""));
+    use intentshell::risk::{assess_command, RiskLevel::*};
+    for (line, level, undoable) in [
+        ("env A=1 rm x", Caution, true),
+        ("nice -n 5 rm -rf x", Dangerous, true),
+        ("timeout -k 1 5 rm x", Caution, true),
+        ("ls | xargs -n 1 rm", Caution, false),
+        ("env A=1 ls", Safe, false),
+        ("env", Safe, false),
+        ("sudo -u bob rm x", Dangerous, true),
+    ] {
+        let found = assess_command(line);
+        assert_eq!((found.level, found.undoable), (level, undoable), "{line}");
+    }
+    assert_eq!(
+        stdout("echo a > f; env A=1 rm f; undo > /dev/null; cat f"),
+        "a\n"
+    );
+}
+
+#[test]
+fn a_preview_runs_and_changes_nothing() {
+    let d = dir();
+    let (out, _, _) = run_in(
+        &d,
+        "x=1; dryrun 'rm $(echo a > made; echo hi) $((x++)) ${y:=5}'; dryrun 'rm `ls`'; echo \"$x [$y]\"",
+    );
+    assert!(!d.join("made").exists());
+    assert!(out.ends_with("1 []\n"), "{out}");
+    assert!(
+        out.contains("$(echo a > made; echo hi) is not run here"),
+        "{out}"
+    );
+    assert!(out.contains("Would execute: rm $(ls)"), "{out}");
+}
+
+#[test]
+fn undo_keeps_what_was_added_later() {
+    let d = dir();
+    let (out, _, _) = run_in(
+        &d,
+        "mkdir src; echo a > src/a; mkdir src/sub; echo b > src/sub/b; mkdir -p new/deep; cp -r src new/deep/copy",
+    );
+    assert_eq!(out, "");
+    std::fs::write(d.join("new/deep/copy/sub/mine"), "mine").unwrap();
+    let (out, _, _) = run_in(&d, "undo");
+    assert!(out.contains("1 item(s) added after"), "{out}");
+    let copy = d.join("new/deep/copy");
+    assert!(copy.join("sub/mine").exists());
+    assert!(!copy.join("a").exists() && !copy.join("sub/b").exists());
+    // What `mkdir -p` made goes as a whole once nothing else is in it.
+    std::fs::remove_dir_all(&copy).unwrap();
+    run_in(&d, "undo");
+    assert!(!d.join("new").exists());
+}
+
+#[test]
+fn settings_exported_in_a_startup_file_count() {
+    let d = dir();
+    std::fs::write(
+        d.join("config.intentshell"),
+        "export INTENTSHELL_AUTO_SNAP=0\nexport INTENTSHELL_SNAP_MAX_MB=3\nexport INTENTSHELL_LLM_PROVIDER=offline\nexport INTENTSHELL_AUTO_INTENT=0\n",
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ish"))
+        .args(["-c", "ai; touch f; tx --json"])
+        .env("INTENTSHELL_HOME", &d)
+        .env_remove("INTENTSHELL_AUTO_SNAP")
+        .env("HOME", &d)
+        .env("USERPROFILE", &d)
+        .current_dir(&d)
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&out.stdout);
+    assert!(out.contains("offline was chosen"), "{out}");
+    assert!(out.contains("auto-intent: OFF"), "{out}");
+    assert!(out.trim_end().ends_with("[]"), "{out}");
+}

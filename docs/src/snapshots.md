@@ -58,12 +58,13 @@ Rolling back:
 
 - writes the saved contents and permissions back,
 - recreates deleted files, directories and symbolic links, and
-- **removes paths that did not exist before the command**, together with
-  anything now inside them.
+- removes what the command created.
 
-The last point deserves care: if `mkdir build` is followed by a long compile
-that fills `build/`, then `undo` of the `mkdir` deletes `build/` and
-everything the compile produced. Changes to paths the transaction did not
+Files that were put into a new directory after the command are kept, and so is
+the directory: if `mkdir build` is followed by a long compile, `undo` of the
+`mkdir` leaves `build/` and says how many items stay. Only for a command that
+ran in the background (`cp -r a b &`) the whole new directory is removed.
+Changes to paths the transaction did not
 record are left alone. Afterwards the transaction is marked `[undone]`.
 
 ## Transactions

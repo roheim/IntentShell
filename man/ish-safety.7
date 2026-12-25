@@ -244,12 +244,11 @@ Variables and globs in the words of the command are expanded for the preview,
 so
 .B rm *.log
 lists the matching files.
-.B "Command substitutions"
-.RB ( $(...) )
-in those words are
-.I executed
-to compute the expansion.
-Do not preview a command line whose substitutions have side effects.
+Nothing in the line runs:
+.B $(...)
+and
+.B <(...)
+are shown as they are written, and variables do not change.
 .PP
 .RS
 .nf
@@ -361,10 +360,9 @@ undone), age, number of recorded paths and the command line.
 Show one transaction and every path it recorded.
 .PP
 Rolling back writes saved contents and permissions back, recreates deleted
-files, directories and symbolic links, and
-.I removes
-paths that did not exist before the command, together with anything now inside
-them.
+files, directories and symbolic links, and removes what the command created.
+What was put into a new directory after the command is kept, unless the command
+ran in the background.
 Afterwards the transaction is marked undone.
 Changes to paths that the transaction did not record are left alone.
 .PP

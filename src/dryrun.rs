@@ -10,7 +10,17 @@ use crate::shell::Shell;
 use crate::sys;
 use crate::table::format_bytes;
 
+/// What `input` would do. Nothing in it runs, not even `$(...)`.
 pub fn dryrun_command(shell: &mut Shell, input: &str) -> String {
+    let outer = shell.preview.replace(Vec::new());
+    let failed = (shell.expand_failed, shell.expand_fatal);
+    let out = preview(shell, input);
+    (shell.expand_failed, shell.expand_fatal) = failed;
+    shell.preview = outer;
+    out
+}
+
+fn preview(shell: &mut Shell, input: &str) -> String {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return paint("Nothing to preview.\n", DIM);
@@ -93,20 +103,45 @@ fn preview_pipeline(shell: &mut Shell, pipe: &crate::ast::Pipeline, out: &mut St
             .map(|r| (r.kind, expand_word_single(shell, &r.target)))
             .collect();
 
+        let skipped = shell.preview.replace(Vec::new()).unwrap_or_default();
+        let unknown = |a: &String| skipped.iter().any(|s| a.contains(s.as_str()));
+        for text in &skipped {
+            out.push_str(&format!(
+                "  {} {} is not run here, so what it gives is not known\n",
+                paint("?", YELLOW),
+                paint(text, CYAN)
+            ));
+        }
+
         if !args.is_empty() {
             let canon = crate::winvocab::canonicalize(&args[0], &args[1..]);
             let (bin, rest): (&str, &[String]) = match &canon {
                 Some(c) => (c.bin, &c.args[..]),
                 None => (crate::winvocab::base_name(&args[0]), &args[1..]),
             };
+            // Whether an unknown name exists is not known either.
+            let known: Vec<String> = rest.iter().filter(|a| !unknown(a)).cloned().collect();
+            let unclear = known.len() < rest.len();
             match bin {
-                "rm" => preview_rm(rest, out),
+                "rm" | "chmod" | "touch" | "mkdir" | "truncate" | "mv" | "cp"
+                    if unclear
+                        && (matches!(bin, "mv" | "cp" | "chmod")
+                            || known.iter().all(|a| a.starts_with('-'))) =>
+                {
+                    out.push_str(&format!(
+                        "  {} Would execute: {} {}\n",
+                        paint("→", CYAN),
+                        paint(&args[0], GREEN),
+                        rest.join(" ")
+                    ));
+                }
+                "rm" => preview_rm(&known, out),
                 "mv" => preview_mv(rest, out),
                 "cp" => preview_cp(rest, out),
                 "chmod" => preview_chmod(rest, out),
-                "touch" => preview_touch(rest, out),
-                "mkdir" => preview_mkdir(rest, out),
-                "truncate" => preview_truncate(rest, out),
+                "touch" => preview_touch(&known, out),
+                "mkdir" => preview_mkdir(&known, out),
+                "truncate" => preview_truncate(&known, out),
                 "conn" if rest.first().is_some_and(|a| a == "run") => {
                     out.push_str(&crate::connections_run::preview(shell, &rest[1..]));
                 }

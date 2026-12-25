@@ -98,8 +98,11 @@ already exists in the environment.
 
 ### How the command word is resolved
 
-1. An **alias** of that name. Only the first word is replaced, and an alias
-   whose text starts with its own name is not expanded again.
+1. An **alias** of that name, unless it is quoted (`'ls'`, or `\ls` except
+   on Windows, where `\` belongs to a path). The text may
+   start with another alias, or with its own name (`alias ls='ls -l'`), which
+   then means the command. An alias that ends in a blank makes the next word an
+   alias too, as in `alias sudo='sudo '`.
 2. A **function** defined with `fn`. Functions shadow builtins and programs.
 3. A [**builtin**](../builtins.md).
 4. An **external program**: the word itself if it contains a `/`, otherwise the

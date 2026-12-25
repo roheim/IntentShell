@@ -221,6 +221,11 @@ fn expand_part(shell: &mut Shell, part: &WordPart) -> Value {
         ),
         WordPart::Arith(expr) => Value::Text(expand_arith(shell, expr).to_string()),
         WordPart::ProcSubst { reads, command } => {
+            if let Some(skipped) = &mut shell.preview {
+                let text = format!("{}({command})", if *reads { '>' } else { '<' });
+                skipped.push(text.clone());
+                return Value::Text(text);
+            }
             match crate::procsub::start(shell, command, *reads) {
                 Ok(path) => Value::Text(path),
                 Err(e) => {
@@ -250,6 +255,11 @@ fn value_of(shell: &mut Shell, name: &str) -> String {
 }
 
 fn command_output(shell: &mut Shell, cmd: &str) -> String {
+    if let Some(skipped) = &mut shell.preview {
+        let text = format!("$({cmd})");
+        skipped.push(text.clone());
+        return text;
+    }
     let (text, status) = crate::exec::capture_command(shell, cmd);
     shell.subst_status = Some(status);
     text
