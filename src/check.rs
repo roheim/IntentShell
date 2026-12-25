@@ -1258,13 +1258,7 @@ impl<'a> Walker<'a> {
         self.parts(&w.parts, at, ctx, updates);
     }
 
-    fn parts(
-        &mut self,
-        parts: &[WordPart],
-        at: usize,
-        ctx: Ctx,
-        updates: Option<&str>,
-    ) {
+    fn parts(&mut self, parts: &[WordPart], at: usize, ctx: Ctx, updates: Option<&str>) {
         for p in parts {
             match p {
                 WordPart::Literal(_) | WordPart::SingleQuoted(_) => {}
@@ -1916,8 +1910,8 @@ fn foreign_word(c: &Call) -> Option<(String, String)> {
         "let" => unsupported("write n=$((n + 1))"),
         "eval" => unsupported("write a file and source it, or use sh -c"),
         "trap" => unsupported("use try ... catch ... end for failures"),
-        "readonly" | "exec" | "getopts" | "ulimit" | "umask" | "builtin" | "shopt"
-        | "setopt" | "mapfile" | "readarray" | "select" | "pushd" | "popd" => unsupported(""),
+        "readonly" | "exec" | "getopts" | "ulimit" | "umask" | "builtin" | "shopt" | "setopt"
+        | "mapfile" | "readarray" | "select" | "pushd" | "popd" => unsupported(""),
         "command" if Shell::find_executable(name).is_none() => {
             unsupported("to look a command up, use type NAME")
         }

@@ -232,10 +232,7 @@ pub enum ParamOp {
         length: Option<String>,
     },
     /// `${x^^}`, `${x,,}`, and `${x^}`, `${x,}` for the first letter only.
-    Case {
-        upper: bool,
-        all: bool,
-    },
+    Case { upper: bool, all: bool },
     /// `${name#pat}`, `${name##pat}`
     TrimStart { pattern: Word, longest: bool },
     /// `${name%pat}`, `${name%%pat}`

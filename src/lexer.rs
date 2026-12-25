@@ -3,25 +3,25 @@ use crate::ast::{ParamOp, Word, WordPart};
 #[derive(Debug, Clone, PartialEq)]
 pub enum Token {
     Word(Word),
-    Pipe,        // |
-    AndAnd,      // &&
-    OrOr,        // ||
-    Amp,         // &
-    Semi,        // ;
-    Newline,     // \n
-    LParen,      // (
-    RParen,      // )
-    Gt,          // >
-    GtGt,        // >>
-    Lt,          // <
-    TwoGt,       // 2>
-    TwoGtGt,     // 2>>
-    TwoGtAmpOne, // 2>&1
-    GtAmpTwo,    // >&2
-    AmpGt,       // &>
-    AmpGtGt,     // &>>
+    Pipe,          // |
+    AndAnd,        // &&
+    OrOr,          // ||
+    Amp,           // &
+    Semi,          // ;
+    Newline,       // \n
+    LParen,        // (
+    RParen,        // )
+    Gt,            // >
+    GtGt,          // >>
+    Lt,            // <
+    TwoGt,         // 2>
+    TwoGtGt,       // 2>>
+    TwoGtAmpOne,   // 2>&1
+    GtAmpTwo,      // >&2
+    AmpGt,         // &>
+    AmpGtGt,       // &>>
     HereDoc(Word), // <<WORD and the lines up to WORD
-    HereString,  // <<<
+    HereString,    // <<<
 }
 
 #[derive(Debug, Clone)]
@@ -366,7 +366,10 @@ pub fn tokenize_at(input: &str) -> Result<Vec<SpannedToken>, (LexError, usize)> 
     }
 
     if let Some((token, doc)) = pending.first() {
-        return Err((LexError::UnclosedHereDoc(doc.end.clone()), tokens[*token].start));
+        return Err((
+            LexError::UnclosedHereDoc(doc.end.clone()),
+            tokens[*token].start,
+        ));
     }
     Ok(tokens)
 }
@@ -1102,11 +1105,7 @@ pub fn needs_continuation(input: &str) -> bool {
             let mut at_stmt_start = true;
             for st in &tokens {
                 match &st.token {
-                    Token::Semi
-                    | Token::Newline
-                    | Token::AndAnd
-                    | Token::OrOr
-                    | Token::Pipe => {
+                    Token::Semi | Token::Newline | Token::AndAnd | Token::OrOr | Token::Pipe => {
                         at_stmt_start = true;
                     }
                     Token::LParen => {
