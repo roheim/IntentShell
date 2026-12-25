@@ -476,6 +476,53 @@ impl Parser<'_> {
         self.primary()
     }
 
+    /// The digits after `BASE#`, up to base 64: `0-9`, `a-z`, `A-Z`, `@`, `_`.
+    fn based(&mut self, base: &str) -> Result<Num, String> {
+        // `16#$x` and `16#${x}`, which arrives in parentheses.
+        let from = match self.chars.get(self.pos) {
+            Some('$') => self.pos + 1,
+            Some('(') => self.pos + 1,
+            _ => self.pos,
+        };
+        let digits: String = self.chars[from..]
+            .iter()
+            .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '@' | '_'))
+            .collect();
+        let mut end = from + digits.chars().count();
+        let digits = match self.chars.get(self.pos) {
+            Some('$') => self.shell.get_var(&digits).unwrap_or_default(),
+            Some('(') if self.chars.get(end) == Some(&')') => {
+                end += 1;
+                digits
+            }
+            _ => digits,
+        };
+        self.pos = end;
+        let bad = || format!("invalid number '{base}#{digits}'");
+        let radix: i64 = base.parse().map_err(|_| bad())?;
+        if !(2..=64).contains(&radix) || digits.is_empty() {
+            return Err(bad());
+        }
+        let mut value = 0i64;
+        for c in digits.chars() {
+            let digit = match c {
+                '0'..='9' => c as i64 - '0' as i64,
+                'a'..='z' => c as i64 - 'a' as i64 + 10,
+                // Up to base 36 both cases are the same digits.
+                'A'..='Z' if radix <= 36 => c as i64 - 'A' as i64 + 10,
+                'A'..='Z' => c as i64 - 'A' as i64 + 36,
+                '@' => 62,
+                '_' => 63,
+                _ => radix,
+            };
+            if digit >= radix {
+                return Err(bad());
+            }
+            value = value.wrapping_mul(radix).wrapping_add(digit);
+        }
+        Ok(Num::Int(value))
+    }
+
     fn primary(&mut self) -> Result<Num, String> {
         self.skip_ws();
         let c = match self.chars.get(self.pos) {
@@ -498,6 +545,10 @@ impl Parser<'_> {
                 self.pos += 1;
             }
             let tok: String = self.chars[start..self.pos].iter().collect();
+            if self.chars.get(self.pos) == Some(&'#') {
+                self.pos += 1;
+                return self.based(&tok);
+            }
             if tok.contains('.') {
                 return Num::parse(&tok).ok_or_else(|| format!("invalid number '{tok}'"));
             }

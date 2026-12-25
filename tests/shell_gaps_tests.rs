@@ -518,7 +518,7 @@ fn read_gives_each_name_a_word() {
         stdout("read <<< '  kept  '; echo \"[$REPLY]\""),
         "[  kept  ]\n"
     );
-    assert_eq!(run("read -t 1 x").2, 2);
+    assert_eq!(run("read -z x").2, 2);
 }
 
 #[test]

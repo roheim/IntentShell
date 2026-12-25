@@ -207,6 +207,9 @@ impl<'a> Parser<'a> {
         let start = self.offset();
         let kind = if self.peek_word().as_deref() == Some("fn") {
             self.parse_fn()?
+        } else if self.at_function_word() {
+            self.next_tok();
+            self.parse_sh_function()?
         } else if self.at_sh_function() {
             self.parse_sh_function()?
         } else {
@@ -355,17 +358,40 @@ impl<'a> Parser<'a> {
         if self.peek_word().as_deref() == Some("do") {
             self.next_tok();
         }
-        let body = self.parse_statements(&["end", "done"])?;
-        if !matches!(self.peek_word().as_deref(), Some("end" | "done")) {
-            return error("expected 'end' (or 'done') to close 'for'");
-        }
-        self.next_tok();
+        let body = match self.parse_braced_loop()? {
+            Some(body) => body,
+            None => {
+                let body = self.parse_statements(&["end", "done"])?;
+                if !matches!(self.peek_word().as_deref(), Some("end" | "done")) {
+                    return error("expected 'end' (or 'done') to close 'for'");
+                }
+                self.next_tok();
+                body
+            }
+        };
         Ok(StmtKind::ForArith {
             init: init.to_string(),
             condition: condition.to_string(),
             step: step.to_string(),
             body,
         })
+    }
+
+    /// The body of `for x in a b; { ...; }`. After a `do` or on a line of its own
+    /// the `{` starts an ordinary block inside the loop.
+    fn parse_braced_loop(&mut self) -> Result<Option<Vec<Statement>>, ParseError> {
+        let inside = match self.pos.checked_sub(1).map(|i| &self.tokens[i].token) {
+            Some(Token::Word(w)) => w.as_literal().as_deref() == Some("do"),
+            Some(before) => *before == Token::Newline,
+            None => false,
+        };
+        if inside || self.peek_word().as_deref() != Some("{") {
+            return Ok(None);
+        }
+        match self.parse_group()? {
+            StmtKind::Group(body) => Ok(Some(body)),
+            _ => unreachable!("parse_group returns a group"),
+        }
     }
 
     /// Is `select` the loop here, and not a program of that name?
@@ -424,18 +450,20 @@ impl<'a> Parser<'a> {
         if self.peek_word().as_deref() == Some("do") {
             self.next_tok();
         }
-        let body = self.parse_statements(&["end", "done"])?;
-        match self.peek_word().as_deref() {
-            Some("end" | "done") => {
+        let body = match self.parse_braced_loop()? {
+            Some(body) => body,
+            None => {
+                let body = self.parse_statements(&["end", "done"])?;
+                if !matches!(self.peek_word().as_deref(), Some("end" | "done")) {
+                    return Err(ParseError {
+                        message: format!("expected 'end' (or 'done') to close '{word}'"),
+                        at: opener,
+                    });
+                }
                 self.next_tok();
+                body
             }
-            _ => {
-                return Err(ParseError {
-                    message: format!("expected 'end' (or 'done') to close '{word}'"),
-                    at: opener,
-                });
-            }
-        }
+        };
         Ok(StmtKind::For {
             var,
             items,
@@ -559,11 +587,22 @@ impl<'a> Parser<'a> {
             && self.peek_word().is_some_and(|w| is_name(&w))
     }
 
-    /// `name() { ...; }` or `name() ( ... )`.
+    /// Is the parser at `function name`, and not at a program of that name?
+    fn at_function_word(&self) -> bool {
+        let next = self.tokens.get(self.pos + 1).map(|t| &t.token);
+        self.peek_word().as_deref() == Some("function")
+            && matches!(next, Some(Token::Word(w)) if w.is_plain_literal())
+    }
+
+    /// `name() { ...; }` or `name() ( ... )`. After `function` the `()` can be
+    /// left out.
     fn parse_sh_function(&mut self) -> Result<StmtKind, ParseError> {
-        let start = self.offset();
+        let start = match self.pos.checked_sub(1).map(|i| &self.tokens[i]) {
+            Some(t) if !self.at_sh_function() => t.start,
+            _ => self.offset(),
+        };
         let name = self.peek_word().unwrap_or_default();
-        self.pos += 3;
+        self.pos += if self.at_sh_function() { 3 } else { 1 };
         while matches!(self.peek(), Some(Token::Newline)) {
             self.pos += 1;
         }
@@ -588,7 +627,7 @@ impl<'a> Parser<'a> {
                 start: at,
             }]
         } else {
-            return error("expected '{' after 'NAME()'", start);
+            return error("expected '{' after the name of the function", start);
         };
         // Redirections after the body are done at each call.
         let from = self.offset();

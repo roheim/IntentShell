@@ -1005,7 +1005,7 @@ impl<'a> Walker<'a> {
                     self.warn(
                         at,
                         format!("printf does not know '{bad}', and prints it as it is"),
-                        "it knows %s %b %c %d %i %u %o %x %X %e %f and %%",
+                        "it knows %s %b %c %d %i %u %o %x %X %e %f %g %q %(FORMAT)T and %%",
                     );
                 }
             }
@@ -1077,38 +1077,51 @@ impl<'a> Walker<'a> {
     fn read_builtin(&mut self, texts: &[Option<String>], at: usize, ctx: Ctx) {
         let mut any = false;
         let mut i = 0;
-        while i < texts.len() {
-            let mut kind = Kind::Text;
-            match texts[i].as_deref() {
-                Some("-p" | "-u") if i + 1 < texts.len() => {
-                    i += 2;
-                    continue;
-                }
-                // There is no backslash processing to turn off.
-                Some("-r" | "--") => {
-                    i += 1;
-                    continue;
-                }
-                Some("-a") if i + 1 < texts.len() => {
-                    kind = Kind::List;
-                    i += 1;
-                }
-                Some(f) if f.starts_with('-') => {
-                    self.error(
-                        at,
-                        format!("'read' has no option {f}"),
-                        "it has -r, -p PROMPT, -u FD and -a NAME",
-                    );
-                    i += 1;
-                    continue;
-                }
-                _ => {}
-            }
-            any = true;
-            if let Some(n) = &texts[i] {
-                self.assign(n, kind, None, at, ctx, false);
-            }
+        // Options come first, together or not: `-ra NAME`, `-n1`.
+        while let Some(letters) = texts
+            .get(i)
+            .and_then(Option::as_deref)
+            .and_then(|t| t.strip_prefix('-'))
+            .filter(|l| !l.is_empty())
+        {
+            let letters = letters.to_string();
             i += 1;
+            if letters == "-" {
+                break;
+            }
+            for (at_letter, letter) in letters.char_indices() {
+                let rest = &letters[at_letter + letter.len_utf8()..];
+                match letter {
+                    'r' | 's' | 'e' => continue,
+                    'a' | 'd' | 'i' | 'n' | 'N' | 'p' | 't' | 'u' => {
+                        let value = match rest {
+                            "" => {
+                                i += 1;
+                                texts.get(i - 1).cloned().flatten()
+                            }
+                            glued => Some(glued.to_string()),
+                        };
+                        if letter == 'a' {
+                            any = true;
+                            if let Some(n) = &value {
+                                self.assign(n, Kind::List, None, at, ctx, false);
+                            }
+                        }
+                    }
+                    _ => self.error(
+                        at,
+                        format!("'read' has no option -{letter}"),
+                        "it has -a, -d, -e, -i, -n, -N, -p, -r, -s, -t and -u",
+                    ),
+                }
+                break;
+            }
+        }
+        for name in texts.iter().skip(i) {
+            any = true;
+            if let Some(n) = name {
+                self.assign(n, Kind::Text, None, at, ctx, false);
+            }
         }
         if !any {
             self.assign("REPLY", Kind::Text, None, at, ctx, false);
@@ -1216,9 +1229,9 @@ impl<'a> Walker<'a> {
                 }
             }
             ([a, _], [Some(op), _])
-                if plain(a) && !matches!(*op, "!" | "-v") && !UNARY.contains(op) =>
+                if plain(a) && !matches!(*op, "!" | "-a") && !UNARY.contains(op) =>
             {
-                let hint = format!("it knows {} -v", UNARY.join(" "));
+                let hint = format!("it knows {}", UNARY.join(" "));
                 let message = if op.starts_with('-') && op.len() > 1 {
                     format!("'test' has no {op}, so this fails")
                 } else {
@@ -1517,7 +1530,9 @@ impl<'a> Walker<'a> {
         let mut names = Vec::new();
         let mut word = String::new();
         for c in text.chars().chain([' ']) {
-            if c.is_ascii_alphanumeric() || c == '_' {
+            // The letters of `16#ff` are digits.
+            let based = c == '#' && word.parse::<u8>().is_ok();
+            if c.is_ascii_alphanumeric() || c == '_' || based {
                 word.push(c);
             } else {
                 names.push(std::mem::take(&mut word));
@@ -2022,7 +2037,7 @@ fn unknown_conversion(format: &str) -> Option<String> {
             .map(|n| n + 1)?;
         let c = spec[len..].chars().next()?;
         let end = len + c.len_utf8();
-        if "aAgGq".contains(c) {
+        if "aA".contains(c) {
             return Some(spec[..end].to_string());
         }
         rest = &spec[end..];
@@ -2094,7 +2109,6 @@ fn foreign_word(c: &Call) -> Option<(String, String)> {
             format!("'{name}' closes a block, but none is open here"),
             "remove it, or look for what opens it".into(),
         )),
-        "function" => unsupported("write fn NAME(a, b) ... end"),
         "shopt" | "setopt" => unsupported(""),
         _ => None,
     }

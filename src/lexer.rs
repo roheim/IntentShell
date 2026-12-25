@@ -1542,6 +1542,10 @@ pub fn needs_continuation(input: &str) -> bool {
             // Check unbalanced control-flow blocks (if/for/while/fn/match/try vs end)
             let mut depth: isize = 0;
             let mut at_stmt_start = true;
+            // After the first line of a loop, where `{` takes the place of `do`.
+            let mut loop_head = false;
+            // After `function`, whose name comes before the body.
+            let mut naming = false;
             // The `)` after a pattern of `case` closes no `(`.
             // For each open `case`, how many `(` were open before it.
             let (mut cases, mut parens) = (Vec::new(), 0usize);
@@ -1561,6 +1565,7 @@ pub fn needs_continuation(input: &str) -> bool {
                 let next = |n: usize| tokens.get(i + n).map(|t| &t.token);
                 match &st.token {
                     Token::Semi | Token::Newline | Token::AndAnd | Token::OrOr | Token::Pipe => {
+                        loop_head &= st.token == Token::Semi;
                         at_stmt_start = true;
                     }
                     Token::LParen => {
@@ -1577,7 +1582,17 @@ pub fn needs_continuation(input: &str) -> bool {
                     }
                     Token::Word(w) => {
                         if let Some(s) = w.as_literal().filter(|_| w.is_plain_literal()) {
-                            if at_stmt_start && s == "case" {
+                            if naming {
+                                naming = false;
+                                at_stmt_start = true;
+                            } else if at_stmt_start && s == "function" {
+                                naming = true;
+                                if tokens.iter().skip(i + 2).all(|t| t.token == Token::Newline) {
+                                    return true;
+                                }
+                            } else if at_stmt_start && s == "{" && loop_head {
+                                loop_head = false;
+                            } else if at_stmt_start && s == "case" {
                                 cases.push(parens);
                                 depth += 1;
                                 at_stmt_start = false;
@@ -1591,12 +1606,14 @@ pub fn needs_continuation(input: &str) -> bool {
                                     && crate::parser::select_starts(next(1), next(2))))
                             {
                                 depth += 1;
+                                loop_head = matches!(s.as_str(), "for" | "select");
                                 at_stmt_start = matches!(s.as_str(), "try" | "{");
                             } else if depth > 0 && matches!(s.as_str(), "end" | "fi" | "done" | "}")
                             {
                                 depth -= 1;
                                 at_stmt_start = true;
                             } else {
+                                loop_head &= !(at_stmt_start && s == "do");
                                 at_stmt_start = opens_body(&s);
                             }
                         } else {

@@ -118,6 +118,13 @@ pub fn assess_command(cmd_line: &str) -> RiskAssessment {
             && matches!(tokens[idx], "command" | "builtin" | "exec" | "time")
         {
             idx += 1;
+            // Their options, and the name after `exec -a`.
+            while let Some(letters) = tokens[idx].strip_prefix('-').filter(|l| {
+                idx + 1 < tokens.len() && !l.is_empty() && l.chars().all(|c| "aclp".contains(c))
+            }) {
+                idx += if letters.ends_with('a') { 2 } else { 1 };
+                idx = idx.min(tokens.len() - 1);
+            }
         }
         if tokens[idx] == "eval" {
             let segment = reveal(&segment);
@@ -873,6 +880,11 @@ fn split_blocks(segments: Vec<&str>) -> Vec<String> {
                 continue;
             }
             // `(rm x)` and `{ rm x; }` run `rm`.
+            // So does `function name {`.
+            if command.len() == 2 && command[0] == "function" && word == "{" {
+                command.clear();
+                continue;
+            }
             if command.is_empty() {
                 if word == "{" || word == "}" {
                     continue;

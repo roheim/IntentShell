@@ -336,6 +336,18 @@ pub fn stream(fd: u32) -> io::Result<Option<Stream>> {
     })
 }
 
+/// Is descriptor `fd` a terminal? (`test -t`)
+pub fn is_terminal(fd: u32) -> bool {
+    use std::io::IsTerminal;
+    match stream(fd) {
+        Ok(Some(Stream::File(f))) => f.is_terminal(),
+        Ok(Some(Stream::Stdin)) => !stdin_redirected() && io::stdin().is_terminal(),
+        Ok(Some(Stream::At(Slot::RealOut))) => io::stdout().is_terminal(),
+        Ok(Some(Stream::At(Slot::RealErr))) => io::stderr().is_terminal(),
+        _ => false,
+    }
+}
+
 /// A scope whose stdin is descriptor `fd`, for `read -u`.
 pub fn reading_from(fd: u32) -> io::Result<Scope> {
     let source = match stream(fd)? {

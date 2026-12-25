@@ -396,7 +396,7 @@ fn eval_cond(shell: &mut Shell, expr: &CondExpr) -> Result<bool, String> {
         CondExpr::Word(w) => !expand_word_single(shell, w).is_empty(),
         CondExpr::Unary(op, w) => {
             let value = expand_word_single(shell, w);
-            crate::test_expr::eval_in(shell, &[op.clone(), value])?
+            crate::test_expr::eval(shell, &[op.clone(), value])?
         }
         CondExpr::Binary(a, op, b) => {
             let a = expand_word_single(shell, a);
@@ -418,7 +418,7 @@ fn eval_cond(shell: &mut Shell, expr: &CondExpr) -> Result<bool, String> {
                 ">" => a > expand_word_single(shell, b),
                 _ => {
                     let b = expand_word_single(shell, b);
-                    crate::test_expr::eval(&[a, op.clone(), b])?
+                    crate::test_expr::eval(shell, &[a, op.clone(), b])?
                 }
             }
         }
@@ -1108,6 +1108,25 @@ fn is_builtin_call(args: &[String]) -> bool {
             || args.get(2).is_some_and(|op| crate::filter::is_operator(op)))
 }
 
+/// `command -p NAME ARG...` as `NAME ARG...`, where a program is the one that the
+/// system came with, whatever `PATH` says.
+fn with_standard_path(shell: &Shell, args: &[String]) -> Option<Vec<String>> {
+    let [command, option, name, rest @ ..] = args else {
+        return None;
+    };
+    if command != "command" || option != "-p" || shell.functions.contains_key("command") {
+        return None;
+    }
+    let mut words = vec![name.clone()];
+    if !is_builtin(name) {
+        if let Some(path) = Shell::find_standard(name) {
+            words[0] = path.display().to_string();
+        }
+    }
+    words.extend_from_slice(rest);
+    Some(words)
+}
+
 /// Run a command whose words are already expanded.
 fn run_command(
     shell: &mut Shell,
@@ -1119,8 +1138,9 @@ fn run_command(
     trace_command(shell, args, assigns);
 
     // `command NAME` and `builtin NAME` run NAME without aliases or functions.
-    let mut args = args;
-    let mut plain = false;
+    let standard = with_standard_path(shell, args);
+    let mut args = standard.as_deref().unwrap_or(args);
+    let mut plain = standard.is_some();
     while args.len() > 1
         && matches!(args[0].as_str(), "command" | "builtin")
         && !args[1].starts_with('-')
@@ -1286,6 +1306,46 @@ fn wake_killed_jobs(shell: &Shell, args: &[String]) {
     }
 }
 
+/// Whether `exec` was given `-l`, its `-a NAME`, and whether it was given `-c`.
+type ExecOptions<'a> = (bool, Option<&'a str>, bool);
+
+fn exec_options(args: &[String]) -> Result<(&[String], ExecOptions<'_>), String> {
+    let (mut login, mut name, mut clean) = (false, None, false);
+    let mut args = args;
+    while let [word, rest @ ..] = args {
+        let Some(letters) = word.strip_prefix('-').filter(|l| !l.is_empty()) else {
+            break;
+        };
+        args = rest;
+        if letters == "-" {
+            break;
+        }
+        for (i, letter) in letters.char_indices() {
+            match letter {
+                'l' => login = true,
+                'c' => clean = true,
+                'a' if i + 1 < letters.len() => name = Some(&letters[i + 1..]),
+                'a' => {
+                    let [value, rest @ ..] = args else {
+                        return Err("-a needs a name".to_string());
+                    };
+                    name = Some(value.as_str());
+                    args = rest;
+                }
+                _ => {
+                    return Err(format!(
+                        "unsupported option '-{letter}' (it has -a, -c and -l)"
+                    ))
+                }
+            }
+            if letter == 'a' {
+                break;
+            }
+        }
+    }
+    Ok((args, (login, name, clean)))
+}
+
 /// `exec CMD ARG...` replaces the shell with a program. `exec` with only
 /// redirections keeps them for the rest of the shell.
 fn exec_replace(
@@ -1294,6 +1354,33 @@ fn exec_replace(
     assigns: &[(String, String)],
     redirs: &[Redir],
 ) -> i32 {
+    let (args, start) = match exec_options(args) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            errln!("{} exec: {e}", paint("intentshell:", RED));
+            return 2;
+        }
+    };
+    let login;
+    let start = match start {
+        // A login shell has a dash before its name.
+        (true, name, clean) => {
+            login = format!(
+                "-{}",
+                name.or(args.first().map(String::as_str)).unwrap_or("")
+            );
+            Start {
+                name: Some(&login),
+                clean,
+                ..Start::default()
+            }
+        }
+        (false, name, clean) => Start {
+            name,
+            clean,
+            ..Start::default()
+        },
+    };
     if args.is_empty() {
         return match enter_redirects(redirs) {
             Ok(scope) => {
@@ -1315,10 +1402,10 @@ fn exec_replace(
         let buffered = matches!(ioctx::out_dest(), Dest::Buffer(_))
             || matches!(ioctx::err_dest(), Dest::Buffer(_));
         if shell.subshell_depth > 0 || buffered {
-            return run_here(args, assigns);
+            return run_here(args, assigns, &start);
         }
         let result =
-            external_command(args, assigns, &[], sys::Place::Here).and_then(|(command, _)| {
+            external_command(args, assigns, &start, sys::Place::Here).and_then(|(command, _)| {
                 ioctx::flush();
                 sys::replace_process(command)
             });
@@ -1886,14 +1973,34 @@ struct Running {
     captures: Vec<(usize, JoinHandle<Vec<u8>>)>,
 }
 
+/// What is special about how a program starts.
+#[derive(Default)]
+struct Start<'a> {
+    /// Variables to leave out of its environment.
+    unset: &'a [String],
+    /// Give it an empty environment (`exec -c`).
+    clean: bool,
+    /// The name it is given in place of its own (`exec -a`).
+    name: Option<&'a str>,
+}
+
+impl<'a> Start<'a> {
+    fn without(unset: &'a [String]) -> Self {
+        Start {
+            unset,
+            ..Start::default()
+        }
+    }
+}
+
 /// Start a program with the logical streams as its stdin, stdout and stderr.
 fn spawn_external(
     args: &[String],
     assigns: &[(String, String)],
-    unset: &[String],
+    start: &Start,
     place: sys::Place,
 ) -> io::Result<Running> {
-    let (mut command, pipes) = external_command(args, assigns, unset, place)?;
+    let (mut command, pipes) = external_command(args, assigns, start, place)?;
     ioctx::flush();
     let child = command.spawn()?;
     // Close the shell's copies of the child's pipe ends so readers see EOF.
@@ -1920,15 +2027,27 @@ type Captures = Vec<(usize, File, File)>;
 fn external_command(
     args: &[String],
     assigns: &[(String, String)],
-    unset: &[String],
+    start: &Start,
     place: sys::Place,
 ) -> io::Result<(Process, Captures)> {
-    let mut command = Process::new(&args[0]);
+    let mut command = match start.clean {
+        // Without `PATH` in its environment the program is not found by name.
+        true => Process::new(Shell::find_executable(&args[0]).unwrap_or_else(|| (&args[0]).into())),
+        false => Process::new(&args[0]),
+    };
     command.args(&args[1..]);
-    for k in unset {
+    if let Some(name) = start.name {
+        sys::set_arg0(&mut command, name);
+    } else if start.clean {
+        sys::set_arg0(&mut command, &args[0]);
+    }
+    if start.clean {
+        command.env_clear();
+    }
+    for k in start.unset {
         command.env_remove(k);
     }
-    for (k, v) in assigns {
+    for (k, v) in assigns.iter().filter(|_| !start.clean) {
         command.env(k, v);
     }
     if let Some(f) = ioctx::stdin_file()? {
@@ -2017,10 +2136,10 @@ fn exec_external(
     raw: &str,
 ) -> i32 {
     if !jobs::controls(shell) {
-        return run_here_without(args, assigns, unset);
+        return run_here(args, assigns, &Start::without(unset));
     }
     let place = sys::Place::Foreground(None);
-    match spawn_external(args, assigns, unset, place) {
+    match spawn_external(args, assigns, &Start::without(unset), place) {
         Ok(run) => {
             let command = if raw.is_empty() {
                 args.join(" ")
@@ -2037,12 +2156,8 @@ fn exec_external(
 }
 
 /// Run a program in the shell's own process group.
-fn run_here(args: &[String], assigns: &[(String, String)]) -> i32 {
-    run_here_without(args, assigns, &[])
-}
-
-fn run_here_without(args: &[String], assigns: &[(String, String)], unset: &[String]) -> i32 {
-    match spawn_external(args, assigns, unset, sys::Place::Here) {
+fn run_here(args: &[String], assigns: &[(String, String)], start: &Start) -> i32 {
+    match spawn_external(args, assigns, start, sys::Place::Here) {
         Ok(run) => after_program(finish_running(run)),
         Err(e) => cannot_start(&args[0], &e),
     }
@@ -2077,7 +2192,7 @@ fn exec_background(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
     }
     let mut started = None;
     let status = with_redirects(&redirs, || {
-        match spawn_external(&args, &assigns, &[], sys::Place::Background) {
+        match spawn_external(&args, &assigns, &Start::default(), sys::Place::Background) {
             Ok(run) => {
                 started = Some(run.child);
                 0
@@ -2105,7 +2220,7 @@ fn register_job(shell: &mut Shell, child: std::process::Child, command: &str) {
 /// Run `command` in the background by a new `ish` with the state of this one.
 pub fn start_copy(shell: &mut Shell, command: &str) -> io::Result<std::process::Child> {
     let args = crate::copy::prepare(shell, command)?;
-    spawn_external(&args, &[], &[], sys::Place::Background).map(|run| run.child)
+    spawn_external(&args, &[], &Start::default(), sys::Place::Background).map(|run| run.child)
 }
 
 /// `... &`. A single program is started as it is; a builtin, function,
@@ -2407,7 +2522,7 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[Command]) -> i32 {
             } else {
                 sys::Place::Here
             };
-            match spawn_external(args, assigns, unset, place) {
+            match spawn_external(args, assigns, &Start::without(unset), place) {
                 Ok(run) => {
                     leader.get_or_insert(run.child.id());
                     started = Some(run);

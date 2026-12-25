@@ -319,8 +319,6 @@ source "$here/lib.ish"
 | `$a` for the first item of an array | `${a[0]}`, because `$a` is every item |
 | `for x in $words` | a list, `words=[a b c]`, because text is not split |
 | `count=$((count + 1))` in a function, for the caller | `declare -g count=...`, or print the value |
-| `function name { ... }` | `fn name() ... end` or `name() { ... }` |
-| `read -ra parts` | `read -a parts` |
 
 The first line is a matter of style. To keep the others as they are in a script
 from `sh`, start it with [`set -o sh`](language/sh-mode.md), which covers `$a`,

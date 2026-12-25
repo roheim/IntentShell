@@ -16,7 +16,31 @@ pub enum ReadResult {
     Interrupted,
 }
 
+/// What is being typed.
+#[derive(Clone, Copy, PartialEq)]
+enum Typing {
+    Command,
+    /// More of a command that goes on over several lines.
+    Continuation,
+    /// Text for `read -e`: no colors and no suggestions.
+    Text,
+}
+
 pub fn read_line_interactive(shell: &Shell, prompt: &str, continuation: bool) -> ReadResult {
+    let typing = match continuation {
+        true => Typing::Continuation,
+        false => Typing::Command,
+    };
+    edit(shell, prompt, typing, "")
+}
+
+/// Read a line of text with the keys of the prompt, starting with `initial`.
+pub fn read_text(shell: &Shell, prompt: &str, initial: &str) -> ReadResult {
+    edit(shell, prompt, Typing::Text, initial)
+}
+
+fn edit(shell: &Shell, prompt: &str, typing: Typing, initial: &str) -> ReadResult {
+    let suggests = typing == Typing::Command;
     let _guard = match RawModeGuard::enter() {
         Ok(g) => g,
         Err(_) => {
@@ -32,21 +56,24 @@ pub fn read_line_interactive(shell: &Shell, prompt: &str, continuation: bool) ->
         }
     };
 
-    let mut buf: Vec<char> = Vec::new();
-    let mut cursor: usize = 0;
+    let mut buf: Vec<char> = initial.chars().collect();
+    let mut cursor: usize = buf.len();
     let mut hist_matches: Vec<String> = Vec::new();
     let mut hist_idx: Option<usize> = None;
     let mut saved_buf: Vec<char> = Vec::new();
 
     let render = |buf: &[char], cursor: usize, prompt_str: &str| {
         let line: String = buf.iter().collect();
-        let active_prompt = if !continuation && looks_like_natural_language(&line) {
+        let active_prompt = if suggests && looks_like_natural_language(&line) {
             prompt_str.replace("❯", &paint("✦", &format!("{BOLD}{BRIGHT_MAGENTA}")))
         } else {
             prompt_str.to_string()
         };
-        let highlighted = highlight_line(&line);
-        let ghost = if !continuation && cursor == buf.len() && !line.is_empty() {
+        let highlighted = match typing {
+            Typing::Text => line.clone(),
+            _ => highlight_line(&line),
+        };
+        let ghost = if suggests && cursor == buf.len() && !line.is_empty() {
             shell
                 .history
                 .suggest(&line)

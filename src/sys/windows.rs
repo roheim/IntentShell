@@ -10,6 +10,9 @@ use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, RawHandle};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::time::Duration;
+
+use super::Ready;
 
 type Handle = *mut c_void;
 type Bool = i32;
@@ -48,7 +51,27 @@ extern "system" {
         kernel: *mut [u32; 2],
         user: *mut [u32; 2],
     ) -> Bool;
+    fn GetFileType(h: Handle) -> Dword;
+    fn PeekNamedPipe(
+        pipe: Handle,
+        buffer: *mut c_void,
+        size: Dword,
+        read: *mut Dword,
+        available: *mut Dword,
+        left: *mut Dword,
+    ) -> Bool;
+    fn WaitForSingleObject(h: Handle, milliseconds: Dword) -> Dword;
     fn CreatePipe(read: *mut Handle, write: *mut Handle, attrs: *mut c_void, size: Dword) -> Bool;
+}
+
+/// `struct tm` of the C runtime.
+#[repr(C)]
+#[derive(Default)]
+struct Tm([i32; 9]);
+
+extern "C" {
+    fn _localtime64_s(time: *mut Tm, seconds: *const i64) -> i32;
+    fn strftime(text: *mut u8, size: usize, format: *const u8, time: *const Tm) -> usize;
 }
 
 // ---- pipes and standard streams ---------------------------------------------
@@ -155,6 +178,133 @@ impl Drop for RawModeGuard {
             }
         }
     }
+}
+
+/// How the console behaves while `read` waits for keys.
+pub struct TypingMode {
+    console: Handle,
+    orig: Dword,
+    by_key: bool,
+    echo: bool,
+}
+
+impl TypingMode {
+    /// Show what is typed or not, and hand over whole lines or single keys.
+    pub fn enter(console: &File, echo: bool, by_key: bool) -> Option<Self> {
+        if echo && !by_key {
+            return None;
+        }
+        let console = console.as_raw_handle() as Handle;
+        let orig = get_mode(console)?;
+        let mut mode = orig & !ENABLE_ECHO_INPUT;
+        if by_key {
+            mode &= !ENABLE_LINE_INPUT;
+        }
+        // SAFETY: a console handle that is open.
+        unsafe { SetConsoleMode(console, mode) };
+        Some(Self {
+            console,
+            orig,
+            by_key,
+            echo,
+        })
+    }
+
+    /// The character that a key stands for. The console shows nothing by
+    /// itself while it hands over single keys.
+    pub fn typed(&self, c: char) -> char {
+        let c = if self.by_key && c == '\r' { '\n' } else { c };
+        if self.by_key && self.echo {
+            use io::Write;
+            let _ = write!(io::stdout(), "{c}");
+            let _ = io::stdout().flush();
+        }
+        c
+    }
+
+    /// Put the console back. Ctrl-C ends the shell without help.
+    pub fn leave(self) -> bool {
+        false
+    }
+}
+
+impl Drop for TypingMode {
+    fn drop(&mut self) {
+        // SAFETY: the mode was read from this console.
+        unsafe { SetConsoleMode(self.console, self.orig) };
+    }
+}
+
+pub fn end_by_interrupt() {}
+
+/// Wait until `file` has something to read or is at its end, for as long as
+/// it takes with no `limit`.
+pub fn wait_readable(file: &File, limit: Option<Duration>) -> io::Result<Ready> {
+    const FILE_TYPE_CHAR: Dword = 2;
+    const FILE_TYPE_PIPE: Dword = 3;
+    let Some(limit) = limit else {
+        return Ok(Ready::Yes);
+    };
+    let handle = file.as_raw_handle() as Handle;
+    // SAFETY: `file` keeps the handle open.
+    match unsafe { GetFileType(handle) } {
+        FILE_TYPE_CHAR => {
+            let time = limit.as_millis().min(u128::from(u32::MAX - 1)) as Dword;
+            // SAFETY: as above.
+            let signaled = unsafe { WaitForSingleObject(handle, time) } == 0;
+            Ok(if signaled { Ready::Yes } else { Ready::No })
+        }
+        FILE_TYPE_PIPE => {
+            let end = std::time::Instant::now() + limit;
+            loop {
+                let mut available = 0;
+                let null = std::ptr::null_mut();
+                // SAFETY: only `available` is written.
+                let open = unsafe {
+                    PeekNamedPipe(handle, null, 0, null.cast(), &mut available, null.cast())
+                };
+                // A pipe whose writer is gone is at its end.
+                if open == 0 || available > 0 {
+                    return Ok(Ready::Yes);
+                }
+                if std::time::Instant::now() >= end {
+                    return Ok(Ready::No);
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        _ => Ok(Ready::Yes),
+    }
+}
+
+/// The local time `seconds` after 1970, written as `strftime` does.
+pub fn format_time(format: &str, seconds: i64) -> String {
+    // The runtime ends the program at a letter it does not know.
+    const KNOWN: &str = "aAbBcCdDeFgGhHIjmMnprRStTuUVwWxXyYzZ%";
+    let mut safe = String::new();
+    let mut chars = format.chars().filter(|c| *c != '\0').peekable();
+    while let Some(c) = chars.next() {
+        safe.push(c);
+        if c == '%' {
+            match chars.peek() {
+                Some(next) if KNOWN.contains(*next) => safe.extend(chars.next()),
+                _ => safe.push('%'),
+            }
+        }
+    }
+    safe.push('\0');
+    let mut time = Tm::default();
+    let mut text = vec![0u8; 256 + 64 * safe.len()];
+    // SAFETY: the runtime fills `time`, and writes at most as much as the
+    // buffer holds; the format ends in a 0.
+    let len = unsafe {
+        if _localtime64_s(&mut time, &seconds) != 0 {
+            return String::new();
+        }
+        strftime(text.as_mut_ptr(), text.len(), safe.as_ptr(), &time)
+    };
+    text.truncate(len);
+    String::from_utf8_lossy(&text).into_owned()
 }
 
 // ---- signals and processes --------------------------------------------------
@@ -380,6 +530,14 @@ pub fn can_read(path: &Path) -> bool {
 pub fn can_write(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|m| !m.permissions().readonly())
 }
+
+/// Windows has none of these modes and kinds of files.
+pub fn file_test(_test: char, _meta: &Metadata) -> bool {
+    false
+}
+
+/// Programs find their own name on Windows.
+pub fn set_arg0(_command: &mut Command, _name: &str) {}
 
 pub fn is_fifo(_meta: &Metadata) -> bool {
     false
