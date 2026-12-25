@@ -673,7 +673,9 @@ impl<'a> Walker<'a> {
                 self.list(condition, looping);
                 self.body(body, looping);
             }
-            StmtKind::FnDef { name, params, body } => {
+            StmtKind::FnDef {
+                name, params, body, ..
+            } => {
                 self.functions.push(Function {
                     name: name.clone(),
                     params: params.clone(),
@@ -836,6 +838,11 @@ impl<'a> Walker<'a> {
         let mut merged = false;
         let mut to_file = false;
         for r in redirects {
+            if let Some(name) = &r.var {
+                self.assign(name, Kind::Text, None, at, ctx, false);
+                // It is given on by its number.
+                self.read(name, at, ctx, None);
+            }
             match r.kind {
                 RedirectKind::StderrToOut => merged = !to_file,
                 RedirectKind::StdoutTrunc | RedirectKind::StdoutAppend => {
@@ -1079,7 +1086,7 @@ impl<'a> Walker<'a> {
                 return;
             }
             if let Some(flags) = t.strip_prefix(['-', '+']) {
-                if let Some(bad) = flags.chars().find(|c| !"aCefnuxoET".contains(*c)) {
+                if let Some(bad) = flags.chars().find(|c| !"aCefmnuvxoEPT".contains(*c)) {
                     self.warn(
                         at,
                         format!("'set' has no option -{bad}"),
@@ -1363,6 +1370,11 @@ impl<'a> Walker<'a> {
                 WordPart::Literal(_) | WordPart::SingleQuoted(_) => {}
                 WordPart::DoubleQuoted(inner) => self.parts(inner, at, ctx, updates),
                 WordPart::Var(n) => self.read(n, at, ctx, updates),
+                // Its name is only how the names it stands for start.
+                WordPart::Param {
+                    op: ParamOp::Names { .. },
+                    ..
+                } => {}
                 WordPart::Param { name, op, .. } => {
                     self.read(name, at, ctx, updates);
                     self.param_op(name, op, at, ctx, updates);
@@ -1436,7 +1448,8 @@ impl<'a> Walker<'a> {
                 }
             }
             ParamOp::Index(expr) => self.index(name, expr, at, ctx, updates),
-            ParamOp::Count | ParamOp::Keys { .. } => {}
+            ParamOp::Count | ParamOp::Keys { .. } | ParamOp::Names { .. } => {}
+            ParamOp::IfUnset(op) => self.param_op(name, op, at, ctx, updates),
             ParamOp::Item { index, op } => {
                 self.index(name, index, at, ctx, updates);
                 self.param_op(name, op, at, ctx, updates);
@@ -1972,7 +1985,9 @@ fn is_one_word(w: &Word) -> bool {
         WordPart::Var(n) => n == "@",
         WordPart::Param { op, .. } => matches!(
             op,
-            ParamOp::All { star: false, .. } | ParamOp::Keys { star: false }
+            ParamOp::All { star: false, .. }
+                | ParamOp::Keys { star: false }
+                | ParamOp::Names { star: false }
         ),
         _ => false,
     };
@@ -2100,8 +2115,6 @@ fn expansion_hint(at: &str) -> &'static str {
     let inner = &inner[..inner.find('}').unwrap_or(inner.len())];
     if inner.starts_with('!') {
         "a variable cannot be looked up by a computed name"
-    } else if inner.contains('-') || inner.contains('+') || inner.contains('=') {
-        "write ${x:-default} with a colon"
     } else {
         ""
     }

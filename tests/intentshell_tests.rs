@@ -1374,7 +1374,7 @@ fn string_operators_measure_cut_and_replace() {
 
 #[test]
 fn unsupported_expansions_are_parse_errors() {
-    for bad in ["${x@Z}", "${!x[1]}", "${}", "${x?}", "${x[]}"] {
+    for bad in ["${x@Z}", "${!x[1]}", "${}", "${x~}", "${x[]}"] {
         let err = parse_script(&format!("echo {bad}")).unwrap_err();
         assert!(
             err.to_string().contains("unsupported expansion"),

@@ -20,7 +20,7 @@ pub fn isolated<T>(shell: &mut Shell, f: impl FnOnce(&mut Shell) -> T) -> T {
     let options = shell.options;
     shell.traps.retain(|event, _| match event.as_str() {
         "ERR" => options.errtrace,
-        "DEBUG" => options.functrace,
+        "DEBUG" | "RETURN" => options.functrace,
         _ => false,
     });
     shell.subshell_depth += 1;
@@ -45,6 +45,7 @@ struct Saved {
     positional_args: Vec<String>,
     directory: Option<PathBuf>,
     prev_dir: Option<PathBuf>,
+    logical_dir: Option<PathBuf>,
     options: (bool, bool, bool, bool, bool),
     hooks: HashMap<String, Vec<crate::hooks::HookEntry>>,
     providers: HashMap<String, crate::info::ProviderEntry>,
@@ -75,6 +76,7 @@ impl Saved {
             positional_args: shell.positional_args.clone(),
             directory: env::current_dir().ok(),
             prev_dir: shell.prev_dir.clone(),
+            logical_dir: shell.logical_dir.clone(),
             options: (
                 shell.errexit,
                 shell.nounset,
@@ -116,6 +118,7 @@ impl Saved {
             }
         }
         shell.prev_dir = self.prev_dir;
+        shell.logical_dir = self.logical_dir;
         (
             shell.errexit,
             shell.nounset,

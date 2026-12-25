@@ -1237,3 +1237,113 @@ fn settings_exported_in_a_startup_file_count() {
     assert!(out.contains("auto-intent: OFF"), "{out}");
     assert!(out.trim_end().ends_with("[]"), "{out}");
 }
+
+#[test]
+fn operators_without_a_colon_ask_if_a_variable_is_set() {
+    assert_eq!(
+        stdout("e=; echo ${q-un} [${e-un}] ${e:-em} [${q+set}] ${e+set} ${q=new} $q ${1-none}"),
+        "un [] em [] set new new none\n"
+    );
+    assert_eq!(
+        stdout("set -u; echo ${nope-ok}; set -- ''; echo \"[${1-none}]\""),
+        "ok\n[]\n"
+    );
+    let (_, err, status) = run("echo ${zz?is gone}; echo not here");
+    assert_eq!(status, 1);
+    assert!(err.contains("zz: is gone"), "{err}");
+    assert_eq!(
+        stdout("xx_a=1; xx_b=2; echo ${!xx_*}; for n in \"${!xx_@}\"; do echo $n; done"),
+        "xx_a xx_b\nxx_a\nxx_b\n"
+    );
+    assert_eq!(
+        stdout("v=$'a\\nb\\'c'; echo ${v@Q}; eval \"w=${v@Q}\"; [[ $v == \"$w\" ]] && echo same"),
+        "$'a\\nb\\'c'\nsame\n"
+    );
+}
+
+#[test]
+fn functions_print_as_they_were_written() {
+    assert_eq!(
+        stdout(
+            "fn a(x)\n  echo $x # note\nend\nb() { echo b; }\ndeclare -f a b; declare -F
+             s=$(declare -f a b); unset -f a b; eval \"$s\"; a 1; b"
+        ),
+        "fn a(x)\n  echo $x # note\nend\nb() { echo b; }\ndeclare -f a\ndeclare -f b\n1\nb\n"
+    );
+    assert!(stdout("b() { echo b; }; type b").contains("b() { echo b; }"));
+    assert_eq!(run("declare -f nothing-here").2, 1);
+}
+
+#[test]
+fn regular_expressions_know_words_and_groups() {
+    assert_eq!(
+        stdout(
+            r"r='(.)\1'; [[ hello =~ $r ]] && echo ${BASH_REMATCH[0]}
+            r='\bcat\b'; [[ 'the cat' =~ $r ]] && echo word; [[ concat =~ $r ]] || echo none
+            r='^\w+\s\d$'; [[ 'a_1 2' =~ $r ]] && echo classes; [[ cat =~ '\w' ]] || echo quoted"
+        ),
+        "ll\nword\nnone\nclasses\nquoted\n"
+    );
+}
+
+#[test]
+fn the_shell_chooses_a_descriptor() {
+    let script = "show() { while read l; do echo $l; done < out; }
+        exec {fd}>out; echo one >&$fd; echo two >&$fd; exec {fd}>&-; show
+        ((fd >= 10)) && echo high; echo now {more}>>out; echo three >&$more; show
+        exec {here}<<<text; read -u $here t; echo $t";
+    assert_eq!(
+        stdout(script),
+        "one\ntwo\nhigh\nnow\none\ntwo\nthree\ntext\n"
+    );
+    assert_ne!(run("fd=x; exec {fd}>&-").2, 0);
+}
+
+#[test]
+fn closed_streams_are_closed() {
+    let (out, err, status) = run("echo hi >&-");
+    assert_eq!((out.as_str(), status), ("", 1));
+    assert!(err.contains("standard output is closed"), "{err}");
+    assert_eq!(
+        stdout("exec 3>&1 >&-; echo no 2> /dev/null; exec >&3 3>&-; echo back"),
+        "back\n"
+    );
+    assert_eq!(run("echo x 2>&- >&2").2, 1);
+}
+
+#[test]
+fn the_return_trap_runs_at_the_end_of_a_function() {
+    assert_eq!(
+        stdout(
+            "f() { trap 'echo ret' RETURN; echo in; }; g() { echo g; }; f; g; trap - RETURN
+             set -T; trap 'echo each' RETURN; g"
+        ),
+        "in\nret\ng\ng\neach\n"
+    );
+}
+
+#[test]
+fn verbose_prints_the_lines_of_a_script() {
+    let (out, err, _) =
+        run("set -v\n# note\necho a; echo b\nif true\n  echo c\nend\nset +v\necho d");
+    assert_eq!(out, "a\nb\nc\nd\n");
+    assert_eq!(
+        err,
+        "# note\necho a; echo b\nif true\n  echo c\nend\nset +v\n"
+    );
+    assert!(stdout("set -o").contains("monitor"));
+}
+
+#[cfg(unix)]
+#[test]
+fn directories_keep_the_name_of_a_link() {
+    let script = "cd $(mktemp -d); mkdir -p real/sub; ln -s real link; top=$PWD; cd link/sub
+        echo ${PWD#$top}; sh -c 'echo $PWD' | sed 's,.*/link,link,'; cd ..; echo ${PWD#$top}
+        cd -P sub; echo ${PWD##*/real}; cd $top/link; (cd sub); echo ${PWD#$top}
+        [ $(pwd) = $(pwd -P) ] || echo differs; cd nowhere/.. 2>/dev/null || echo no
+        CDPATH=$top; cd real/sub > /dev/null && echo ${PWD#$top}; set -P; cd $top/link; echo ${PWD##*/}";
+    assert_eq!(
+        stdout(script),
+        "/link/sub\nlink/sub\n/link\n/sub\n/link\ndiffers\nno\n/real/sub\nreal\n"
+    );
+}

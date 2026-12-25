@@ -28,6 +28,8 @@ pub enum Token {
     /// Any other redirection, as `3>`, `2>|` or `<>`; for `Here` the token of
     /// the here-document or `<<<` follows.
     Fd(u32, FdOp),
+    /// `{name}` right before a redirection.
+    FdName(String),
 }
 
 #[derive(Debug, Clone)]
@@ -246,6 +248,15 @@ pub fn tokenize_at(input: &str) -> Result<Vec<SpannedToken>, (LexError, usize)> 
             }
             continue;
         }
+        if let Some(name) = fd_name(&chars, i) {
+            i += name.len() + 2;
+            tokens.push(SpannedToken {
+                token: Token::FdName(name),
+                start,
+                end: byte_offsets[i],
+            });
+            continue;
+        }
         if let Some((token, width)) = lex_fd(&chars, i).map_err(|e| (e, start))? {
             i += width;
             tokens.push(SpannedToken {
@@ -406,6 +417,18 @@ pub fn tokenize_at(input: &str) -> Result<Vec<SpannedToken>, (LexError, usize)> 
         ));
     }
     Ok(tokens)
+}
+
+/// The name in `{name}>file`.
+fn fd_name(chars: &[char], i: usize) -> Option<String> {
+    if peek(chars, i) != Some('{') {
+        return None;
+    }
+    let len = chars[i..].iter().position(|c| *c == '}')?;
+    let name: String = chars[i + 1..i + len].iter().collect();
+    let redirects = matches!(peek(chars, i + len + 1), Some('<' | '>'))
+        && peek(chars, i + len + 2) != Some('(');
+    (redirects && crate::parser::is_valid_ident(&name)).then_some(name)
 }
 
 /// A redirection that has no token of its own, and its width.
@@ -1135,6 +1158,12 @@ fn parse_braced(inner: &[char], quoted: bool) -> Result<WordPart, LexError> {
         return Ok(param(&inner[1..], ParamOp::Length));
     }
     // `${!name}`; `${!}` is the last background job.
+    if inner.len() > 2 && inner[0] == '!' && name_len(&inner[1..]) == inner.len() - 2 {
+        if let Some(last @ ('*' | '@')) = inner.last() {
+            let star = *last == '*';
+            return Ok(param(&inner[1..inner.len() - 1], ParamOp::Names { star }));
+        }
+    }
     if inner.len() > 1 && inner[0] == '!' && name_len(&inner[1..]) == inner.len() - 1 {
         return Ok(param(&inner[1..], ParamOp::Indirect));
     }
@@ -1217,6 +1246,15 @@ fn param_op(rest: &[char], quoted: bool) -> Option<Result<ParamOp, LexError>> {
             (':', Some('=')) => ParamOp::Assign(text(&rest[2..])?),
             (':', Some('+')) => ParamOp::Alternative(text(&rest[2..])?),
             (':', Some('?')) => ParamOp::Required(text(&rest[2..])?),
+            (c @ ('-' | '=' | '+' | '?'), _) => {
+                let word = text(&rest[1..])?;
+                ParamOp::IfUnset(Box::new(match c {
+                    '-' => ParamOp::Default(word),
+                    '=' => ParamOp::Assign(word),
+                    '+' => ParamOp::Alternative(word),
+                    _ => ParamOp::Required(word),
+                }))
+            }
             (':', Some(_)) => {
                 let body: String = rest[1..].iter().collect();
                 let cut = find_colon(&body);

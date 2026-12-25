@@ -198,6 +198,21 @@ pub fn start_job_control() {
     }
 }
 
+/// Turn job control off again in a script.
+pub fn stop_job_control() {
+    let terminal = TERMINAL.swap(-1, Ordering::Relaxed);
+    if terminal < 0 {
+        return;
+    }
+    // SAFETY: the descriptor is ours, and the signals were ignored by us.
+    unsafe {
+        libc::close(terminal);
+        for signal in STOP_SIGNALS {
+            libc::signal(signal, libc::SIG_DFL);
+        }
+    }
+}
+
 pub fn job_control() -> bool {
     TERMINAL.load(Ordering::Relaxed) >= 0
 }

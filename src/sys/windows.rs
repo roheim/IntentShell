@@ -376,6 +376,8 @@ pub const STOPPED_STATUS: i32 = 148;
 
 pub fn start_job_control() {}
 
+pub fn stop_job_control() {}
+
 pub fn job_control() -> bool {
     false
 }

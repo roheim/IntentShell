@@ -102,10 +102,7 @@ pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
     match name {
         "cd" => cmd_cd(shell, args),
         "conn" => crate::connections::cmd(shell, args),
-        "pwd" => {
-            outln!("{}", shell.cwd().display());
-            0
-        }
+        "pwd" => cmd_pwd(shell, args),
         "echo" => cmd_echo(args),
         "printf" => cmd_printf(shell, args),
         "export" => cmd_export(shell, args),
@@ -221,17 +218,19 @@ pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
 }
 
 fn cmd_cd(shell: &mut Shell, args: &[String]) -> i32 {
-    // The shell always knows a directory by its real path, as with `-P`.
     let mut args = args;
+    let mut physical = shell.options.physical;
     while let [option, rest @ ..] = args {
         match option.as_str() {
-            "-P" | "-L" => args = rest,
+            "-P" => physical = true,
+            "-L" => physical = false,
             "--" => {
                 args = rest;
                 break;
             }
             _ => break,
         }
+        args = rest;
     }
     let target = if let Some(arg) = args.first() {
         if arg == "-" {
@@ -247,26 +246,98 @@ fn cmd_cd(shell: &mut Shell, args: &[String]) -> i32 {
                 }
             }
         } else {
-            PathBuf::from(crate::expand::expand_tilde(arg))
+            let target = PathBuf::from(crate::expand::expand_tilde(arg));
+            match in_cdpath(shell, &target) {
+                Some(found) => {
+                    outln!("{}", found.display());
+                    found
+                }
+                None => target,
+            }
         }
     } else {
         sys::home_dir().unwrap_or_else(sys::root_dir)
     };
 
-    i32::from(!change_directory(shell, "cd", &target))
+    i32::from(!enter_directory(shell, "cd", &target, physical))
+}
+
+/// Where `cd name` leads by way of `$CDPATH`, if not to `./name`.
+fn in_cdpath(shell: &Shell, target: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+    if !matches!(target.components().next(), Some(Component::Normal(_)))
+        || target.starts_with(".")
+        || target.to_string_lossy().starts_with("./")
+    {
+        return None;
+    }
+    let path = shell.get_var("CDPATH").filter(|p| !p.is_empty())?;
+    for dir in env::split_paths(&path) {
+        let here = dir.as_os_str().is_empty() || dir == Path::new(".");
+        if here && target.is_dir() {
+            return None;
+        }
+        let found = dir.join(target);
+        if !here && found.is_dir() {
+            return Some(if found.is_absolute() {
+                found
+            } else {
+                without_dots(&shell.pwd().join(found))
+            });
+        }
+    }
+    None
+}
+
+/// `path` with `.` and `..` worked out from its names alone.
+fn without_dots(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            part => out.push(part),
+        }
+    }
+    out
 }
 
 /// Go to `target` for the builtin `cmd`, or say why not.
 pub(crate) fn change_directory(shell: &mut Shell, cmd: &str, target: &Path) -> bool {
-    let current = shell.cwd();
-    match env::set_current_dir(target) {
+    let physical = shell.options.physical;
+    enter_directory(shell, cmd, target, physical)
+}
+
+/// [`change_directory`], where `..` goes back over a symbolic link and `$PWD`
+/// keeps its name, unless `physical`.
+fn enter_directory(shell: &mut Shell, cmd: &str, target: &Path, physical: bool) -> bool {
+    let current = shell.pwd();
+    let logical = (!physical && cfg!(unix)).then(|| without_dots(&current.join(target)));
+    let there = logical.as_ref().is_some_and(|dir| {
+        // `missing/..` is not a way to stay here.
+        target.is_dir() && env::set_current_dir(dir).is_ok()
+    });
+    let entered = if there {
+        Ok(())
+    } else {
+        env::set_current_dir(target)
+    };
+    match entered {
         Ok(()) => {
+            shell.logical_dir = logical.filter(|_| there);
+            if shell.logical_dir.is_none() {
+                shell.logical_dir = Some(shell.cwd());
+            }
             shell.prev_dir = Some(current.clone());
+            let now = shell.pwd();
             env::set_var("OLDPWD", &current);
-            let hook_args = [
-                current.display().to_string(),
-                shell.cwd().display().to_string(),
-            ];
+            if cfg!(unix) {
+                env::set_var("PWD", &now);
+            }
+            let hook_args = [current.display().to_string(), now.display().to_string()];
             crate::hooks::run(shell, "chdir", &hook_args);
             true
         }
@@ -275,6 +346,23 @@ pub(crate) fn change_directory(shell: &mut Shell, cmd: &str, target: &Path) -> b
             false
         }
     }
+}
+
+fn cmd_pwd(shell: &Shell, args: &[String]) -> i32 {
+    let mut physical = shell.options.physical;
+    for a in args {
+        match a.as_str() {
+            "-P" => physical = true,
+            "-L" => physical = false,
+            _ => {
+                errln!("intentshell: pwd: usage: pwd [-L | -P]");
+                return 2;
+            }
+        }
+    }
+    let dir = if physical { shell.cwd() } else { shell.pwd() };
+    outln!("{}", dir.display());
+    0
 }
 
 fn cmd_echo(args: &[String]) -> i32 {
@@ -504,6 +592,9 @@ fn cmd_set(shell: &mut Shell, args: &[String]) -> i32 {
                 'n' => "noexec",
                 'E' => "errtrace",
                 'T' => "functrace",
+                'm' => "monitor",
+                'P' => "physical",
+                'v' => "verbose",
                 'o' if args.get(i).is_none() => {
                     print_options(shell, on);
                     continue;
@@ -526,6 +617,14 @@ fn cmd_set(shell: &mut Shell, args: &[String]) -> i32 {
                 "noexec" => shell.options.noexec = on && !shell.config.interactive,
                 "errtrace" => shell.options.errtrace = on,
                 "functrace" => shell.options.functrace = on,
+                "physical" => shell.options.physical = on,
+                "verbose" => shell.options.verbose = on,
+                "monitor" => {
+                    if !crate::jobs::monitor(shell, on) {
+                        errln!("intentshell: set: there is no job control on this system");
+                        return 1;
+                    }
+                }
                 _ => return bad_option(name),
             }
         }
@@ -541,11 +640,14 @@ fn print_options(shell: &Shell, table: bool) {
         ("errexit", shell.errexit),
         ("errtrace", o.errtrace),
         ("functrace", o.functrace),
+        ("monitor", o.monitor),
         ("noclobber", o.noclobber),
         ("noexec", o.noexec),
         ("noglob", shell.noglob),
         ("nounset", shell.nounset),
+        ("physical", o.physical),
         ("pipefail", shell.pipefail),
+        ("verbose", o.verbose),
         ("xtrace", shell.xtrace),
     ] {
         if table {
@@ -588,8 +690,8 @@ fn cmd_type(shell: &Shell, args: &[String]) -> i32 {
     for a in args {
         if let Some(al) = shell.aliases.get(a) {
             outln!("{a} is aliased to '{al}'");
-        } else if shell.functions.contains_key(a) {
-            outln!("{a} is a shell function");
+        } else if let Some(f) = shell.functions.get(a) {
+            outln!("{a} is a shell function\n{}", f.source);
         } else if is_builtin(a) {
             outln!("{a} is a IntentShell builtin");
         } else if let Some(p) = Shell::find_executable(a) {
@@ -612,7 +714,9 @@ fn cmd_source(shell: &mut Shell, args: &[String]) -> i32 {
         Ok(content) => {
             let status = crate::exec::eval_script(shell, &content);
             // `return` ends the file, not the script or function that reads it.
-            shell.return_signal.take().unwrap_or(status)
+            let status = shell.return_signal.take().unwrap_or(status);
+            crate::exec::run_return_trap(shell);
+            status
         }
         Err(e) => {
             errln!("intentshell: source: {expanded}: {e}");

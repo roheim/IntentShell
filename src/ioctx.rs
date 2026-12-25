@@ -8,7 +8,7 @@
 //! by `exec.rs`. This keeps the evaluator free of POSIX `dup2` tricks, which
 //! is what a native Windows port needs.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs::File;
 use std::io::{self, Read, Write};
 
@@ -134,6 +134,7 @@ thread_local! {
     // Innermost scope last. A stream not overridden by a layer is taken from
     // the layer below it, and finally from the real process streams.
     static STACK: RefCell<Vec<Layer>> = const { RefCell::new(Vec::new()) };
+    static LOST: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Overrides the logical streams until finished or dropped. `None` keeps the
@@ -185,6 +186,10 @@ impl Scope {
             }
             let Some(new) = s.pop() else { return };
             let old = &mut s[depth - 2];
+            // A standard stream that is open again is not closed any more.
+            let set = [new.stdin.is_some(), new.out.is_some(), new.err.is_some()];
+            old.extra
+                .retain(|(n, _)| !set.get(*n as usize).is_some_and(|s| *s));
             old.out = new.out.or(old.out.take());
             old.err = new.err.or(old.err.take());
             old.stdin = new.stdin.or(old.stdin.take());
@@ -263,8 +268,32 @@ fn resolve(layers: &[Layer], want_err: bool) -> Slot {
     }
 }
 
+/// Did `>&-` or `<&-` close the standard stream `fd`?
+fn is_closed(fd: u32) -> bool {
+    let sets = |l: &&Layer| match fd {
+        0 => l.stdin.is_some(),
+        1 => l.out.is_some(),
+        2 => l.err.is_some(),
+        _ => false,
+    };
+    STACK.with(|s| {
+        let s = s.borrow();
+        let last = s.iter().rev().find(sets);
+        last.is_some_and(|l| l.extra.iter().any(|(n, _)| *n == fd))
+    })
+}
+
+/// Did something write to standard output since the last call, though it was
+/// closed?
+pub fn wrote_to_closed() -> bool {
+    LOST.with(|l| l.replace(false))
+}
+
 /// What descriptor `fd` is now, for a copy of it. `None` if it is closed.
 pub fn stream(fd: u32) -> io::Result<Option<Stream>> {
+    if is_closed(fd) {
+        return Ok(None);
+    }
     if fd == 0 {
         return Ok(Some(match stdin_file()? {
             Some(f) => Stream::File(f),
@@ -329,6 +358,7 @@ pub fn extra_dests() -> Vec<(u32, Option<Dest>)> {
     fds.sort_unstable();
     fds.dedup();
     fds.into_iter()
+        .filter(|fd| *fd > 2 || is_closed(*fd))
         .map(|fd| {
             let to = match stream(fd) {
                 Ok(Some(Stream::File(f))) => Some(Dest::File(f)),
@@ -475,6 +505,9 @@ pub fn take_table() -> Option<Table> {
 }
 
 pub fn write_out(bytes: &[u8]) {
+    if !bytes.is_empty() && is_closed(1) {
+        LOST.with(|l| l.set(true));
+    }
     write(false, bytes);
 }
 

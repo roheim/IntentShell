@@ -180,7 +180,9 @@ fn expand_fields(shell: &mut Shell, parts: &[WordPart]) -> Vec<Field> {
                     WordPart::Var(n) => n == "@",
                     WordPart::Param { name, op, .. } => match op {
                         ParamOp::Substring { .. } => name == "@",
-                        ParamOp::All { star, .. } | ParamOp::Keys { star } => !star,
+                        ParamOp::All { star, .. }
+                        | ParamOp::Keys { star }
+                        | ParamOp::Names { star } => !star,
                         _ => false,
                     },
                     _ => false,
@@ -190,7 +192,9 @@ fn expand_fields(shell: &mut Shell, parts: &[WordPart]) -> Vec<Field> {
                     matches!(
                         p,
                         WordPart::Param {
-                            op: ParamOp::All { star: true, .. } | ParamOp::Keys { star: true },
+                            op: ParamOp::All { star: true, .. }
+                                | ParamOp::Keys { star: true }
+                                | ParamOp::Names { star: true },
                             ..
                         }
                     )
@@ -349,7 +353,11 @@ fn expand_param(shell: &mut Shell, name: &str, op: &ParamOp) -> Value {
     // These operators are how a script asks about a variable that may be unset.
     let may_be_unset = matches!(
         op,
-        ParamOp::Default(_) | ParamOp::Assign(_) | ParamOp::Alternative(_) | ParamOp::Required(_)
+        ParamOp::Default(_)
+            | ParamOp::Assign(_)
+            | ParamOp::Alternative(_)
+            | ParamOp::Required(_)
+            | ParamOp::IfUnset(_)
     );
     // `${@:2}` counts arguments, from `$0` as argument 0.
     if let ParamOp::Substring { offset, length } = op {
@@ -374,6 +382,7 @@ fn expand_param(shell: &mut Shell, name: &str, op: &ParamOp) -> Value {
             };
             return Value::Text(count.to_string());
         }
+        ParamOp::Names { .. } => return Value::List(shell.names_with(name)),
         ParamOp::Keys { .. } => return Value::List(shell.list_keys(name)),
         ParamOp::All { op, .. } => {
             let items = match shell.get_list(name) {
@@ -430,6 +439,17 @@ fn apply(shell: &mut Shell, name: &str, base: Value, op: &ParamOp) -> Value {
         Value::List(items) => Value::List(items.iter().map(|s| f(s)).collect()),
     };
     match op {
+        ParamOp::IfUnset(op) => {
+            let set = match &base {
+                Value::List(items) => !items.is_empty(),
+                Value::Text(_) => shell.get_var(name).is_some(),
+            };
+            match &**op {
+                ParamOp::Alternative(w) if set => Value::Text(expand_word_single(shell, w)),
+                _ if set => base,
+                op => apply(shell, name, Value::Text(String::new()), op),
+            }
+        }
         ParamOp::Default(w) if empty => Value::Text(expand_word_single(shell, w)),
         ParamOp::Assign(w) if empty => {
             let v = expand_word_single(shell, w);
@@ -490,7 +510,7 @@ fn apply(shell: &mut Shell, name: &str, base: Value, op: &ParamOp) -> Value {
         }
         ParamOp::Transform(kind) => map(&|s| match kind {
             // Quoted so that the shell reads it back as this text.
-            'Q' => format!("'{}'", s.replace('\'', "'\\''")),
+            'Q' => quoted(s),
             'U' => s.to_uppercase(),
             'L' => s.to_lowercase(),
             _ => change_case(s, true, false, None),
@@ -507,6 +527,7 @@ fn apply(shell: &mut Shell, name: &str, base: Value, op: &ParamOp) -> Value {
         | ParamOp::Item { .. }
         | ParamOp::All { .. }
         | ParamOp::Count
+        | ParamOp::Names { .. }
         | ParamOp::Keys { .. } => base,
         ParamOp::TrimStart { pattern, longest } => {
             let pat = Pattern::new(&expand_pattern(shell, pattern));
@@ -579,7 +600,7 @@ pub fn expand_tilde(s: &str) -> String {
     let (user, path) = rest.split_once('/').unwrap_or((rest, ""));
     let home = match user {
         "" => crate::sys::home_dir(),
-        "+" => std::env::current_dir().ok(),
+        "+" => Some(crate::shell::current_directory(None)),
         "-" => std::env::var_os("OLDPWD").map(PathBuf::from),
         name => crate::sys::user_home(name),
     };
@@ -698,4 +719,25 @@ fn format_glob_path(p: &Path, is_abs: bool) -> String {
 
 pub fn glob_match(pattern: &str, text: &str) -> bool {
     Pattern::new(pattern).matches(text)
+}
+
+/// `text` in quotes, on one line: `$'...'` if it has control characters.
+fn quoted(text: &str) -> String {
+    if !text.chars().any(char::is_control) {
+        return format!("'{}'", text.replace('\'', "'\\''"));
+    }
+    let mut out = String::from("$'");
+    for c in text.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            '\x1b' => out.push_str("\\E"),
+            '\\' | '\'' => out.extend(['\\', c]),
+            c if c.is_ascii_control() => out.push_str(&format!("\\{:03o}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('\'');
+    out
 }

@@ -34,6 +34,8 @@ pub enum StmtKind {
         body: Vec<Statement>,
     },
     FnDef {
+        /// The definition as it was written.
+        source: String,
         name: String,
         params: Vec<String>,
         body: Vec<Statement>,
@@ -169,6 +171,8 @@ pub struct SimpleCommand {
 pub struct Redirect {
     pub kind: RedirectKind,
     pub target: Word,
+    /// `{name}>`: the shell chooses the descriptor and puts it in `name`.
+    pub var: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -351,6 +355,11 @@ pub enum ParamOp {
         star: bool,
         op: Option<Box<ParamOp>>,
     },
+    /// `${!prefix@}` and `${!prefix*}`: the names of variables that start so.
+    Names { star: bool },
+    /// `${name-text}`: like the operator inside, but a variable that is set and
+    /// empty counts as set.
+    IfUnset(Box<ParamOp>),
     /// `${#name[@]}`
     Count,
     /// `${!name[@]}`

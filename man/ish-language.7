@@ -276,6 +276,14 @@ if the variable is set and not empty, otherwise nothing.
 .BI ${ NAME :? message }
 The value; if it is unset or empty, print the message and end the script.
 .TP
+.BI ${ NAME \- text }
+and
+.BR = ,
+.B +
+and
+.B ?
+without the colon: a variable that is set and empty counts as set.
+.TP
 .BI ${ NAME : offset : length }
 Part of the value, or items of a list; negative numbers count from the end.
 .TP
@@ -292,6 +300,10 @@ limits this to the characters that match.
 .BI ${! NAME }
 The value of the variable whose name is in
 .IR NAME .
+.TP
+.BI ${! PREFIX *}
+The names of all variables that start with
+.IR PREFIX .
 .TP
 .BI ${ NAME @Q}
 The value in quotes, so that the shell reads it back unchanged.
@@ -665,6 +677,15 @@ the same as
 .IB n >&\-
 Close descriptor
 .IR n .
+.TP
+.BI { name }> " file"
+Open
+.I file
+as a free descriptor, also with the other operators, and put its number into
+the variable
+.IR name .
+It stays open until
+.BI "exec {" name }>&\-\fR.
 .PP
 .B exec
 with only redirections keeps them, as in
@@ -807,6 +828,11 @@ The matched text is then in
 .B ${BASH_REMATCH[0]}
 and that of each group in the items after it.
 Quoted text matches as it is.
+.BR \ew ", " \ed ", " \es ,
+.B \eb
+(the edge of a word) and
+.B \e1
+(the text of a group) are known too.
 .SS for
 .RS
 .nf

@@ -89,7 +89,9 @@ variable is plain text, as in `match`. `<` and `>` compare strings.
 `=~` takes an extended regular expression on the right. The text that matched is
 then in `${BASH_REMATCH[0]}`, and that of each `( )` in the items after it.
 Quoted text matches as it is; the value of an unquoted variable is an
-expression.
+expression. Apart from the POSIX forms there are `\w`, `\d`, `\s` for a letter,
+digit or `_`, a digit and a blank (in capitals: anything else), `\b` for the edge
+of a word, and `\1` for the text of the first group.
 
 ```ish
 if [[ $tag =~ ^v([0-9]+)\.([0-9]+)$ ]] then
