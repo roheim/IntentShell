@@ -89,10 +89,7 @@ fn unsupported_descriptors_are_an_error() {
     assert!(err.contains("'3>' is not supported"), "{err}");
     assert!(!d.join("f").exists());
     run_in(&d, "echo one 1>f; echo two 1>>f");
-    assert_eq!(
-        std::fs::read_to_string(d.join("f")).unwrap(),
-        "one\ntwo\n"
-    );
+    assert_eq!(std::fs::read_to_string(d.join("f")).unwrap(), "one\ntwo\n");
 }
 
 #[test]
@@ -103,7 +100,10 @@ fn set_u_x_and_pipefail_work() {
 
     let (out, err, _) = run("set -x; x=1; echo 'a b'");
     assert_eq!(out, "a b\n");
-    assert!(err.contains("+ x=1") && err.contains("+ echo 'a b'"), "{err}");
+    assert!(
+        err.contains("+ x=1") && err.contains("+ echo 'a b'"),
+        "{err}"
+    );
 
     assert_eq!(stdout("false | true; echo $?"), "0\n");
     assert_eq!(stdout("set -o pipefail; false | true; echo $?"), "1\n");
@@ -113,7 +113,10 @@ fn set_u_x_and_pipefail_work() {
 
 #[test]
 fn set_dashes_replaces_the_arguments() {
-    assert_eq!(stdout("set -- a 'b c'; echo $# $2; set --; echo $#"), "2 b c\n0\n");
+    assert_eq!(
+        stdout("set -- a 'b c'; echo $# $2; set --; echo $#"),
+        "2 b c\n0\n"
+    );
 }
 
 #[test]

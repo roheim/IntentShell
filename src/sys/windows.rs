@@ -345,7 +345,7 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 /// Windows has no numeric user id, so `$UID` and `$PPID` stay unset.
-pub fn user_id() -> Option<u32> {
+pub fn process_owner() -> Option<u32> {
     None
 }
 
