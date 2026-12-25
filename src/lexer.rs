@@ -877,11 +877,7 @@ pub fn needs_continuation(input: &str) -> bool {
             let mut at_stmt_start = true;
             for st in &tokens {
                 match &st.token {
-                    Token::Semi
-                    | Token::Newline
-                    | Token::AndAnd
-                    | Token::OrOr
-                    | Token::Pipe => {
+                    Token::Semi | Token::Newline | Token::AndAnd | Token::OrOr | Token::Pipe => {
                         at_stmt_start = true;
                     }
                     Token::LParen => {

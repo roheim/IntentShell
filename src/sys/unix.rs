@@ -290,7 +290,7 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 /// The user and parent process ids behind `$UID` and `$PPID`.
-pub fn user_id() -> Option<u32> {
+pub fn process_owner() -> Option<u32> {
     // SAFETY: getuid has no preconditions and cannot fail.
     Some(unsafe { libc::getuid() })
 }

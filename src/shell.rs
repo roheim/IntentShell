@@ -292,7 +292,7 @@ impl Shell {
                 Some((x % 32768).to_string())
             }
             "SECONDS" => Some(self.started.elapsed().as_secs().to_string()),
-            "UID" => crate::sys::user_id().map(|id| id.to_string()),
+            "UID" => crate::sys::process_owner().map(|id| id.to_string()),
             "PPID" => crate::sys::parent_id().map(|id| id.to_string()),
             _ => None,
         }

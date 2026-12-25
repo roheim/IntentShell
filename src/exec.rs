@@ -1038,14 +1038,16 @@ fn exec_background(shell: &mut Shell, cmd: &SimpleCommand) -> i32 {
     }
     trace_command(shell, &args, &assigns);
     let mut started = None;
-    let status = with_redirects(&redirs, || match spawn_external(&args, &assigns, &[], true) {
-        Ok(run) => {
-            started = Some(run.child);
-            0
-        }
-        Err(e) => {
-            errln!("{} {}: {e}", paint("intentshell:", RED), args[0]);
-            126
+    let status = with_redirects(&redirs, || {
+        match spawn_external(&args, &assigns, &[], true) {
+            Ok(run) => {
+                started = Some(run.child);
+                0
+            }
+            Err(e) => {
+                errln!("{} {}: {e}", paint("intentshell:", RED), args[0]);
+                126
+            }
         }
     });
     if let Some(child) = started {
@@ -1288,7 +1290,12 @@ fn exec_multi_pipeline(shell: &mut Shell, cmds: &[Command]) -> i32 {
         statuses[i] = finish_running(run);
     }
     if shell.pipefail {
-        return statuses.iter().rev().copied().find(|s| *s != 0).unwrap_or(0);
+        return statuses
+            .iter()
+            .rev()
+            .copied()
+            .find(|s| *s != 0)
+            .unwrap_or(0);
     }
     statuses[total - 1]
 }
