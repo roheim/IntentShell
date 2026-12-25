@@ -26,6 +26,8 @@ pub enum StmtKind {
         body: Vec<Statement>,
     },
     While {
+        /// `until`: run the body while the condition fails.
+        until: bool,
         condition: Box<List>,
         body: Vec<Statement>,
     },
@@ -121,6 +123,8 @@ pub enum RedirectKind {
     StdoutToErr,  // >&2
     BothTrunc,    // &>
     BothAppend,   // &>>
+    HereDoc,      // <<WORD, with the text as the target
+    HereString,   // <<<
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -220,6 +224,15 @@ pub enum ParamOp {
     Length,
     /// `${name[expr]}`
     Index(String),
+    /// `${x:?message}`: the variable must not be empty.
+    Required(Word),
+    /// `${x:offset}`, `${x:offset:length}`
+    Substring {
+        offset: String,
+        length: Option<String>,
+    },
+    /// `${x^^}`, `${x,,}`, and `${x^}`, `${x,}` for the first letter only.
+    Case { upper: bool, all: bool },
     /// `${name#pat}`, `${name##pat}`
     TrimStart { pattern: Word, longest: bool },
     /// `${name%pat}`, `${name%%pat}`

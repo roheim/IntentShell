@@ -511,23 +511,13 @@ impl<'a> Walker<'a> {
         let (before, after) = (&src[..at], &src[at..]);
         let line_before = before.rsplit('\n').next().unwrap_or("");
         let last_word = line_before.split_whitespace().last().unwrap_or("");
-        let here_doc = {
-            let t = before.trim_end();
-            t.ends_with("<<") || line_before.contains("<<")
-        };
         let mut message = e.message.clone();
         let mut pos = at;
         let hint = if message.starts_with("unsupported expansion") {
             expansion_hint(after)
         } else if message.starts_with("expected filename") {
             pos = before.trim_end().len().saturating_sub(1);
-            if here_doc {
-                message = "here-documents (<<) are not supported".into();
-                pos = before.rfind("<<").unwrap_or(pos);
-                "use printf or several echo lines"
-            } else {
-                "a file name goes after > and <"
-            }
+            "a file name goes after > and <"
         } else if message == "unexpected '('" {
             if last_word.ends_with('=') {
                 message = "a list is written with brackets, not parentheses".into();
@@ -666,7 +656,9 @@ impl<'a> Walker<'a> {
                 }
                 self.body(body, looping);
             }
-            StmtKind::While { condition, body } => {
+            StmtKind::While {
+                condition, body, ..
+            } => {
                 self.list(condition, looping);
                 self.body(body, looping);
             }
@@ -1263,22 +1255,14 @@ impl<'a> Walker<'a> {
     // ---- words -----------------------------------------------------------------
 
     fn word(&mut self, w: &Word, at: usize, ctx: Ctx, updates: Option<&str>) {
-        self.parts(&w.parts, at, ctx, updates, false);
+        self.parts(&w.parts, at, ctx, updates);
     }
 
-    fn parts(
-        &mut self,
-        parts: &[WordPart],
-        at: usize,
-        ctx: Ctx,
-        updates: Option<&str>,
-        quoted: bool,
-    ) {
+    fn parts(&mut self, parts: &[WordPart], at: usize, ctx: Ctx, updates: Option<&str>) {
         for p in parts {
             match p {
-                WordPart::Literal(s) if !quoted => self.bare_text(s, at),
                 WordPart::Literal(_) | WordPart::SingleQuoted(_) => {}
-                WordPart::DoubleQuoted(inner) => self.parts(inner, at, ctx, updates, true),
+                WordPart::DoubleQuoted(inner) => self.parts(inner, at, ctx, updates),
                 WordPart::Var(n) => self.read(n, at, ctx, updates),
                 WordPart::Param { name, op, .. } => {
                     self.read(name, at, ctx, updates);
@@ -1290,7 +1274,17 @@ impl<'a> Walker<'a> {
                                 self.assign(name, Kind::Text, None, at, ctx, false);
                             }
                         }
-                        ParamOp::Length => {}
+                        ParamOp::Length | ParamOp::Case { .. } => {}
+                        ParamOp::Required(w) => {
+                            self.guarded.insert(name.clone());
+                            self.word(w, at, ctx, updates);
+                        }
+                        ParamOp::Substring { offset, length } => {
+                            self.arithmetic(offset, at, ctx, updates);
+                            if let Some(length) = length {
+                                self.arithmetic(length, at, ctx, updates);
+                            }
+                        }
                         ParamOp::Index(expr) => self.arithmetic(expr, at, ctx, updates),
                         ParamOp::TrimStart { pattern, .. } | ParamOp::TrimEnd { pattern, .. } => {
                             self.word(pattern, at, ctx, updates);
@@ -1302,8 +1296,12 @@ impl<'a> Walker<'a> {
                     }
                 }
                 WordPart::CmdSubst(cmd) => {
-                    let Some(start) = self.find(at, &format!("$({cmd})")) else {
-                        continue;
+                    let start = match self.find(at, &format!("$({cmd})")) {
+                        Some(start) => start + 2,
+                        None => match self.find(at, &format!("`{cmd}`")) {
+                            Some(start) => start + 1,
+                            None => continue,
+                        },
                     };
                     let inner = Ctx {
                         func: ctx.func,
@@ -1312,7 +1310,7 @@ impl<'a> Walker<'a> {
                         ..ctx
                     };
                     let from = self.reads.len();
-                    self.script(cmd, start + 2, inner);
+                    self.script(cmd, start, inner);
                     for r in &mut self.reads[from..] {
                         r.updates = r.updates.take().or(updates.map(String::from));
                     }
@@ -1324,29 +1322,6 @@ impl<'a> Walker<'a> {
                     }
                 }
             }
-        }
-    }
-
-    /// Unquoted text with a meaning in other shells.
-    fn bare_text(&mut self, s: &str, at: usize) {
-        // Escaped characters look different in the source.
-        let Some(pos) = self.find(at, s) else { return };
-        if let Some(i) = s.find('`') {
-            if !self.src[..pos - self.base + i].ends_with('\\') {
-                self.error(
-                    pos + i,
-                    "backquotes do not run a command, they are ordinary text",
-                    "write $(command)",
-                );
-                return;
-            }
-        }
-        if let Some((i, brace)) = brace_expansion(s) {
-            self.warn(
-                pos + i,
-                format!("'{brace}' is not expanded, it is ordinary text"),
-                "write the words out, use a list, or quote it if it is text",
-            );
         }
     }
 
@@ -1365,21 +1340,23 @@ impl<'a> Walker<'a> {
                     WordPart::Literal(s) => text.push_str(s),
                     WordPart::Var(n) => text.push_str(&format!("${n}")),
                     _ => {
-                        self.parts(std::slice::from_ref(p), at, ctx, updates, true);
+                        self.parts(std::slice::from_ref(p), at, ctx, updates);
                         text.push_str("(1)");
                     }
                 }
             }
         }
-        if let Err(e) = crate::arith::eval(self.shell, &text) {
+        match crate::arith::eval_assigning(self.shell, &text) {
+            Ok((_, assigned)) => {
+                for (name, _) in assigned {
+                    self.assign(&name, Kind::Text, None, at, ctx, false);
+                }
+            }
             // Variables have no value here, so they divide by zero.
-            if e != "division by zero" {
+            Err(e) if e == "division by zero" => {}
+            Err(e) => {
                 let hint = if text.contains("$#") || text.contains("$@") {
                     "store it in a variable first: n=$#"
-                } else if text.contains("++") || text.contains("--") || text.contains("=") {
-                    "assign outside: n=$((n + 1))"
-                } else if text.contains("**") {
-                    "there is no power operator"
                 } else if text.contains('.') {
                     "arithmetic is in whole numbers"
                 } else {
@@ -1844,18 +1821,6 @@ fn value_kind(w: &Word) -> Kind {
     }
 }
 
-/// `{a,b}` or `{1..3}` in `s`.
-fn brace_expansion(s: &str) -> Option<(usize, &str)> {
-    let open = s.find('{')?;
-    let close = open + s[open..].find('}')?;
-    let inner = &s[open + 1..close];
-    let list = inner.contains(',') && !inner.contains([':', '{']);
-    let range = inner
-        .split_once("..")
-        .is_some_and(|(a, b)| !a.is_empty() && !b.is_empty());
-    (list || range).then(|| (open, &s[open..=close]))
-}
-
 /// The first `printf` conversion that the builtin does not have.
 fn unknown_conversion(format: &str) -> Option<String> {
     let mut rest = format;
@@ -1938,7 +1903,6 @@ fn foreign_word(c: &Call) -> Option<(String, String)> {
         )),
         "case" | "esac" => unsupported("use match: match $x *.jpg then ... else ... end"),
         "[[" => unsupported("use test or [ ]"),
-        "until" => unsupported("use while ! ..."),
         "function" => unsupported("write fn NAME(a, b) ... end"),
         "local" | "declare" | "typeset" => {
             unsupported("variables set in a function are local already")
@@ -1960,14 +1924,8 @@ fn expansion_hint(at: &str) -> &'static str {
     let inner = &inner[..inner.find('}').unwrap_or(inner.len())];
     if inner.contains("[@]") || inner.contains("[*]") {
         "$x stands for all items of a list, and ${#x} is their number"
-    } else if inner.contains('^') || inner.contains(',') {
-        "change case with tr, for example $(echo $x | tr a-z A-Z)"
-    } else if inner.contains(":?") {
-        "test it first: test -n \"$x\" || exit 1"
     } else if inner.starts_with('!') {
         "a variable cannot be looked up by a computed name"
-    } else if inner.contains(':') {
-        "take parts out with ${x#pattern}, ${x%pattern} or cut"
     } else if inner.contains('-') || inner.contains('+') || inner.contains('=') {
         "write ${x:-default} with a colon"
     } else {

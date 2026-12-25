@@ -100,6 +100,8 @@ pub struct Shell {
     pub pipefail: bool,
     /// Expanding the current command went wrong, so it must not run.
     pub expand_failed: bool,
+    /// That was `${x:?}` or `set -u`, which also end a script.
+    pub expand_fatal: bool,
     /// Process id of the last background job (`$!`).
     pub last_background: Option<u32>,
     /// State of the generator behind `$RANDOM`.
@@ -182,6 +184,7 @@ impl Shell {
             xtrace: false,
             pipefail: false,
             expand_failed: false,
+            expand_fatal: false,
             last_background: None,
             random: Cell::new(random_seed()),
             started: Instant::now(),

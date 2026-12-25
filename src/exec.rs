@@ -104,12 +104,13 @@ fn command_failed(shell: &mut Shell, status: i32) {
 }
 
 /// Did expanding the current command go wrong? Then it must not run: the
-/// caller returns status 1. Under `set -u` that also ends a script.
+/// caller returns status 1. `set -u` and `${x:?}` also end a script.
 fn expansion_failed(shell: &mut Shell) -> bool {
+    let fatal = std::mem::take(&mut shell.expand_fatal);
     if !std::mem::take(&mut shell.expand_failed) {
         return false;
     }
-    if shell.nounset && shell.try_depth == 0 && !shell.config.interactive {
+    if fatal && shell.try_depth == 0 && !shell.config.interactive {
         shell.should_exit = Some(1);
     } else {
         command_failed(shell, 1);
@@ -183,10 +184,14 @@ fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
             }
             status
         }
-        StmtKind::While { condition, body } => {
+        StmtKind::While {
+            until,
+            condition,
+            body,
+        } => {
             let mut status = 0;
             let mut guard = 0usize;
-            while exec_condition(shell, condition) == 0 && !shell.unwinding() {
+            while (exec_condition(shell, condition) == 0) != *until && !shell.unwinding() {
                 status = exec_block(shell, body);
                 if shell.unwinding() {
                     break;
@@ -503,7 +508,7 @@ fn run_command(
     maybe_auto_snapshot(shell, args, &written_files(redirs), raw);
 
     // Builtins
-    let piped_file = redirs.iter().any(|(k, _)| *k == RedirectKind::Stdin);
+    let piped_file = redirs.iter().any(|(k, _)| feeds_stdin(*k));
     if is_builtin_call(args) || (piped_file && is_builtin(bin)) {
         return with_redirects(redirs, || run_builtin(shell, bin, &args[1..]));
     }
@@ -811,10 +816,23 @@ fn native_dispatch(
 /// A redirection with its target expanded.
 type Redir = (RedirectKind, String);
 
+fn feeds_stdin(kind: RedirectKind) -> bool {
+    matches!(
+        kind,
+        RedirectKind::Stdin | RedirectKind::HereDoc | RedirectKind::HereString
+    )
+}
+
 fn expand_redirects(shell: &mut Shell, redirects: &[Redirect]) -> Vec<Redir> {
     redirects
         .iter()
-        .map(|r| (r.kind, expand_word_single(shell, &r.target)))
+        .map(|r| {
+            let mut target = expand_word_single(shell, &r.target);
+            if r.kind == RedirectKind::HereString {
+                target.push('\n');
+            }
+            (r.kind, target)
+        })
         .collect()
 }
 
@@ -880,6 +898,10 @@ fn enter_redirects(redirs: &[Redir]) -> Result<Scope, String> {
             RedirectKind::Stdin => {
                 let f = File::open(target).map_err(|e| format!("{target}: {e}"))?;
                 stdin = Some(Source::File(f));
+            }
+            RedirectKind::HereDoc | RedirectKind::HereString => {
+                let pipe = ioctx::feed(target.clone().into_bytes()).map_err(|e| e.to_string())?;
+                stdin = Some(Source::File(pipe));
             }
             RedirectKind::StderrTrunc => err = Some(ErrSink::File(open_for_write(target, false)?)),
             RedirectKind::StderrAppend => err = Some(ErrSink::File(open_for_write(target, true)?)),
@@ -1106,7 +1128,7 @@ impl Stage<'_> {
             if matches!(args[0].as_str(), "where" | "sort-by")
                 && alias_text(shell, &args[0]).is_none()
                 && !shell.functions.contains_key(&args[0]))
-            && !self.redirs.iter().any(|(k, _)| *k == RedirectKind::Stdin)
+            && !self.redirs.iter().any(|(k, _)| feeds_stdin(*k))
     }
 }
 

@@ -80,10 +80,11 @@ for b in $branches do echo "branch: $b" end
 git branch | while read b do echo "branch: $b" end
 ```
 
-## while
+## while and until
 
 ```ish
 i=0
+# `until` runs the body while the condition fails
 while test $i -lt 3 do
   i=$((i + 1))
   echo $i

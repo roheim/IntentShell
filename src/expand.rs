@@ -22,6 +22,16 @@ pub fn expand_word_single(shell: &mut Shell, word: &Word) -> String {
 }
 
 pub fn expand_word_with_glob(shell: &mut Shell, word: &Word) -> Vec<String> {
+    if let Some(words) = crate::brace::expand(word) {
+        // `{a,}` gives one word less, as an empty one is dropped.
+        let words = words.iter().filter(|w| !w.parts.is_empty());
+        return words.flat_map(|w| expand_braced(shell, w)).collect();
+    }
+    expand_braced(shell, word)
+}
+
+/// [`expand_word_with_glob`] for a word without braces left to expand.
+fn expand_braced(shell: &mut Shell, word: &Word) -> Vec<String> {
     let mut out = Vec::new();
     for f in expand_fields(shell, &word.parts) {
         let matches = if f.glob {
@@ -201,6 +211,7 @@ fn value_of(shell: &mut Shell, name: &str) -> String {
         if shell.nounset {
             errln!("intentshell: {name}: unbound variable");
             shell.expand_failed = true;
+            shell.expand_fatal = true;
         }
         String::new()
     })
@@ -218,7 +229,7 @@ fn command_output(shell: &mut Shell, cmd: &str) -> String {
 /// `$(...)` are expanded first.
 fn expand_arith(shell: &mut Shell, expr: &str) -> i64 {
     let mut text = expr.to_string();
-    if expr.contains("${") || expr.contains("$(") {
+    if expr.contains("${") || expr.contains("$(") || expr.contains('`') {
         let chars: Vec<char> = expr.chars().collect();
         if let Ok(parts) = crate::lexer::lex_quoted_text(&chars, &mut 0) {
             text.clear();
@@ -228,25 +239,37 @@ fn expand_arith(shell: &mut Shell, expr: &str) -> i64 {
                     WordPart::Var(n) => text.push_str(&format!("${n}")),
                     _ => {
                         let v = expand_part(shell, p).into_text();
-                        let v = v.trim();
-                        text.push_str(&format!("({})", if v.is_empty() { "0" } else { v }));
+                        let mut v = v.trim().to_string();
+                        // `$(date +%m)` gives 08, which is eight and not octal.
+                        if let Ok(n) = v.parse::<i64>() {
+                            v = n.to_string();
+                        }
+                        text.push_str(&format!("({})", if v.is_empty() { "0" } else { &v }));
                     }
                 }
             }
         }
     }
-    crate::arith::eval(shell, &text).unwrap_or_else(|e| {
-        errln!("intentshell: arithmetic: {e}");
-        shell.expand_failed = true;
-        0
-    })
+    match crate::arith::eval_assigning(shell, &text) {
+        Ok((value, assigned)) => {
+            for (name, v) in assigned {
+                shell.set_var(&name, &v.to_string());
+            }
+            value
+        }
+        Err(e) => {
+            errln!("intentshell: arithmetic: {e}");
+            shell.expand_failed = true;
+            0
+        }
+    }
 }
 
 fn expand_param(shell: &mut Shell, name: &str, op: &ParamOp) -> Value {
     // These operators are how a script asks about a variable that may be unset.
     let may_be_unset = matches!(
         op,
-        ParamOp::Default(_) | ParamOp::Assign(_) | ParamOp::Alternative(_)
+        ParamOp::Default(_) | ParamOp::Assign(_) | ParamOp::Alternative(_) | ParamOp::Required(_)
     );
     let base = match shell.get_list(name) {
         Some(items) => Value::List(items.to_vec()),
@@ -272,7 +295,31 @@ fn expand_param(shell: &mut Shell, name: &str, op: &ParamOp) -> Value {
         }
         ParamOp::Alternative(_) if empty => Value::Text(String::new()),
         ParamOp::Alternative(w) => Value::Text(expand_word_single(shell, w)),
-        ParamOp::Default(_) | ParamOp::Assign(_) => base,
+        ParamOp::Required(w) if empty => {
+            let message = expand_word_single(shell, w);
+            let message = if message.is_empty() {
+                "is empty or not set"
+            } else {
+                &message
+            };
+            errln!("intentshell: {name}: {message}");
+            shell.expand_failed = true;
+            shell.expand_fatal = true;
+            Value::Text(String::new())
+        }
+        ParamOp::Default(_) | ParamOp::Assign(_) | ParamOp::Required(_) => base,
+        ParamOp::Substring { offset, length } => {
+            let offset = expand_arith(shell, offset);
+            let length = length.as_ref().map(|l| expand_arith(shell, l));
+            match base {
+                Value::Text(s) => {
+                    let chars: Vec<char> = s.chars().collect();
+                    Value::Text(slice(&chars, offset, length).iter().collect())
+                }
+                Value::List(items) => Value::List(slice(&items, offset, length).to_vec()),
+            }
+        }
+        ParamOp::Case { upper, all } => map(&|s| change_case(s, *upper, *all)),
         ParamOp::Length => Value::Text(
             match &base {
                 Value::Text(s) => s.chars().count(),
@@ -306,6 +353,42 @@ fn expand_param(shell: &mut Shell, name: &str, op: &ParamOp) -> Value {
             let with = expand_word_single(shell, with);
             map(&|s| pat.replace(s, &with, *all))
         }
+    }
+}
+
+/// `${x:offset:length}`: a negative offset or length counts from the end.
+fn slice<T>(items: &[T], offset: i64, length: Option<i64>) -> &[T] {
+    let len = items.len() as i64;
+    let start = if offset < 0 {
+        len.saturating_add(offset)
+    } else {
+        offset
+    };
+    if !(0..=len).contains(&start) {
+        return &[];
+    }
+    let end = match length {
+        None => len,
+        Some(n) if n < 0 => len.saturating_add(n),
+        Some(n) => start.saturating_add(n),
+    };
+    &items[start as usize..end.clamp(start, len) as usize]
+}
+
+fn change_case(s: &str, upper: bool, all: bool) -> String {
+    let convert = |s: &str| {
+        if upper {
+            s.to_uppercase()
+        } else {
+            s.to_lowercase()
+        }
+    };
+    match s.chars().next() {
+        Some(first) if !all => {
+            let rest = &s[first.len_utf8()..];
+            convert(&first.to_string()) + rest
+        }
+        _ => convert(s),
     }
 }
 

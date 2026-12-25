@@ -48,6 +48,10 @@ environment.
 | `${NAME:-text}` | the value, or `text` if the variable is unset or empty |
 | `${NAME:=text}` | the same, and the variable is set to `text` |
 | `${NAME:+text}` | `text` if the variable is set and not empty, otherwise nothing |
+| `${NAME:?message}` | the value; if it is unset or empty, print `message` and end the script |
+| `${NAME:offset}`, `${NAME:offset:length}` | part of the value (items of a list), counting from 0; negative numbers count from the end, written `${NAME: -3}` |
+| `${NAME^^}`, `${NAME,,}` | the value in upper or lower case |
+| `${NAME^}`, `${NAME,}` | the same for the first character only |
 
 ```ish
 file=/srv/photos/cat.jpeg
@@ -67,6 +71,20 @@ backslash: `${path//\//:}`. The pattern and the text may contain variables,
 `$(...)` and further `${...}`.
 
 Any other `${...}` is a parse error.
+
+## Braces
+
+Unquoted braces with a comma or a range make several words, before anything
+else is expanded:
+
+```ish
+echo file{1,2}.txt      # file1.txt file2.txt
+echo {1..5}             # 1 2 3 4 5
+echo {08..10} {a..e..2} # 08 09 10 a c e
+```
+
+Braces without either, such as the `{}` of `find -exec`, and quoted braces stay
+as they are. Assignments do not expand them.
 
 ## Lists
 
@@ -115,7 +133,8 @@ supported, and a quoted `"~"` stays literal.
 
 `$(command)` runs the command and is replaced by its standard output with
 trailing newlines removed. Substitutions nest and may contain pipelines and
-quotes. Backquotes are not special.
+quotes. `` `command` `` means the same, also inside double quotes; escape or
+single-quote a backquote that is meant as text.
 
 ```ish
 today=$(date +%F)
