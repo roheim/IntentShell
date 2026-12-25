@@ -232,6 +232,10 @@ or by spaces.
 .B $LINENO
 The line of the script that is running.
 .TP
+.BR $FUNCNAME ", " $BASH_SOURCE ", " $BASH_LINENO
+The function that runs, the file it is in and the line it was called from.
+As lists they also have the calls around it.
+.TP
 .BR $0 ", " $1 ", " $2 ", ..."
 The script name (or the name given to
 .BR "ish \-c" ),
@@ -313,6 +317,19 @@ The names of all variables that start with
 The value in quotes, so that the shell reads it back unchanged.
 .BR @U ", " @L " and " @u
 give upper case, lower case and an upper case first character.
+.B @A
+gives a command that makes the variable again,
+.B @a
+its letters of
+.BR declare ,
+and
+.B @E
+the value with escapes such as
+.B \en
+decoded.
+For a list,
+.BI ${ NAME [@]@K}
+gives its keys and items.
 .PP
 Patterns are described under
 .BR Globbing ,
@@ -473,6 +490,13 @@ works as in
 As a path component, matches zero or more directories, so
 .B **/*.txt
 finds text files at any depth (to a depth of 12).
+.TP
+.B @(a|b) ?(a|b) *(a|b) +(a|b) !(a|b)
+Match one of the patterns once, at most once, any number of times, at least
+once, or anything but these.
+At the start of a command
+.BI !( command )
+is a subshell with its status turned around.
 .PP
 A pattern that ends in
 .BR / ,
@@ -488,6 +512,9 @@ and
 .B **
 never descends into hidden directories.
 A pattern that matches nothing is left unchanged.
+.B shopt
+changes these rules, as in
+.BR "shopt \-s nullglob" .
 .SS Braces
 Unquoted braces with a comma or a range, as in
 .B a{b,c}
@@ -918,6 +945,18 @@ aliases, functions, options, directory), and
 ends only the subshell.
 .B $(...)
 keeps its changes to itself in the same way.
+.SS Coprocesses
+.BI coproc " command"
+starts a command in the background and holds its input and output.
+.B ${COPROC[1]}
+is the descriptor to write to,
+.B ${COPROC[0]}
+the one to read from, and
+.B $COPROC_PID
+the process.
+.BI coproc " NAME " "{ " commands "; }"
+uses another name.
+Not on Windows.
 .SS try and set \-e
 .RS
 .nf
@@ -1054,16 +1093,10 @@ is all items of an array, not the first.
 Function variables are local to the call, except with
 .BR "declare \-g" .
 .IP \(bu 3
-.BR PIPESTATUS ,
-.B FUNCNAME
+.B PIPESTATUS
 and other variables that
 .BR bash (1)
 sets are empty.
-.IP \(bu 3
-.B shopt
-and extended patterns such as
-.B @(a|b)
-are not supported.
 .PP
 .B "set \-o sh"
 turns on the rules of

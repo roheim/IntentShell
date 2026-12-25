@@ -32,13 +32,19 @@ syntax highlighting colors as a builtin.
 | `set -f`, `set -u`, `set -x`, `set -o pipefail` | `-f` leaves patterns as they are instead of matching file names. `-u` makes an unset variable an error (`${NAME:-}` still works). `-x` prints each command to standard error before it runs. `pipefail` makes a pipeline fail when any stage does. `+` turns an option off, `-o errexit`, `noglob`, `nounset` and `xtrace` are the long names, and they combine as in `set -euo pipefail`. Other options are an error. |
 | `set -o sh` | Follow `sh` where `ish` differs on purpose: split variables into words, take patterns from them and share the variables of functions. See [Running sh scripts](language/sh-mode.md). |
 | `set -a`, `set -C`, `set -n`, `set -E`, `set -T`, `set -o` | `-a` (`allexport`) exports every variable that is set. `-C` (`noclobber`) makes `>` an error when the file exists; `>\|` still writes. `-n` (`noexec`) reads the rest of a script without running it. `-E` (`errtrace`) and `-T` (`functrace`) make functions, `( )` and `$( )` run the `ERR` and `DEBUG` traps too. `set -o` lists the options and `set +o` prints them as commands. |
+| `set -k`, `set +B`, `set -t` | `-k` (`keyword`) puts every `NAME=value` in a command into its environment, not only those in front. `+B` (`braceexpand`) leaves `{a,b}` as it is. `-t` (`onecmd`) ends the shell after the line that runs. |
+| `set -o vi`, `set -o emacs` | The keys of [`vi`](repl.md#the-keys-of-vi) at the prompt, or the ones from the start. |
+| `set -H`, `set -b` | `-H` (`histexpand`): `!!` and the like stand for [commands of the history](repl.md#history-expansion). `-b` (`notify`): tell at once when a background job ends, also while you type. Both are off at the start and only matter at the prompt. |
+| `set -o ignoreeof`, `set +o history`, `set -o posix` | `Ctrl+D` does not end the shell; commands do not go into the history; the same as `set -o sh`, but `set +o posix` leaves the rules of `sh` on. |
+| `set -h`, `set -p`, `set -o nolog`, `set -o interactive-comments` | Accepted for scripts that set them. They change nothing, because `ish` does not remember where programs are and takes no functions from its environment. |
 | `set -v`, `set -P`, `set -m` | `-v` (`verbose`) prints the lines of a script to standard error as they are read. `-P` (`physical`) makes `cd` and `pwd` use real paths. `-m` (`monitor`) turns job control on in a script that runs in a terminal, so that each program is a job that `Ctrl+Z` stops; it is on at the prompt, and not available on Windows. |
+| `shopt [-s\|-u] [-p] [-q] [-o] [NAME ...]` | Switch the options [below](#options-of-shopt) on (`-s`) or off (`-u`), or show them; `-p` shows them as commands. `-q` prints nothing: the status is 0 if all of them are on. `-o` is about the options of `set -o`. |
 | `set -- ARG ...` | Replace `$1`, `$2`, ... with `ARG ...` (none: clear them). |
 | `unset [-v\|-f] NAME ...` | Remove variables from the shell and the environment, or with `-f` functions. Without either, a `NAME` that is no variable removes the function. |
 | `alias [NAME[=text] ...]` | Define an alias, show one (`alias NAME`), or list all. See [how the command word is resolved](language/overview.md#how-the-command-word-is-resolved). |
 | `unalias NAME ...` | Remove aliases. |
 | `type NAME ...`, `which NAME ...` | Say whether each name is an alias, a function (with its definition), a builtin or a program (and its path). Status 1 if any is not found. |
-| `source FILE`, `. FILE` | Run `FILE` in the current shell, so its definitions and variables stay. `return` ends the file early. |
+| `source FILE [ARG ...]`, `. FILE` | Run `FILE` in the current shell, so its definitions and variables stay. A name without a `/` is also looked up in `PATH`. With `ARG`s, those are `$1`, `$2`, ... for the file. `return` ends the file early. |
 | `exit [n]` | Exit with status `n` (default: the last status). |
 | `eval ARG ...` | Join the arguments and run them as a script in the current shell. |
 | `command NAME ...`, `builtin NAME ...` | Run `NAME` without looking at aliases and functions; `builtin` accepts only builtins. `command -p NAME` finds a program where the system keeps its own, whatever `PATH` says. `command -v NAME` prints what would run, `command -V NAME` describes it, both with status 1 when there is nothing. |
@@ -47,6 +53,13 @@ syntax highlighting colors as a builtin.
 | `readonly [NAME[=value] ...]` | Protect variables. A later change is an error that ends the script. With no arguments, list them. |
 | `ulimit [-S\|-H] [-a\|-RESOURCE] [LIMIT]` | Show or set a resource limit: `-c`, `-d`, `-f` (the default), `-l`, `-m`, `-s` and `-v` in kbytes, `-n` open files, `-t` seconds, `-u` processes. `LIMIT` is a number, `unlimited`, `hard` or `soft`. Without `-S` or `-H` both limits are set; inside `( )` only the soft one, which is put back afterwards. Not on Windows. |
 | `umask [-S] [-p] [MODE]` | Show or set the mask for the permissions of new files: octal, as in `umask 022`, or what to allow, as in `umask u=rwx,g=rx,o=`. `-S` shows it that way and `-p` as a command. Not on Windows. |
+| `complete [OPTIONS] NAME ...`, `complete -p`, `complete -r` | Say what `Tab` offers for the arguments of a command, list the rules or remove them. See [Your own completions](repl.md#your-own-completions). |
+| `compgen [OPTIONS] [WORD]` | Print what a rule with these options gives for `WORD`. Status 1 when that is nothing. |
+| `compopt [-o\|+o OPTION] [NAME ...]` | Change the options of the rules for `NAME`, or of the completion that is being made. |
+| `bind [OPTIONS] [KEYS:ACTION ...]` | Show or change what the keys do at the prompt. See [Changing the keys](repl.md#changing-the-keys). |
+| `caller [N]` | Print the line and file that the running function was called from; with a number also the function, for the call `N` further out. Status 1 when there is none. |
+| `enable [-n] [-a] [NAME ...]` | Turn builtins off with `-n`, so that the program of that name runs, and on again without. With no names, list those that are on, off (`-n`) or all (`-a`). |
+| `logout [N]` | Leave a login shell. In others it is an error. |
 | `trap COMMAND EVENT ...`, `trap - EVENT ...`, `trap` | Run `COMMAND` on an event, stop doing so, or list the traps. An event is `EXIT`, a signal by name or number (`trap -l` lists them), `ERR` for a command that fails where `set -e` would end the script, `DEBUG` before every command, or `RETURN` when `source` or the function that set the trap ends (`set -T`: every function). An empty command ignores the signal. A trap runs when the command that was running has finished; a signal also ends `wait`. In a trap `$BASH_COMMAND` is the command that was running. Windows has only `INT` (`Ctrl+C`) and `QUIT` (`Ctrl+Break`). |
 | `getopts OPTSTRING NAME [ARG ...]` | Read the next option of `ARG ...` (default `$1 ...`) into `NAME`, its value into `OPTARG`. A `:` after a letter means it takes a value; a leading `:` turns off the messages. Status 1 when the options are done; `OPTIND` is the first argument left. |
 | `hash [-t] [NAME ...]` | Status 1 if there is no such command; `-t` prints its path. `ish` looks programs up each time, so there is nothing to forget with `-r`. |
@@ -57,6 +70,31 @@ syntax highlighting colors as a builtin.
 
 Three aliases exist from the start: `ll` for `files`, `..` for `cd ..` and `...`
 for `cd ../..`.
+
+### Options of shopt
+
+| Option | At the start | What it does when it is on |
+|---|---|---|
+| `autocd` | off | At the prompt, the name of a directory goes there. |
+| `dotglob` | off | Patterns match names that start with a dot. |
+| `execfail` | off | A script goes on when `exec` cannot run the program. |
+| `expand_aliases` | on | Aliases are used. |
+| `extglob` | on | Listed for scripts that turn it on: patterns such as `@(a\|b)` always work. |
+| `failglob` | off | A pattern without a matching file is an error. |
+| `globstar` | on | `**` matches any number of directories. |
+| `inherit_errexit` | off | `set -e` holds inside `$( )` too. |
+| `nocaseglob` | off | File patterns do not tell upper from lower case. |
+| `nocasematch` | off | The same for `case`, `match`, `[[ ]]` and `${NAME/pattern/text}`. |
+| `nullglob` | off | A pattern without a matching file gives no word. |
+| `shift_verbose` | off | `shift` prints an error when there are too few arguments. |
+| `sourcepath` | on | `source NAME` looks in the directories of `PATH` too. |
+| `xpg_echo` | off | `echo` interprets escapes without `-e`. |
+
+`shopt` also lists options whose behavior is fixed in `ish`, so that scripts
+can set them to what they are: `checkwinsize`, `cmdhist`, `extquote`,
+`histappend`, `interactive_comments`, `lastpipe` and `progcomp` are always on;
+`cdable_vars`, `cdspell`, `checkhash` and `huponexit` are always off, and
+turning one of them on is an error.
 
 ## Tests and I/O
 
@@ -173,6 +211,9 @@ These are described in [Risk levels, explain and dry run](safety.md),
 | `module [list \| load NAME\|PATH \| unload NAME \| reload NAME \| enable NAME \| disable NAME \| info NAME \| new NAME \| path] [--json]` | Install and load [modules](modules.md): `ish` scripts or native programs that add commands, hooks and info providers. `enable` loads one at every startup. |
 | `hook [list \| events \| add EVENT COMMAND \| rm EVENT COMMAND \| run EVENT [ARG...]] [--json]` | Attach commands to [events](modules.md#hooks) the core fires: `startup`, `prompt`, `preexec`, `postexec`, `chdir`, `exit`. |
 | `info [NAME \| NAME.KEY \| all \| register NAME COMMAND \| unregister NAME] [--json]` | [System facts](modules.md#system-info): `os`, `cpu`, `memory`, `load`, `uptime`, `procs`, `disk`, `disks`, `cpuperf`, `diskio`, `network`, `thermal`, `battery`, `services`, `updates`, `logins`, `containers`, `gpu`, and providers modules register. `info memory.used_pct` prints one bare value. |
+| `fc -l [-n] [-r] [FIRST [LAST]]` | List commands of the history, by default the last 16. `FIRST` and `LAST` are numbers, negative numbers counted from the end, or how the command starts. `-n` leaves out the numbers and `-r` turns the order around. |
+| `fc [-e EDITOR] [FIRST [LAST]]` | Change commands, by default the last one, in an editor (`$FCEDIT`, `$EDITOR` or `vi`) and run them. |
+| `fc -s [OLD=NEW] [COMMAND]` | Run a command of the history again, with `OLD` replaced by `NEW`. |
 | `intentshell [version]` | Diagnostics: version, platform, home directory, snapshot state and store size, provider, history size. `intentshell version` prints just the version. |
 
 ## Structured table builtins

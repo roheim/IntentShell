@@ -18,7 +18,7 @@ Before the first command, `ish` runs these files in this order, if they exist:
 | 0 | `/etc/ish/config.intentshell` (`%ProgramData%\\ish\\config.intentshell` on Windows), system-wide | every run |
 | 1 | `~/.intentshellrc` (older name, still read) | every run |
 | 2 | `$INTENTSHELL_HOME/config.intentshell` (by default `~/.intentshell/config.intentshell`) | every run |
-| 3 | `~/.ish_profile` | interactive login shells |
+| 3 | `/etc/profile`, then `~/.ish_profile`, or if that does not exist `~/.profile` (on Windows only `~/.ish_profile`) | interactive login shells |
 | 4 | `~/.ishrc`, or if that does not exist `$XDG_CONFIG_HOME/ish/ishrc` (by default `~/.config/ish/ishrc`) | interactive shells |
 
 Modules turned on with `module enable` load between steps 2 and 3, system-wide list (`/etc/ish/modules.enabled`) first (see [Modules](modules.md)).
@@ -38,11 +38,11 @@ Four flags change this. They must come before `-c` or the script name:
 |---|---|
 | `--norc` | Read no startup files at all. |
 | `--rcfile FILE` | Run `FILE` in place of `~/.ishrc` and the XDG file. Because you asked for it, it also runs for `-c`, scripts and piped input. |
-| `--login`, `-l` | Act as a login shell (adds `~/.ish_profile` when interactive). |
+| `--login`, `-l` | Act as a login shell (adds the files of step 3 when interactive). |
 | `--sh` | Turn on [`set -o sh`](language/sh-mode.md) after the startup files. |
 
-`/etc/profile` and `~/.profile` are not read. `~/.ish_profile` can
-[source them](language/sh-mode.md#the-profile-files-of-the-system).
+`/etc/profile` and `~/.profile` are written for `sh`, so they run
+[with its rules](language/sh-mode.md#the-profile-files-of-the-system).
 
 The `rc` builtin lists every file that was considered and whether it was loaded
 (`rc --json` for scripts).

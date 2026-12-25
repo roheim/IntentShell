@@ -159,6 +159,7 @@ fn highlight_standard(line: &str) -> String {
                     | "for"
                     | "select"
                     | "function"
+                    | "coproc"
                     | "in"
                     | "while"
                     | "until"

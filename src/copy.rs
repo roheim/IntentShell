@@ -39,12 +39,20 @@ pub fn state(shell: &mut Shell) -> String {
         out.push_str(&format!("declare -n {name}={other}\n"));
     }
     shell.refs = refs.into_iter().collect();
+    out.push_str(&shell.shopt.commands());
+    for name in &shell.disabled {
+        out.push_str(&format!("enable -n {name}\n"));
+    }
+    out.push_str(&shell.completions.commands());
+    out.push_str(&shell.bindings.commands());
     // Last, so that they do not act on what is above.
     let o = &shell.options;
     for (option, on) in [
         ("allexport", o.allexport),
         ("errtrace", o.errtrace),
         ("functrace", o.functrace),
+        ("keyword", o.keyword),
+        ("privileged", o.privileged),
         ("noclobber", o.noclobber),
         ("noglob", shell.noglob),
         ("nounset", shell.nounset),
@@ -53,9 +61,17 @@ pub fn state(shell: &mut Shell) -> String {
         ("errexit", shell.errexit),
         ("sh", o.sh),
         ("xtrace", shell.xtrace),
+        ("vi", o.vi),
+        ("histexpand", o.histexpand),
+        ("notify", o.notify),
     ] {
         if on {
             out.push_str(&format!("set -o {option}\n"));
+        }
+    }
+    for (option, off) in [("braceexpand", o.no_braces), ("hashall", o.no_hash)] {
+        if off {
+            out.push_str(&format!("set +o {option}\n"));
         }
     }
     out

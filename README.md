@@ -86,11 +86,12 @@ For a shorter overview with links to every guide, see [FEATURES.md](FEATURES.md)
   - Live syntax highlighting with risk coloring and intent detection
   - Inline ghost autosuggestions from history (`Right` / `Ctrl+F` to accept)
   - Fuzzy reverse history search (`Ctrl+R`)
-  - Context-aware `Tab` completion (builtins, `$PATH`, files, `git`, `cargo`, `docker`, `snap`, `ai`, `tx`)
+  - Context-aware `Tab` completion (builtins, `$PATH`, files, `git`, `cargo`, `docker`, `snap`, `ai`, `tx`), and your own rules with `complete` / `compgen`, as in `bash`
+  - Keys that you can change with `bind`, the keys of `vi` (`set -o vi`), and `!!` / `!$` / `^old^new` (`set -H`)
   - Prefix-aware history navigation (`Up`/`Down`), multi-line continuation, and persistent history (`~/.intentshell/history`)
 
 - **Real Scripting Core**
-  - Quotes, escapes, `$VAR`, `${VAR:-default}`, `$(...)`, `( ... )` subshells, `{ ...; }` groups, `~`, globs (`*`, `?`, `[...]`, `**`)
+  - Quotes, escapes, `$VAR`, `${VAR:-default}`, `$(...)`, `( ... )` subshells, `{ ...; }` groups, `~`, globs (`*`, `?`, `[...]`, `**`, `@(a|b)`, `!(a)`)
   - String operators: `${#name}`, `${file%.txt}`, `${path##*/}`, `${path/old/new}`
   - Lists: `hosts=[web1 web2]`, `for h in $hosts do ... end`, `${hosts[0]}`, `lines=[$(cmd)]`; or as in `bash`: `a=(x y)`, `"${a[@]}"`, `a[1]=z`, `declare -A`, `declare -n`
   - Pipelines (`|`), chains (`&&`, `||`, `;`), redirections (`>`, `>>`, `<`, `2>`, `2>>`, `2>&1`, `>&2`, `&>`, `&>>`, `>|`, `<>`, `3>file`, `>&3`, `exec 3>&-`), job control (`&`, `Ctrl+Z`, `jobs`, `fg`, `bg`, `wait`)
@@ -232,7 +233,7 @@ Each user's commands and sessions are logged to their own `~/.intentshell/logs/i
 | File | Runs for |
 |---|---|
 | `~/.intentshellrc` (older name), then `~/.intentshell/config.intentshell` | every run, including `-c` and scripts |
-| `~/.ish_profile` | interactive login shells |
+| `/etc/profile`, then `~/.ish_profile` or else `~/.profile` | interactive login shells |
 | `~/.ishrc` (or `~/.config/ish/ishrc`) | interactive shells |
 
 `ish --sh` (or `set -o sh` in a script) follows `sh` for word splitting, patterns in variables and function variables: [running sh scripts](docs/src/language/sh-mode.md). `ish --norc` reads none of them, `ish --rcfile FILE` uses `FILE` instead of `~/.ishrc`, and the `rc` builtin shows which ones loaded. Details: [configuration](docs/src/configuration.md#startup-files).

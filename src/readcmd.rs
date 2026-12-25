@@ -130,7 +130,7 @@ pub fn read(shell: &mut Shell, args: &[String]) -> i32 {
 }
 
 /// Print the prompt and read the text, without what ended it.
-fn take(shell: &Shell, o: &Options) -> io::Result<(String, i32)> {
+fn take(shell: &mut Shell, o: &Options) -> io::Result<(String, i32)> {
     let prompt = o.prompt.unwrap_or("");
     let redirected = crate::ioctx::stdin_redirected();
     if o.editing && !redirected && io::stdin().is_terminal() {

@@ -21,7 +21,7 @@ echo "$count hosts"
 This visits both hosts and prints `2 hosts`. Without the option the loop runs
 once, and `count` stays 0.
 
-`set +o sh` goes back. `ish --sh script.sh` turns the option on for a script
+`set +o sh` goes back. `set -o posix` turns the option on too. `ish --sh script.sh` turns the option on for a script
 without changing it, and `ish --sh -c '...'` for one command line.
 
 ## What the option changes
@@ -46,15 +46,19 @@ rules of `ish`.
 
 ## The profile files of the system
 
-`ish` does not read `/etc/profile` and `~/.profile`. To have a login shell
-do it, put this into `~/.ish_profile`:
+An interactive login shell (`ish --login`) reads `/etc/profile` and then
+`~/.profile`, as `sh` does, and follows the rules of `sh` while it does. If there
+is a `~/.ish_profile`, that is read in place of `~/.profile`; to have both, put
+this into it:
 
 ```ish
 set -o sh
-test -r /etc/profile && source /etc/profile
-test -r ~/.profile && source ~/.profile
+source ~/.profile
 set +o sh
 ```
+
+`ish --norc` reads none of them, and [`rc`](../configuration.md#startup-files)
+shows what was read. On Windows only `~/.ish_profile` counts.
 
 ## Checking first
 

@@ -191,6 +191,7 @@ pub fn resume_background(shell: &mut Shell, id: usize) {
 pub fn fork(
     shell: &mut Shell,
     command: &str,
+    announce: bool,
     f: impl FnOnce(&mut Shell) -> i32,
 ) -> std::io::Result<u32> {
     ioctx::flush();
@@ -199,7 +200,9 @@ pub fn fork(
         Some(pid) => {
             let id = add(shell, vec![Member::forked(pid)], command, false);
             shell.last_background = Some(pid);
-            outln!("[{id}] {pid}  {command}");
+            if announce {
+                outln!("[{id}] {pid}  {command}");
+            }
             Ok(pid)
         }
         None => {
@@ -224,6 +227,7 @@ pub fn become_copy(shell: &mut Shell) {
     shell.orphans.clear();
     shell.traps.clear();
     crate::shellcmds::watch_signals(shell);
+    ioctx::let_go();
 }
 
 /// Collect the processes nothing waits for that have ended.
@@ -231,6 +235,19 @@ pub fn reap(shell: &mut Shell) {
     shell
         .orphans
         .retain_mut(|m| poll(std::slice::from_mut(m), false) == State::Running);
+}
+
+/// What there is to tell about the jobs since the last time, a line for each.
+pub fn news(shell: &mut Shell) -> Vec<String> {
+    use crate::ansi::{paint, GREEN};
+    let (finished, stopped) = shell.poll_jobs();
+    let ended = finished
+        .iter()
+        .map(|j| format!("{} [{}] done  {}", paint("✓", GREEN), j.id, j.command));
+    let stopped = stopped
+        .iter()
+        .map(|j| format!("[{}]+ Stopped  {}", j.id, j.command));
+    ended.chain(stopped).collect()
 }
 
 /// `disown`: forget a job, which goes on running.

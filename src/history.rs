@@ -86,6 +86,11 @@ impl History {
         }
     }
 
+    /// The commands, with the last one last.
+    pub fn commands(&self) -> impl DoubleEndedIterator<Item = &str> {
+        self.entries.iter().map(|e| e.command.as_str())
+    }
+
     pub fn suggest(&self, prefix: &str) -> Option<&str> {
         if prefix.is_empty() {
             return None;

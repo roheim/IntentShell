@@ -715,6 +715,11 @@ impl<'a> Walker<'a> {
                 }
             }
             StmtKind::Group(body) | StmtKind::Subshell(body) => self.body(body, ctx),
+            StmtKind::Coproc { name, body } => {
+                self.body(body, ctx);
+                self.assign(name, Kind::List, None, at, ctx, false);
+                self.assign(&format!("{name}_PID"), Kind::Text, None, at, ctx, false);
+            }
             StmtKind::Break | StmtKind::Continue => {
                 if !ctx.in_loop {
                     let word = if matches!(kind, StmtKind::Break) {
@@ -955,6 +960,24 @@ impl<'a> Walker<'a> {
             }
             "type" | "which" => self.commands.extend(texts.into_iter().flatten()),
             "export" | "set" => self.set_or_export(name, args, &texts, at, ctx),
+            "shopt" => {
+                let of_set = texts
+                    .iter()
+                    .flatten()
+                    .any(|t| t.starts_with('-') && t.contains('o'));
+                for t in texts.iter().flatten().filter(|_| !of_set) {
+                    if !t.starts_with('-') && !crate::shopt::exists(t) {
+                        self.error(at, format!("'shopt' has no option {t}"), "shopt lists them");
+                    }
+                }
+            }
+            "enable" => {
+                for t in texts.iter().flatten().filter(|t| !t.starts_with('-')) {
+                    if !is_builtin(t) {
+                        self.error(at, format!("'{t}' is not a builtin"), "enable lists them");
+                    }
+                }
+            }
             "read" => self.read_builtin(&texts, at, ctx),
             "declare" | "typeset" => self.set_or_export("export", args, &texts, at, ctx),
             "let" => {
@@ -1062,7 +1085,7 @@ impl<'a> Walker<'a> {
                 return;
             }
             if let Some(flags) = t.strip_prefix(['-', '+']) {
-                if let Some(bad) = flags.chars().find(|c| !"aCefmnuvxoEPT".contains(*c)) {
+                if let Some(bad) = flags.chars().find(|c| !"abBCefhHkmnptuvxoEPT".contains(*c)) {
                     self.warn(
                         at,
                         format!("'set' has no option -{bad}"),
@@ -1768,8 +1791,19 @@ impl<'a> Walker<'a> {
         let given = |n: &str| refers && self.calls.iter().any(|c| c.next.as_deref() == Some(n));
         for r in &self.reads {
             let n = r.name.as_str();
-            let special = matches!(n, "PWD" | "REPLY" | "MODULE_DIR" | "MODULE_NAME");
+            let special = matches!(
+                n,
+                "PWD"
+                    | "REPLY"
+                    | "MODULE_DIR"
+                    | "MODULE_NAME"
+                    | "FUNCNAME"
+                    | "BASH_SOURCE"
+                    | "BASH_LINENO"
+            );
             if special
+                || n.starts_with("COMP_")
+                || n.starts_with("READLINE_")
                 || set.contains(n)
                 || self.guarded.contains(n)
                 || given(n)
@@ -2109,7 +2143,7 @@ fn foreign_word(c: &Call) -> Option<(String, String)> {
             format!("'{name}' closes a block, but none is open here"),
             "remove it, or look for what opens it".into(),
         )),
-        "shopt" | "setopt" => unsupported(""),
+        "setopt" => unsupported("set -o and shopt switch options"),
         _ => None,
     }
 }

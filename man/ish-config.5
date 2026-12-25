@@ -49,8 +49,20 @@ on Windows).
 .I /etc/ish/modules.enabled
 lists modules to load for every user.
 .TP
+.I /etc/profile
+.TQ
 .I $HOME/.ish_profile
 Interactive login shells only.
+Without the second,
+.I $HOME/.profile
+is run instead.
+The two files that are written for
+.BR sh (1)
+run as after
+.BR "set \-o sh" .
+On Windows only
+.I .ish_profile
+counts.
 .TP
 .I $HOME/.ishrc
 Interactive shells only.
