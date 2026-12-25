@@ -362,3 +362,135 @@ e='a\\tb'; echo \"${e@E}\"; echo \"[${none@A}${none@a}]\"; set -- a 'b c'; echo 
         "x='it'\\''s'\ndeclare -ir n='3' ir\ndeclare -a l=('1' 'b c')\n<0><1><1><b c>\n0 '1' 1 'b c'\na\tb\n[]\nset -- 'a' 'b c'\n"
     );
 }
+
+#[test]
+fn caller_and_the_lists_of_calls() {
+    let d = dir();
+    let script = r#"f() { caller; caller 0; caller 1; caller 9 || echo none; echo "${FUNCNAME[*]} ${BASH_LINENO[*]} $FUNCNAME"; }
+g() {
+  f
+}
+g
+echo "[$FUNCNAME] $BASH_SOURCE"
+source inc
+caller || echo top
+"#;
+    std::fs::write(d.join("main.sh"), script).unwrap();
+    std::fs::write(d.join("inc"), "\ncaller\necho $BASH_SOURCE\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ish"))
+        .args(["--norc", "main.sh"])
+        .current_dir(&d)
+        .env("INTENTSHELL_HOME", d.join("home"))
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+        "3 main.sh\n3 g main.sh\n5 main main.sh\nnone\nf g main 3 5 0 f\n[] main.sh\n7 main.sh\ninc\ntop\n"
+    );
+}
+
+#[test]
+fn enable_turns_builtins_off() {
+    let script = "enable -n true; enable -n; (enable true; enable -n; echo in)
+enable true; command -v true; enable nope 2> /dev/null; echo $?";
+    assert_eq!(stdout(script), "enable -n true\nin\ntrue\n1\n");
+    let off = "enable -n files; command -v files || echo gone";
+    assert_eq!(stdout(off), "gone\n");
+    assert_eq!(run_with(&dir(), "logout", "").2, 1);
+}
+
+#[test]
+#[cfg(unix)]
+fn coproc_reads_and_writes() {
+    let script = r#"coproc { read x; echo "got $x"; }
+echo hi >&${COPROC[1]}; read y <&"${COPROC[0]}"; echo $y; wait $COPROC_PID; echo $?
+coproc M { cat; }; coproc N (cat)
+echo m >&"${M[1]}"; echo n >&${N[1]}; read -u ${N[0]} n; read -u ${M[0]} m; echo $m $n
+exec {M[1]}>&-; wait $M_PID; echo $?
+coproc tr a b
+echo aaa >&${COPROC[1]}; eval "exec ${COPROC[1]}>&-"; cat <&${COPROC[0]}"#;
+    assert_eq!(stdout(script), "got hi\n0\nm n\n0\nbbb\n");
+    let more = intentshell::lexer::needs_continuation;
+    assert!(more("coproc M {") && more("coproc {"));
+    assert!(!more("coproc M { cat; }"));
+}
+
+#[test]
+fn a_descriptor_in_quotes() {
+    let script = r#"exec 5>out; fd=5; echo a >&"$fd"; echo b >& 5; exec 5>&-; cat < out
+f='a file'; echo c >&"$f"; cat < 'a file'"#;
+    let script = script.replace("cat < ", "read -d '' -r text < ");
+    let script = script.replace("text < out", "text < out; printf %s \"$text\"");
+    let script = format!("{script}; printf %s \"$text\"");
+    // `read` leaves out the last line end.
+    assert_eq!(stdout(&script), "a\nbc");
+}
+
+#[test]
+fn more_options_of_set() {
+    assert_eq!(
+        stdout("set +B; echo {a,b}; set -B; echo {a,b}; set +o braceexpand; echo {a,b}"),
+        "{a,b}\na b\n{a,b}\n"
+    );
+    assert_eq!(
+        stdout("set -hk; case $- in *k*) echo k;; esac; set +hk; echo $-"),
+        "k\nB\n"
+    );
+    let posix = "set -o posix; x='a b'; for w in $x; do echo $w; done; set +o posix; echo $x";
+    assert_eq!(stdout(posix), "a\nb\na b\n");
+    assert_eq!(stdout("set -t; echo a\necho b"), "a\n");
+    assert_eq!(
+        stdout("set -k; f() { echo $A; }; f A=1; echo A=2; set +k; echo A=3"),
+        "1\n\nA=3\n"
+    );
+}
+
+#[test]
+fn fc_lists_and_repeats_commands() {
+    let d = dir();
+    std::fs::create_dir_all(d.join("home")).unwrap();
+    std::fs::write(d.join("home/history"), "echo one\necho two\necho three\n").unwrap();
+    let run = |script: &str| run_with(&d, script, "").0;
+    assert_eq!(run("fc -l"), "1\t echo one\n2\t echo two\n3\t echo three\n");
+    assert_eq!(
+        run("fc -ln -2; fc -lr 1 2; fc -l 'echo t' 1"),
+        "\t echo two\n\t echo three\n2\t echo two\n1\t echo one\n3\t echo three\n2\t echo two\n1\t echo one\n"
+    );
+    assert_eq!(
+        run("fc -s; fc -s one=1 'echo o'; fc -s 2"),
+        "three\n1\ntwo\n"
+    );
+    let editor = "function ed { echo 'echo changed' > \"$1\"; }; fc -e ed 1";
+    assert_eq!(run(editor), "changed\n");
+}
+
+#[test]
+fn login_shells_read_the_profiles_of_sh() {
+    use intentshell::rc::{load_from, RcOptions};
+    let d = dir();
+    let system = "words='a b'; set -- $words; SYSTEM=$#; return 0; SYSTEM=x";
+    std::fs::write(d.join("etc"), system).unwrap();
+    std::fs::write(d.join(".profile"), "OF_HOME=$SYSTEM").unwrap();
+    let opts = RcOptions {
+        login: true,
+        system_profile: Some(d.join("etc")),
+        ..Default::default()
+    };
+    let load = |interactive: bool| {
+        let mut shell = intentshell::shell::Shell::new(false);
+        shell.config.interactive = interactive;
+        shell.intentshell_home = d.join("state");
+        load_from(&mut shell, &opts, Some(&d), None);
+        shell
+    };
+    let shell = load(true);
+    assert_eq!(shell.get_var("SYSTEM").as_deref(), Some("2"));
+    assert_eq!(shell.get_var("OF_HOME").as_deref(), Some("2"));
+    assert!(!shell.options.sh && shell.return_signal.is_none());
+    assert!(load(false).get_var("SYSTEM").is_none());
+    // An `.ish_profile` takes the place of the one in the home directory.
+    std::fs::write(d.join(".ish_profile"), "OWN=1").unwrap();
+    let shell = load(true);
+    assert_eq!(shell.get_var("OWN").as_deref(), Some("1"));
+    assert!(shell.get_var("SYSTEM").is_some() && shell.get_var("OF_HOME").is_none());
+}

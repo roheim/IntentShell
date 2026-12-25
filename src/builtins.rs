@@ -52,6 +52,10 @@ const BUILTINS: &[&str] = &[
     "bg",
     "wait",
     "read",
+    "caller",
+    "enable",
+    "fc",
+    "logout",
     "shift",
     "shopt",
     "eval",
@@ -117,6 +121,10 @@ pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
             0
         }
         "type" | "which" => cmd_type(shell, args),
+        "caller" => crate::scriptcmds::caller(shell, args),
+        "enable" => crate::scriptcmds::enable(shell, args),
+        "fc" => crate::scriptcmds::fc(shell, args),
+        "logout" => crate::scriptcmds::logout(shell, args),
         "shopt" => crate::shopt::cmd_shopt(shell, args),
         "source" | "." => cmd_source(shell, args),
         "exit" => {
@@ -595,6 +603,11 @@ fn cmd_set(shell: &mut Shell, args: &[String]) -> i32 {
                 'm' => "monitor",
                 'P' => "physical",
                 'v' => "verbose",
+                'h' => "hashall",
+                'k' => "keyword",
+                'p' => "privileged",
+                't' => "onecmd",
+                'B' => "braceexpand",
                 'o' if args.get(i).is_none() => {
                     print_options(shell, on);
                     continue;
@@ -620,6 +633,25 @@ fn cmd_set(shell: &mut Shell, args: &[String]) -> i32 {
                 "physical" => shell.options.physical = on,
                 "sh" => shell.options.sh = on,
                 "verbose" => shell.options.verbose = on,
+                "hashall" => shell.options.no_hash = !on,
+                "keyword" => shell.options.keyword = on,
+                // Comments always are, and `bash` ignores the other one too.
+                "interactive-comments" if on => {}
+                "nolog" => {}
+                "privileged" => shell.options.privileged = on,
+                "braceexpand" => shell.options.no_braces = !on,
+                "history" => shell.options.no_history = !on,
+                "ignoreeof" => shell.options.ignoreeof = on,
+                "onecmd" => {
+                    shell.options.onecmd = on;
+                    shell.last_line = shell.line;
+                }
+                // `set +o posix` is how scripts ask for the features of `bash`.
+                // It does not take the rules of `sh` away from them.
+                "posix" => {
+                    shell.options.posix = on;
+                    shell.options.sh |= on;
+                }
                 "monitor" => {
                     if !crate::jobs::monitor(shell, on) {
                         errln!("intentshell: set: there is no job control on this system");
@@ -671,16 +703,24 @@ fn options(shell: &Shell) -> Vec<(&'static str, bool)> {
     let o = &shell.options;
     vec![
         ("allexport", o.allexport),
+        ("braceexpand", !o.no_braces),
         ("errexit", shell.errexit),
         ("errtrace", o.errtrace),
         ("functrace", o.functrace),
+        ("hashall", !o.no_hash),
+        ("history", !o.no_history),
+        ("ignoreeof", o.ignoreeof),
+        ("keyword", o.keyword),
         ("monitor", o.monitor),
         ("noclobber", o.noclobber),
         ("noexec", o.noexec),
         ("noglob", shell.noglob),
         ("nounset", shell.nounset),
+        ("onecmd", o.onecmd),
         ("physical", o.physical),
         ("pipefail", shell.pipefail),
+        ("posix", o.posix),
+        ("privileged", o.privileged),
         ("sh", o.sh),
         ("verbose", o.verbose),
         ("xtrace", shell.xtrace),
@@ -742,7 +782,7 @@ fn cmd_type(shell: &Shell, args: &[String]) -> i32 {
             outln!("{a} is aliased to '{al}'");
         } else if let Some(f) = shell.functions.get(a) {
             outln!("{a} is a shell function\n{}", f.source);
-        } else if is_builtin(a) {
+        } else if shell.has_builtin(a) {
             outln!("{a} is a IntentShell builtin");
         } else if let Some(p) = Shell::find_executable(a) {
             outln!("{}", p.display());
@@ -774,12 +814,18 @@ fn cmd_source(shell: &mut Shell, args: &[String]) -> i32 {
     };
     let expanded = crate::expand::expand_tilde(path);
     let file = found_on_path(shell, &expanded).unwrap_or_else(|| PathBuf::from(&expanded));
-    match fs::read_to_string(file) {
+    match fs::read_to_string(&file) {
         Ok(content) => {
             // What follows the name are the arguments of the file.
             let outer = (args.len() > 1)
                 .then(|| std::mem::replace(&mut shell.positional_args, args[1..].to_vec()));
+            let line = shell.line;
+            shell
+                .calls
+                .enter("source", &file.display().to_string(), line);
             let status = crate::exec::eval_script(shell, &content);
+            shell.calls.leave();
+            shell.line = line;
             if let Some(outer) = outer {
                 shell.positional_args = outer;
             }

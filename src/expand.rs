@@ -54,7 +54,11 @@ pub fn expand_word_single(shell: &mut Shell, word: &Word) -> String {
 }
 
 pub fn expand_word_with_glob(shell: &mut Shell, word: &Word) -> Vec<String> {
-    if let Some(words) = crate::brace::expand(word) {
+    let words = match shell.options.no_braces {
+        true => None,
+        false => crate::brace::expand(word),
+    };
+    if let Some(words) = words {
         // `{a,}` gives one word less, as an empty one is dropped.
         let words = words.iter().filter(|w| !w.parts.is_empty());
         return words.flat_map(|w| expand_braced(shell, w)).collect();
@@ -406,12 +410,14 @@ fn expand_part(shell: &mut Shell, part: &WordPart) -> Value {
 /// the first item instead.
 fn whole_list<'a>(shell: &'a Shell, name: &str) -> Option<&'a [String]> {
     let items = shell.get_list(name)?;
-    (name == "@" || !shell.options.sh).then_some(items)
+    // `$FUNCNAME` is the function that runs, in every mode.
+    let first = shell.options.sh || shell.calls.list(name).is_some();
+    (name == "@" || !first).then_some(items)
 }
 
 /// The text of `$name`. Under `set -u` an unset one is an error.
 fn value_of(shell: &mut Shell, name: &str) -> String {
-    if shell.options.sh && shell.get_list(name).is_some_and(|_| name != "@") {
+    if name != "@" && shell.get_list(name).is_some() && whole_list(shell, name).is_none() {
         return shell.get_var(&format!("{name}[0]")).unwrap_or_default();
     }
     shell.get_var(name).unwrap_or_else(|| {

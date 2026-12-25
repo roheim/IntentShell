@@ -158,6 +158,8 @@ fn correct_scripts_pass() {
         "echo a | sort &\n{ echo a; echo b; } & wait",
         "read -rsn1 -t 2 -p 'key: ' key; read -ra p; read -d '' -u 3 all; echo $key $p $all",
         "function f { echo a; }; f; function g() { echo b; }; g; for x in a b; { echo $x; }",
+        "coproc P { cat; }; echo a >&\"${P[1]}\"; read x <&${P[0]}; echo $x $P_PID; exec {P[1]}>&-",
+        "f() { caller 0; echo ${FUNCNAME[1]} $BASH_SOURCE; }; f; enable -n echo; set -kB +h; fc -l",
         "shopt -s nullglob extglob; shopt -qo errexit; x=ab; rm -f !(a|b) @(c|d).o",
         "x=ab; case $x in\n!(a|b)) echo ${x##+(a)} ${x@A} ${x@a} ${x@E};;\nesac; [[ $x == @(a|b) ]]",
         "[ -t 0 ] && [ -o errexit ] || test a '<' b; [ -a /x ]; printf '%q %g %(%Y)T' a 1.5 -1",

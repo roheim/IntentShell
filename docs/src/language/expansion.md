@@ -31,6 +31,7 @@ environment.
 | `$@` | all positional parameters, each as its own word, quoted or not; none at all when there are none |
 | `$*` | all positional parameters as one word, joined by the first character of `$IFS` or by spaces |
 | `$LINENO` | the line of the script that is running |
+| `$FUNCNAME`, `$BASH_SOURCE`, `$BASH_LINENO` | the function that runs, the file it is in and the line it was called from; as lists, as in `${FUNCNAME[1]}`, also those around it |
 | `$0` | the script name, or the name given to `ish -c` (otherwise `intentshell`) |
 | `$1`, `$2`, ... | positional parameters of the script, or of the running function |
 | `$PWD` | the current directory |

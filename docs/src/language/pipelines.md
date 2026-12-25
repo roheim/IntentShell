@@ -134,6 +134,26 @@ echo "started" >&$log
 exec {log}>&-
 ```
 
+### Talking to a command
+
+`coproc` starts a command in the background and holds both its input and its
+output. `${COPROC[1]}` is the descriptor to write to, `${COPROC[0]}` the one to
+read from, and `$COPROC_PID` the process:
+
+```ish
+coproc bc -l
+echo "scale=3; 10 / 3" >&${COPROC[1]}
+read answer <&${COPROC[0]}
+echo $answer                  # 3.333
+exec {COPROC[1]}>&-           # no more input, so bc ends
+```
+
+`coproc NAME { ...; }` uses another name, for several at a time; a name needs a
+block after it. Many programs hold their output back until there is a lot of it
+when it does not go to a terminal, so `read` can wait forever. The descriptors
+stay open until `exec` closes them, and subshells and programs do not get them.
+Windows has no `coproc`.
+
 ### Here-documents and here-strings
 
 ```ish

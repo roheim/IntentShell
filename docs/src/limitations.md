@@ -36,10 +36,9 @@ would, so check for them when you port a script.
 | `unset 'a[1]'` | the items after it move up | |
 | `a=([5]=x)` | the items before it exist and are empty | `declare -A a` |
 | `return 300`, `return -1` | `$?` is 300 and -1, not 44 and 255 | a status from 0 to 255 |
-| `${PIPESTATUS[0]}`, `$FUNCNAME`, `$BASH_SOURCE`, `$BASH_VERSION`, `$BASHPID`, `$EUID`, `$EPOCHSECONDS`, `$HOSTNAME`, `$OSTYPE`, `$-` | not set by the shell, so empty unless the environment has them | `set -o pipefail`; `id -u`, `date +%s`, `hostname`, `uname` |
+| `${PIPESTATUS[0]}`, `$BASH_VERSION`, `$BASHPID`, `$EUID`, `$EPOCHSECONDS`, `$HOSTNAME`, `$OSTYPE` | not set by the shell, so empty unless the environment has them | `set -o pipefail`; `id -u`, `date +%s`, `hostname`, `uname` |
 | `$OPTIND` before the first `getopts` | empty, not 1 | `OPTIND=1` |
 | `echo -e '\x41'`, `printf '\101'` | only `\n`, `\t`, `\r`, `\\` and `\0` are escapes | `echo $'\x41'` |
-| `echo -E text` | prints `-E` too | `echo text` |
 | `$"text"` | a `$` and then the text | `"text"` |
 | `read -p PROMPT` | prints the prompt also when the input is not a terminal | |
 | `time { ...; }` | does not print the times | `time ( ... )` |
@@ -54,10 +53,9 @@ These produce an error or "command not found", or are treated as plain text.
   [string operators](language/expansion.md#string-operators) work
 - the options of `shopt` that
   [change nothing in `ish`](builtins.md#options-of-shopt), such as `cdspell`
-- `coproc`, `caller`, `enable`, `complete`, `compgen`, `bind`, `fc` and `logout`
-- `set` options that `set -o` does not list, such as `-h`, `-k` and `-o vi`
-- reading `/etc/profile` and `~/.profile` at login, unless you
-  [ask for it](language/sh-mode.md#the-profile-files-of-the-system)
+- `complete`, `compgen` and `bind`
+- the `set` options `-b`, `-H`, `-o vi` and `-o emacs`
+- `enable -f`: builtins from files. [Modules](modules.md) add commands instead
 
 ## Job control and platforms
 
@@ -68,7 +66,7 @@ These produce an error or "command not found", or are treated as plain text.
   control, `exec` runs the program and then ends the shell, and
   `<(command)` has to end before the command that reads it starts. `trap` has only
   `EXIT`, `ERR`, `DEBUG`, `RETURN`, `INT` and `QUIT`.
-- Windows also has no `umask`, no `ulimit`, none of the tests `-b`, `-c`, `-g`, `-u`,
+- Windows also has no `coproc`, no `umask`, no `ulimit`, none of the tests `-b`, `-c`, `-g`, `-u`,
   `-k` and `-G` (they are false) and no [`kernel`](builtins.md#kernel)
   settings, and programs there do not get descriptors from 3 on.
 

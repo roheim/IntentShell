@@ -6,7 +6,9 @@
 //! 1. `~/.intentshellrc` — legacy, every run
 //! 2. `$INTENTSHELL_HOME/config.intentshell` — settings, every run
 //!    Modules turned on with `module enable` load right after this one.
-//! 3. `~/.ish_profile` — login shells only (`--login`), interactive only
+//! 3. login shells only (`--login`), interactive only: `/etc/profile`, then
+//!    `~/.ish_profile`, or if there is none `~/.profile`. The two files that
+//!    `ish` shares with `sh` run with the rules of `sh`. Not on Windows.
 //! 4. the interactive rc — interactive shells only: `--rcfile FILE` if given,
 //!    otherwise the first existing of `~/.ishrc` and
 //!    `$XDG_CONFIG_HOME/ish/ishrc` (default `~/.config/ish/ishrc`)
@@ -27,6 +29,9 @@ pub struct RcOptions {
     pub rcfile: Option<PathBuf>,
     /// `--login` / `-l`: also read `~/.ish_profile` (interactive only).
     pub login: bool,
+    /// The profile of the system for login shells, `/etc/profile`. With it
+    /// `~/.profile` is read too.
+    pub system_profile: Option<PathBuf>,
     /// `--sh`: start with `set -o sh`, after the startup files.
     pub sh: bool,
 }
@@ -74,6 +79,18 @@ pub fn load(shell: &mut Shell, opts: &RcOptions) {
     load_from(shell, opts, home.as_deref(), config_home.as_deref());
 }
 
+/// Run a file that is written for `sh`, with the rules of `sh`.
+fn run_as_sh(shell: &mut Shell, path: &Path, content: &str) -> i32 {
+    let before = shell.options;
+    shell.options.sh = true;
+    shell.calls.enter("source", &path.display().to_string(), 0);
+    let status = crate::exec::eval_script(shell, content);
+    shell.calls.leave();
+    shell.options = before;
+    // `return` ends the file.
+    shell.return_signal.take().unwrap_or(status)
+}
+
 /// [`load`] with the home and config directories given explicitly.
 pub fn load_from(
     shell: &mut Shell,
@@ -85,6 +102,7 @@ pub fn load_from(
     // `set -e`.
     shell.unchecked += 1;
     shell.in_startup = true;
+    shell.login = opts.login;
     let interactive = shell.config.interactive;
     let mut report: Vec<RcEntry> = Vec::new();
 
@@ -102,15 +120,23 @@ pub fn load_from(
         "config",
         norc,
     ));
+    let why = norc.or(if !interactive {
+        Some("not interactive")
+    } else if !opts.login {
+        Some("not a login shell")
+    } else {
+        None
+    });
+    if let Some(file) = &opts.system_profile {
+        plan.push((file.clone(), "sh profile", why));
+    }
     if let Some(h) = &home {
-        let why = norc.or(if !interactive {
-            Some("not interactive")
-        } else if !opts.login {
-            Some("not a login shell")
-        } else {
-            None
-        });
-        plan.push((h.join(".ish_profile"), "profile", why));
+        let own = h.join(".ish_profile");
+        let instead = own.is_file().then_some("~/.ish_profile is there");
+        plan.push((own, "profile", why));
+        if opts.system_profile.is_some() {
+            plan.push((h.join(".profile"), "sh profile", why.or(instead)));
+        }
     }
     match &opts.rcfile {
         Some(p) => plan.push((
@@ -151,7 +177,12 @@ pub fn load_from(
                     if kind == "ishrc" {
                         ishrc_loaded = true;
                     }
-                    match crate::exec::eval_script(shell, &content) {
+                    let status = if kind == "sh profile" {
+                        run_as_sh(shell, &path, &content)
+                    } else {
+                        crate::exec::eval_script(shell, &content)
+                    };
+                    match status {
                         0 => RcStatus::Loaded,
                         c => RcStatus::Failed(c),
                     }

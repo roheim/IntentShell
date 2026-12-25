@@ -14,6 +14,8 @@ pub struct FunctionDef {
     pub source: String,
     /// It was defined under `set -o sh` and runs that way.
     pub sh: bool,
+    /// The file it was defined in.
+    pub file: String,
     pub params: Vec<String>,
     pub body: Vec<Statement>,
 }
@@ -103,6 +105,30 @@ pub struct Options {
     /// `set -o sh`: variables split into words, hold patterns and are global,
     /// as in `sh`.
     pub sh: bool,
+    /// `set +B`: `{a,b}` is text.
+    pub no_braces: bool,
+    /// `set +h`. There is no table of programs to use or not.
+    pub no_hash: bool,
+    /// `set +o history`: commands are not written down.
+    pub no_history: bool,
+    /// `set -k`: `NAME=value` anywhere in a command is for its environment.
+    pub keyword: bool,
+    /// `set -p`: only reported, because `ish` takes no functions or options from
+    /// its environment that this would keep out.
+    pub privileged: bool,
+    /// `set -t`: end after the line that runs.
+    pub onecmd: bool,
+    /// `set -o posix`, which turns `sh` on.
+    pub posix: bool,
+    /// `set -o ignoreeof`: Ctrl+D does not end the shell.
+    pub ignoreeof: bool,
+}
+
+impl Options {
+    /// Do commands go into the history?
+    pub fn records(&self) -> bool {
+        !self.no_history
+    }
 }
 
 /// Everything about one variable, to put it back later.
@@ -165,6 +191,14 @@ pub struct Shell {
     pub pid: u32,
     /// The other options of `set`.
     pub options: Options,
+    /// The functions and files that are running.
+    pub calls: crate::scriptcmds::Calls,
+    /// Builtins that `enable -n` turned off.
+    pub disabled: HashSet<String>,
+    /// This is a login shell, which `logout` leaves.
+    pub login: bool,
+    /// What goes into the history instead of the command that is running.
+    pub history_text: Option<String>,
     /// The options of `shopt`.
     pub shopt: crate::shopt::Shopt,
     /// Letters of `declare -i`, `-l` and `-u` by variable name.
@@ -176,6 +210,8 @@ pub struct Shell {
     /// A trap is running, and the text of the command that set it off.
     pub in_trap: bool,
     pub trap_command: String,
+    /// The line of `set -t`, after which the shell ends.
+    pub last_line: usize,
     /// The line of the command that is running, for `$LINENO`.
     pub line: usize,
     /// Process substitutions of the commands now running.
@@ -317,6 +353,11 @@ impl Shell {
             noglob: false,
             pid: std::process::id(),
             options: Options::default(),
+            last_line: 0,
+            calls: Default::default(),
+            disabled: HashSet::new(),
+            login: false,
+            history_text: None,
             shopt: Default::default(),
             attributes: HashMap::new(),
             globals: HashSet::new(),
@@ -472,6 +513,11 @@ impl Shell {
                     (self.options.monitor, 'm'),
                     (self.options.physical, 'P'),
                     (self.options.verbose, 'v'),
+                    (!self.options.no_hash, 'h'),
+                    (self.options.keyword, 'k'),
+                    (self.options.privileged, 'p'),
+                    (self.options.onecmd, 't'),
+                    (!self.options.no_braces, 'B'),
                 ];
                 Some(flags.iter().filter(|f| f.0).map(|f| f.1).collect())
             }
@@ -550,7 +596,13 @@ impl Shell {
         if name == "@" {
             return Some(&self.positional_args);
         }
-        self.lists.get(self.resolve(name)).map(Vec::as_slice)
+        let name = self.resolve(name);
+        let set = self.lists.get(name).map(Vec::as_slice);
+        set.or_else(|| {
+            self.calls
+                .list(name)
+                .filter(|_| !self.vars.contains_key(name))
+        })
     }
 
     /// The variable that `name` stands for: itself unless `declare -n` said
@@ -598,6 +650,11 @@ impl Shell {
             }
         }
         flags
+    }
+
+    /// Is `name` a builtin that `enable -n` did not turn off?
+    pub fn has_builtin(&self, name: &str) -> bool {
+        crate::builtins::is_builtin(name) && !self.disabled.contains(name)
     }
 
     /// The keys of a list: names for one of `declare -A`, else 0, 1, 2, ...

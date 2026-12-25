@@ -43,7 +43,7 @@ pub fn command(shell: &mut Shell, args: &[String]) -> i32 {
             ))
         } else if shell.functions.contains_key(name) {
             Some((name.clone(), "is a shell function".to_string()))
-        } else if crate::builtins::is_builtin(name) {
+        } else if shell.has_builtin(name) {
             Some((name.clone(), "is a IntentShell builtin".to_string()))
         } else {
             Shell::find_executable(name).map(|p| {

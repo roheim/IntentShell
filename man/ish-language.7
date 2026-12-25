@@ -232,6 +232,10 @@ or by spaces.
 .B $LINENO
 The line of the script that is running.
 .TP
+.BR $FUNCNAME ", " $BASH_SOURCE ", " $BASH_LINENO
+The function that runs, the file it is in and the line it was called from.
+As lists they also have the calls around it.
+.TP
 .BR $0 ", " $1 ", " $2 ", ..."
 The script name (or the name given to
 .BR "ish \-c" ),
@@ -941,6 +945,18 @@ aliases, functions, options, directory), and
 ends only the subshell.
 .B $(...)
 keeps its changes to itself in the same way.
+.SS Coprocesses
+.BI coproc " command"
+starts a command in the background and holds its input and output.
+.B ${COPROC[1]}
+is the descriptor to write to,
+.B ${COPROC[0]}
+the one to read from, and
+.B $COPROC_PID
+the process.
+.BI coproc " NAME " "{ " commands "; }"
+uses another name.
+Not on Windows.
 .SS try and set \-e
 .RS
 .nf
@@ -1077,8 +1093,7 @@ is all items of an array, not the first.
 Function variables are local to the call, except with
 .BR "declare \-g" .
 .IP \(bu 3
-.BR PIPESTATUS ,
-.B FUNCNAME
+.B PIPESTATUS
 and other variables that
 .BR bash (1)
 sets are empty.

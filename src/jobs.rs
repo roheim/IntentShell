@@ -191,6 +191,7 @@ pub fn resume_background(shell: &mut Shell, id: usize) {
 pub fn fork(
     shell: &mut Shell,
     command: &str,
+    announce: bool,
     f: impl FnOnce(&mut Shell) -> i32,
 ) -> std::io::Result<u32> {
     ioctx::flush();
@@ -199,7 +200,9 @@ pub fn fork(
         Some(pid) => {
             let id = add(shell, vec![Member::forked(pid)], command, false);
             shell.last_background = Some(pid);
-            outln!("[{id}] {pid}  {command}");
+            if announce {
+                outln!("[{id}] {pid}  {command}");
+            }
             Ok(pid)
         }
         None => {
@@ -224,6 +227,7 @@ pub fn become_copy(shell: &mut Shell) {
     shell.orphans.clear();
     shell.traps.clear();
     crate::shellcmds::watch_signals(shell);
+    ioctx::let_go();
 }
 
 /// Collect the processes nothing waits for that have ended.

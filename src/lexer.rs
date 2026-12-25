@@ -440,7 +440,9 @@ fn fd_name(chars: &[char], i: usize) -> Option<String> {
     let name: String = chars[i + 1..i + len].iter().collect();
     let redirects = matches!(peek(chars, i + len + 1), Some('<' | '>'))
         && peek(chars, i + len + 2) != Some('(');
-    (redirects && crate::parser::is_valid_ident(&name)).then_some(name)
+    // Also an item of a list: `{pipe[1]}>&-`.
+    let ident = crate::shell::split_item(&name).map_or(name.as_str(), |(list, _)| list);
+    (redirects && crate::parser::is_valid_ident(ident)).then_some(name)
 }
 
 /// A redirection that has no token of its own, and its width.
@@ -477,7 +479,14 @@ fn lex_fd(chars: &[char], i: usize) -> Result<Option<(Token, usize)>, LexError> 
                 return Ok(None);
             }
             // `>&FILE` is an old way to write `&>FILE`.
-            if !to.is_some_and(|c| c.is_ascii_digit() || c == '-' || c == '$') {
+            // The number may be quoted or follow a blank: `<&"$fd"`, `>& 5`.
+            let mut word = chars[j + 2..]
+                .iter()
+                .skip_while(|c| matches!(c, ' ' | '\t' | '"'));
+            if !word
+                .next()
+                .is_some_and(|c| c.is_ascii_digit() || matches!(c, '-' | '$'))
+            {
                 return Ok((op == '>' && number.is_empty()).then_some((Token::AmpGt, 2)));
             }
             (FdOp::Dup, 2)
@@ -667,6 +676,7 @@ pub(crate) fn opens_body(word: &str) -> bool {
             | "!"
             | "{"
             | "time"
+            | "coproc"
     )
 }
 
@@ -1673,6 +1683,11 @@ pub fn needs_continuation(input: &str) -> bool {
                                 if tokens.iter().skip(i + 2).all(|t| t.token == Token::Newline) {
                                     return true;
                                 }
+                            } else if at_stmt_start
+                                && matches!(next(1), Some(Token::Word(w)) if w.as_literal().as_deref() == Some("{"))
+                                && matches!(i.checked_sub(1).map(|p| &tokens[p].token), Some(Token::Word(w)) if w.as_literal().as_deref() == Some("coproc"))
+                            {
+                                // The name before the block of `coproc`.
                             } else if at_stmt_start && s == "{" && loop_head {
                                 loop_head = false;
                             } else if at_stmt_start && s == "case" {

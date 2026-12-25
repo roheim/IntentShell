@@ -68,6 +68,11 @@ pub enum StmtKind {
         step: String,
         body: Vec<Statement>,
     },
+    /// `coproc NAME command`.
+    Coproc {
+        name: String,
+        body: Vec<Statement>,
+    },
     Return(Option<Word>),
     Break,
     Continue,

@@ -715,6 +715,11 @@ impl<'a> Walker<'a> {
                 }
             }
             StmtKind::Group(body) | StmtKind::Subshell(body) => self.body(body, ctx),
+            StmtKind::Coproc { name, body } => {
+                self.body(body, ctx);
+                self.assign(name, Kind::List, None, at, ctx, false);
+                self.assign(&format!("{name}_PID"), Kind::Text, None, at, ctx, false);
+            }
             StmtKind::Break | StmtKind::Continue => {
                 if !ctx.in_loop {
                     let word = if matches!(kind, StmtKind::Break) {
@@ -966,6 +971,13 @@ impl<'a> Walker<'a> {
                     }
                 }
             }
+            "enable" => {
+                for t in texts.iter().flatten().filter(|t| !t.starts_with('-')) {
+                    if !is_builtin(t) {
+                        self.error(at, format!("'{t}' is not a builtin"), "enable lists them");
+                    }
+                }
+            }
             "read" => self.read_builtin(&texts, at, ctx),
             "declare" | "typeset" => self.set_or_export("export", args, &texts, at, ctx),
             "let" => {
@@ -1073,7 +1085,7 @@ impl<'a> Walker<'a> {
                 return;
             }
             if let Some(flags) = t.strip_prefix(['-', '+']) {
-                if let Some(bad) = flags.chars().find(|c| !"aCefmnuvxoEPT".contains(*c)) {
+                if let Some(bad) = flags.chars().find(|c| !"aBCefhkmnptuvxoEPT".contains(*c)) {
                     self.warn(
                         at,
                         format!("'set' has no option -{bad}"),
@@ -1779,7 +1791,16 @@ impl<'a> Walker<'a> {
         let given = |n: &str| refers && self.calls.iter().any(|c| c.next.as_deref() == Some(n));
         for r in &self.reads {
             let n = r.name.as_str();
-            let special = matches!(n, "PWD" | "REPLY" | "MODULE_DIR" | "MODULE_NAME");
+            let special = matches!(
+                n,
+                "PWD"
+                    | "REPLY"
+                    | "MODULE_DIR"
+                    | "MODULE_NAME"
+                    | "FUNCNAME"
+                    | "BASH_SOURCE"
+                    | "BASH_LINENO"
+            );
             if special
                 || set.contains(n)
                 || self.guarded.contains(n)

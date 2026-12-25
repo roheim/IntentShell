@@ -134,6 +134,9 @@ thread_local! {
     // Innermost scope last. A stream not overridden by a layer is taken from
     // the layer below it, and finally from the real process streams.
     static STACK: RefCell<Vec<Layer>> = const { RefCell::new(Vec::new()) };
+    /// The ends of the pipes of `coproc`, with the numbers they go by. They stay
+    /// until something closes them, whatever scope they were opened in.
+    static HELD: RefCell<Vec<(u32, File)>> = const { RefCell::new(Vec::new()) };
     static LOST: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -180,6 +183,12 @@ impl Scope {
             let Some(new) = s.get_mut(depth - 1) else {
                 return;
             };
+            // `exec 63>&-` ends the pipe itself.
+            for (fd, extra) in &new.extra {
+                if matches!(extra, Extra::Closed) {
+                    HELD.with(|h| h.borrow_mut().retain(|(n, _)| n != fd));
+                }
+            }
             new.by_exec = true;
             if depth < 2 || !s[depth - 2].by_exec {
                 return;
@@ -313,7 +322,10 @@ pub fn stream(fd: u32) -> io::Result<Option<Stream>> {
                 Some((_, Extra::At(slot))) => Some(Stream::At(*slot)),
                 Some((_, Extra::Stdin)) => Some(Stream::Stdin),
                 Some((_, Extra::Closed)) => None,
-                None => crate::sys::inherited(fd).map(Stream::File),
+                None => match held(fd)? {
+                    Some(file) => Some(Stream::File(file)),
+                    None => crate::sys::inherited(fd).map(Stream::File),
+                },
             });
         }
         let slot = resolve(&s, fd == 2);
@@ -334,6 +346,33 @@ pub fn stream(fd: u32) -> io::Result<Option<Stream>> {
             None => Stream::At(slot),
         }))
     })
+}
+
+fn held(fd: u32) -> io::Result<Option<File>> {
+    HELD.with(|h| {
+        let h = h.borrow();
+        let file = h.iter().find(|(n, _)| *n == fd).map(|(_, f)| f);
+        file.map(File::try_clone).transpose()
+    })
+}
+
+/// Keep `file` open under a free number, which it gives.
+pub fn hold(file: File) -> Option<u32> {
+    let free = |fd: &u32| matches!(stream(*fd), Ok(None));
+    let fd = (10..64).rev().find(free)?;
+    // An earlier file of this number was closed.
+    STACK.with(|s| {
+        for layer in s.borrow_mut().iter_mut() {
+            layer.extra.retain(|(n, _)| *n != fd);
+        }
+    });
+    HELD.with(|h| h.borrow_mut().push((fd, file)));
+    Some(fd)
+}
+
+/// Close what [`hold`] keeps, in a copy of the shell.
+pub fn let_go() {
+    HELD.with(|h| h.borrow_mut().clear());
 }
 
 /// Is descriptor `fd` a terminal? (`test -t`)
