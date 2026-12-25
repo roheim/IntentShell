@@ -196,6 +196,90 @@ impl Drop for TerminalLoan {
     }
 }
 
+/// Set the file mode mask, or only read it; returns the one before.
+pub fn umask(mode: Option<u32>) -> Option<u32> {
+    // SAFETY: umask cannot fail. Reading it means setting and restoring it.
+    unsafe {
+        let old = libc::umask(mode.unwrap_or(0) as libc::mode_t);
+        if mode.is_none() {
+            libc::umask(old);
+        }
+        #[allow(clippy::unnecessary_cast)]
+        Some(old as u32)
+    }
+}
+
+// ---- signals for `trap` -----------------------------------------------------
+
+const TRAPPED: &[(&str, c_int)] = &[
+    ("HUP", libc::SIGHUP),
+    ("INT", libc::SIGINT),
+    ("TERM", libc::SIGTERM),
+];
+
+/// One bit per caught signal that has arrived.
+static PENDING: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+extern "C" fn note_signal(signal: c_int) {
+    PENDING.fetch_or(1 << (signal & 31), Ordering::Relaxed);
+}
+
+fn set_disposition(name: &str, handler: libc::sighandler_t) -> bool {
+    let Some((_, signal)) = TRAPPED.iter().find(|(n, _)| *n == name) else {
+        return false;
+    };
+    // SAFETY: the handler only touches an atomic.
+    unsafe { libc::signal(*signal, handler) != libc::SIG_ERR }
+}
+
+/// Note the signal for `take_signal` instead of dying of it.
+pub fn catch_signal(name: &str) -> bool {
+    let handler: extern "C" fn(c_int) = note_signal;
+    set_disposition(name, handler as libc::sighandler_t)
+}
+
+pub fn ignore_signal(name: &str) -> bool {
+    set_disposition(name, libc::SIG_IGN)
+}
+
+/// Give a signal back what it did before. The interactive shell ignores Ctrl-C.
+pub fn release_signal(name: &str, interactive: bool) {
+    let ignore = interactive && name == "INT";
+    set_disposition(
+        name,
+        if ignore { libc::SIG_IGN } else { libc::SIG_DFL },
+    );
+}
+
+/// A caught signal that has arrived: its name and number.
+pub fn take_signal() -> Option<(&'static str, i32)> {
+    if PENDING.load(Ordering::Relaxed) == 0 {
+        return None;
+    }
+    TRAPPED.iter().find_map(|(name, signal)| {
+        let bit = 1 << (signal & 31);
+        (PENDING.fetch_and(!bit, Ordering::Relaxed) & bit != 0).then_some((*name, *signal))
+    })
+}
+
+/// Replace this process with `command`. Returns only if that fails.
+pub fn replace_process(mut command: Command) -> io::Result<()> {
+    Err(command.exec())
+}
+
+/// CPU seconds `(user, system)` used by children that have ended.
+pub fn children_times() -> (f64, f64) {
+    // SAFETY: getrusage fills the struct it is given.
+    unsafe {
+        let mut usage: libc::rusage = std::mem::zeroed();
+        if libc::getrusage(libc::RUSAGE_CHILDREN, &mut usage) != 0 {
+            return (0.0, 0.0);
+        }
+        let seconds = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1e6;
+        (seconds(usage.ru_utime), seconds(usage.ru_stime))
+    }
+}
+
 /// Ask a child process to end.
 pub fn terminate(child: &mut std::process::Child) {
     // Not yet waited for, so the id still belongs to this child.

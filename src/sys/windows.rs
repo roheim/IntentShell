@@ -361,3 +361,33 @@ pub struct TerminalLoan;
 pub fn lend_terminal(_pid: u32) -> Option<TerminalLoan> {
     None
 }
+
+/// Windows has no file mode mask.
+pub fn umask(_mode: Option<u32>) -> Option<u32> {
+    None
+}
+
+/// `trap` handles only EXIT on Windows.
+pub fn catch_signal(_name: &str) -> bool {
+    false
+}
+
+pub fn ignore_signal(_name: &str) -> bool {
+    false
+}
+
+pub fn release_signal(_name: &str, _interactive: bool) {}
+
+pub fn take_signal() -> Option<(&'static str, i32)> {
+    None
+}
+
+/// Windows cannot replace a process: run the program and leave with its status.
+pub fn replace_process(mut command: Command) -> io::Result<()> {
+    let status = command.status()?;
+    std::process::exit(exit_status_code(status))
+}
+
+pub fn children_times() -> (f64, f64) {
+    (0.0, 0.0)
+}

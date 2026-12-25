@@ -55,7 +55,7 @@ const MISTAKES: &[(&str, usize, usize, &str)] = &[
     ("((i++))", 1, 1, "is not supported"),
     ("cat <<EOF\nhi", 1, 5, "not closed"),
     ("[[ a = a ]]", 1, 1, "'[[' is not supported"),
-    ("fn f()\n  local x\nend", 2, 3, "'local' is not supported"),
+    ("fn f()\n  declare x\nend", 2, 3, "'declare' is not supported"),
     ("echo ${!HOME}", 1, 6, "unsupported expansion"),
     ("x=1\nx+=1", 2, 1, "+= is not supported"),
     ("x = 5", 1, 1, "run as a command"),

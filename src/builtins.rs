@@ -39,6 +39,15 @@ const BUILTINS: &[&str] = &[
     "wait",
     "read",
     "shift",
+    "eval",
+    "command",
+    "builtin",
+    "exec",
+    "local",
+    "readonly",
+    "umask",
+    "trap",
+    "getopts",
     // IntentShell-native commands
     "explain",
     "dryrun",
@@ -120,6 +129,15 @@ pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
             0
         }
         "read" => cmd_read(shell, args),
+        "eval" => crate::shellcmds::eval(shell, args),
+        "command" => crate::shellcmds::command(shell, args),
+        // Running a command through these is handled by the evaluator.
+        "builtin" | "exec" => 0,
+        "local" => crate::shellcmds::local(shell, args),
+        "readonly" => crate::shellcmds::readonly(shell, args),
+        "umask" => crate::shellcmds::umask(args),
+        "trap" => crate::shellcmds::trap(shell, args),
+        "getopts" => crate::shellcmds::getopts(shell, args),
         "shift" => {
             let n = args
                 .first()

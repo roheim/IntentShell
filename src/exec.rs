@@ -38,6 +38,7 @@ pub fn eval_script(shell: &mut Shell, input: &str) -> i32 {
     for stmt in &script.statements {
         status = exec_statement(shell, stmt);
         shell.last_status = status;
+        run_pending_traps(shell);
         // A stray `break`/`continue` outside any loop is ignored.
         shell.loop_signal = None;
         if shell.unwinding() {
@@ -83,6 +84,13 @@ pub fn capture_command(shell: &mut Shell, input: &str) -> (String, i32) {
 /// ending the shell, function or loop around it.
 fn contained(shell: &mut Shell, run: impl FnOnce(&mut Shell) -> i32) -> i32 {
     let status = run(shell);
+    // `exit` here is the end for the EXIT trap of a subshell.
+    let status = if shell.subshell_depth > 0 && shell.traps.contains_key("EXIT") {
+        let code = shell.return_signal.or(shell.fail_signal).unwrap_or(status);
+        run_exit_trap(shell, code)
+    } else {
+        status
+    };
     let exit = shell.should_exit.take();
     let ret = shell.return_signal.take();
     let fail = shell.fail_signal.take();
@@ -174,6 +182,9 @@ fn exec_kind(shell: &mut Shell, kind: &StmtKind) -> i32 {
             let mut status = 0;
             for item in expanded {
                 shell.set_var(var, &item);
+                if expansion_failed(shell) {
+                    return 1;
+                }
                 status = exec_block(shell, body);
                 if shell.unwinding() {
                     break;
@@ -302,11 +313,47 @@ fn loop_should_break(shell: &mut Shell) -> bool {
     matches!(shell.loop_signal.take(), Some(LoopSignal::Break))
 }
 
-fn exec_block(shell: &mut Shell, stmts: &[Statement]) -> i32 {
+/// Run the traps of signals that have arrived.
+pub fn run_pending_traps(shell: &mut Shell) {
+    while let Some((name, number)) = sys::take_signal() {
+        match shell.traps.get(name).cloned() {
+            Some(command) => run_trap(shell, &command),
+            // Caught only so that the EXIT trap runs.
+            None if shell.traps.contains_key("EXIT") => shell.should_exit = Some(128 + number),
+            None => {}
+        }
+    }
+}
+
+fn run_trap(shell: &mut Shell, command: &str) {
+    let status = shell.last_status;
+    let outer = std::mem::replace(&mut shell.unchecked, 0);
+    eval_script(shell, command);
+    shell.unchecked = outer;
+    shell.last_status = status;
+}
+
+/// Run the `EXIT` trap, once. Returns the status to leave with: `code`, unless
+/// the trap itself calls `exit`.
+pub fn run_exit_trap(shell: &mut Shell, code: i32) -> i32 {
+    let Some(command) = shell.traps.remove("EXIT") else {
+        return code;
+    };
+    let exit = shell.should_exit.take();
+    let code = exit.unwrap_or(code);
+    shell.last_status = code;
+    run_trap(shell, &command);
+    let chosen = shell.should_exit.take();
+    shell.should_exit = chosen.or(exit);
+    chosen.unwrap_or(code)
+}
+
+pub fn exec_block(shell: &mut Shell, stmts: &[Statement]) -> i32 {
     let mut status = shell.last_status;
     for s in stmts {
         status = exec_statement(shell, s);
         shell.last_status = status;
+        run_pending_traps(shell);
         if shell.unwinding() || shell.loop_signal.is_some() {
             break;
         }
@@ -353,6 +400,9 @@ fn exec_list(shell: &mut Shell, list: &List) -> i32 {
 }
 
 fn exec_pipeline(shell: &mut Shell, pipe: &Pipeline) -> i32 {
+    let started = pipe
+        .timed
+        .then(|| (std::time::Instant::now(), sys::children_times()));
     let status = match pipe.commands.as_slice() {
         [Command::Simple(cmd)] => exec_simple(shell, cmd),
         [Command::Block {
@@ -369,6 +419,15 @@ fn exec_pipeline(shell: &mut Shell, pipe: &Pipeline) -> i32 {
         }
         cmds => exec_multi_pipeline(shell, cmds),
     };
+    if let Some((start, (user, system))) = started {
+        let (user_now, system_now) = sys::children_times();
+        errln!(
+            "\nreal\t{:.3}s\nuser\t{:.3}s\nsys\t{:.3}s",
+            start.elapsed().as_secs_f64(),
+            user_now - user,
+            system_now - system
+        );
+    }
     if pipe.negated && !shell.unwinding() {
         i32::from(status == 0)
     } else {
@@ -485,11 +544,32 @@ fn run_command(
     redirs: &[Redir],
     raw: &str,
 ) -> i32 {
-    let bin = &args[0];
     trace_command(shell, args, assigns);
 
+    // `command NAME` and `builtin NAME` run NAME without aliases or functions.
+    let mut args = args;
+    let mut plain = false;
+    while args.len() > 1
+        && matches!(args[0].as_str(), "command" | "builtin")
+        && !args[1].starts_with('-')
+        && (plain || !shell.functions.contains_key(&args[0]))
+    {
+        if args[0] == "builtin" && !is_builtin(&args[1]) {
+            errln!("intentshell: builtin: {}: not a builtin", args[1]);
+            return 1;
+        }
+        args = &args[1..];
+        plain = true;
+    }
+    let bin = &args[0];
+
+    if bin == "exec" && (plain || !shell.functions.contains_key(bin)) {
+        maybe_auto_snapshot(shell, &args[1..], &written_files(redirs), raw);
+        return exec_replace(shell, &args[1..], assigns, redirs);
+    }
+
     // Check alias expansion (single level, avoid infinite recursion)
-    if let Some(mut expanded) = alias_text(shell, bin) {
+    if let Some(mut expanded) = alias_text(shell, bin).filter(|_| !plain) {
         for a in &args[1..] {
             expanded.push(' ');
             expanded.push_str(&quote_if_needed(a));
@@ -499,7 +579,7 @@ fn run_command(
     }
 
     // Shell function call
-    if let Some(fdef) = shell.functions.get(bin).cloned() {
+    if let Some(fdef) = shell.functions.get(bin).cloned().filter(|_| !plain) {
         maybe_auto_snapshot(shell, &[], &written_files(redirs), raw);
         return with_redirects(redirs, || call_function(shell, &fdef, &args[1..], assigns));
     }
@@ -510,7 +590,14 @@ fn run_command(
     // Builtins
     let piped_file = redirs.iter().any(|(k, _)| feeds_stdin(*k));
     if is_builtin_call(args) || (piped_file && is_builtin(bin)) {
-        return with_redirects(redirs, || run_builtin(shell, bin, &args[1..]));
+        shell.expand_failed = false;
+        let status = with_redirects(redirs, || run_builtin(shell, bin, &args[1..]));
+        // It tried to change a readonly variable.
+        return if expansion_failed(shell) {
+            1
+        } else {
+            status
+        };
     }
 
     // Command provided by a native (binary) module
@@ -568,6 +655,57 @@ fn job_pids(shell: &Shell, args: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// `exec CMD ARG...` replaces the shell with a program. `exec` with only
+/// redirections keeps them for the rest of the shell.
+fn exec_replace(
+    shell: &mut Shell,
+    args: &[String],
+    assigns: &[(String, String)],
+    redirs: &[Redir],
+) -> i32 {
+    if args.is_empty() {
+        return match enter_redirects(redirs) {
+            Ok(scope) => {
+                // Never popped, so it lasts as long as the scope around it.
+                std::mem::forget(scope);
+                0
+            }
+            Err(e) => {
+                errln!("{} {e}", paint("intentshell:", RED));
+                1
+            }
+        };
+    }
+    let status = with_redirects(redirs, || {
+        if Shell::find_executable(&args[0]).is_none() {
+            return command_not_found(&args[0]);
+        }
+        // Inside `( )` and `$( )` the shell has to stay, as it does while
+        // output is being collected in memory.
+        let buffered = matches!(ioctx::out_dest(), Dest::Buffer(_))
+            || matches!(ioctx::err_dest(), Dest::Buffer(_));
+        if shell.subshell_depth > 0 || buffered {
+            return exec_external(args, assigns, &[]);
+        }
+        let result = external_command(args, assigns, &[], false).and_then(|(command, _)| {
+            ioctx::flush();
+            sys::replace_process(command)
+        });
+        match result {
+            Ok(()) => 0,
+            Err(e) => {
+                errln!("{} {}: {e}", paint("intentshell:", RED), args[0]);
+                126
+            }
+        }
+    });
+    // A script ends here whether the program ran or could not.
+    if !shell.config.interactive {
+        shell.should_exit = Some(status);
+    }
+    status
+}
+
 fn command_not_found(bin: &str) -> i32 {
     errln!(
         "{} command not found: {}  {}",
@@ -585,6 +723,7 @@ fn call_function(
     assigns: &[(String, String)],
 ) -> i32 {
     let saved_pos = std::mem::replace(&mut shell.positional_args, args.to_vec());
+    let saved_getopts = shell.getopts;
     let saved_vars = shell.vars.clone();
     let saved_lists = shell.lists.clone();
     let params = fdef
@@ -596,7 +735,10 @@ fn call_function(
         shell.lists.remove(&k);
         shell.vars.insert(k, v);
     }
+    shell.function_depth += 1;
     let mut status = exec_block(shell, &fdef.body);
+    shell.function_depth -= 1;
+    shell.getopts = saved_getopts;
     shell.loop_signal = None;
     if let Some(ret) = shell.return_signal.take() {
         status = ret;
@@ -944,6 +1086,36 @@ fn spawn_external(
     unset: &[String],
     background: bool,
 ) -> io::Result<Running> {
+    let (mut command, pipes) = external_command(args, assigns, unset, background)?;
+    ioctx::flush();
+    let child = command.spawn()?;
+    // Close the shell's copies of the child's pipe ends so readers see EOF.
+    drop(command);
+    let captures = pipes
+        .into_iter()
+        .map(|(index, mut reader, writer)| {
+            drop(writer);
+            let handle = thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = reader.read_to_end(&mut buf);
+                buf
+            });
+            (index, handle)
+        })
+        .collect();
+    Ok(Running { child, captures })
+}
+
+/// Pipes that collect output for in-memory buffers: buffer, read and write end.
+type Captures = Vec<(usize, File, File)>;
+
+/// A program with its standard streams set up, not yet started.
+fn external_command(
+    args: &[String],
+    assigns: &[(String, String)],
+    unset: &[String],
+    background: bool,
+) -> io::Result<(Process, Captures)> {
     let mut command = Process::new(&args[0]);
     command.args(&args[1..]);
     for k in unset {
@@ -960,7 +1132,7 @@ fn spawn_external(
     }
 
     // One pipe per buffer, shared when stdout and stderr go to the same one.
-    let mut pipes: Vec<(usize, File, File)> = Vec::new();
+    let mut pipes: Captures = Vec::new();
     let mut buffer_writer = |index: usize| -> io::Result<Stdio> {
         if let Some((_, _, w)) = pipes.iter().find(|(i, _, _)| *i == index) {
             return Ok(Stdio::from(w.try_clone()?));
@@ -999,23 +1171,7 @@ fn spawn_external(
     if background {
         sys::separate_job(&mut command);
     }
-    ioctx::flush();
-    let child = command.spawn()?;
-    // Close the shell's copies of the child's pipe ends so readers see EOF.
-    drop(command);
-    let captures = pipes
-        .into_iter()
-        .map(|(index, mut reader, writer)| {
-            drop(writer);
-            let handle = thread::spawn(move || {
-                let mut buf = Vec::new();
-                let _ = reader.read_to_end(&mut buf);
-                buf
-            });
-            (index, handle)
-        })
-        .collect();
-    Ok(Running { child, captures })
+    Ok((command, pipes))
 }
 
 /// Collect captured output, then wait for the child.

@@ -157,6 +157,7 @@ fn highlight_standard(line: &str) -> String {
                     | "in"
                     | "while"
                     | "until"
+                    | "time"
                     | "do"
                     | "end"
                     | "fi"

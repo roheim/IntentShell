@@ -2,8 +2,9 @@
 //!
 //! Both run inside the shell's own process, so instead of forking the state is
 //! set aside first and put back afterwards: variables and the environment,
-//! aliases, functions, arguments, options, hooks, modules and the directory.
-//! Files, and background jobs that were started, stay.
+//! aliases, functions, arguments, options, hooks, modules, the directory, the
+//! file mode mask and traps (whose `EXIT` runs at the end). Files, and
+//! background jobs that were started, stay.
 
 use std::collections::{HashMap, HashSet};
 use std::env;
@@ -15,7 +16,12 @@ use crate::shell::Shell;
 /// Run `f`, then put the shell's state back as it was.
 pub fn isolated<T>(shell: &mut Shell, f: impl FnOnce(&mut Shell) -> T) -> T {
     let saved = Saved::take(shell);
+    // The traps of the shell around it are not run in here.
+    shell.traps.clear();
+    shell.subshell_depth += 1;
     let out = f(shell);
+    crate::exec::run_exit_trap(shell, shell.last_status);
+    shell.subshell_depth -= 1;
     saved.restore(shell);
     out
 }
@@ -34,6 +40,10 @@ struct Saved {
     providers: HashMap<String, crate::info::ProviderEntry>,
     modules: Vec<crate::modules::ModuleState>,
     native_commands: HashMap<String, PathBuf>,
+    readonly: HashSet<String>,
+    traps: HashMap<String, String>,
+    getopts: crate::shellcmds::Getopts,
+    mask: Option<u32>,
 }
 
 impl Saved {
@@ -58,6 +68,10 @@ impl Saved {
             providers: shell.providers.clone(),
             modules: shell.modules.clone(),
             native_commands: shell.native_commands.clone(),
+            readonly: shell.readonly.clone(),
+            traps: shell.traps.clone(),
+            getopts: shell.getopts,
+            mask: crate::sys::umask(None),
         }
     }
 
@@ -87,6 +101,11 @@ impl Saved {
         shell.providers = self.providers;
         shell.modules = self.modules;
         shell.native_commands = self.native_commands;
+        shell.readonly = self.readonly;
+        shell.traps = self.traps;
+        shell.getopts = self.getopts;
+        crate::sys::umask(self.mask);
+        crate::shellcmds::watch_signals(shell);
     }
 }
 

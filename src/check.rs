@@ -918,6 +918,20 @@ impl<'a> Walker<'a> {
             "type" | "which" => self.commands.extend(texts.into_iter().flatten()),
             "export" | "set" => self.set_or_export(name, args, &texts, at, ctx),
             "read" => self.read_builtin(&texts, at, ctx),
+            "local" | "readonly" => self.set_or_export("export", args, &texts, at, ctx),
+            // What it runs cannot be seen.
+            "eval" => self.opaque = true,
+            "getopts" => {
+                if let Some(Some(n)) = texts.get(1) {
+                    self.assign(n, Kind::Text, None, at, ctx, false);
+                }
+                for n in ["OPTARG", "OPTIND"] {
+                    self.assign(n, Kind::Text, None, at, ctx, false);
+                }
+                if let Some(f) = ctx.func {
+                    self.functions[f].positional = true;
+                }
+            }
             "shift" => {
                 if let Some(f) = ctx.func {
                     self.functions[f].positional = true;
@@ -1910,16 +1924,10 @@ fn foreign_word(c: &Call) -> Option<(String, String)> {
         "case" | "esac" => unsupported("use match: match $x *.jpg then ... else ... end"),
         "[[" => unsupported("use test or [ ]"),
         "function" => unsupported("write fn NAME(a, b) ... end"),
-        "local" | "declare" | "typeset" => {
-            unsupported("variables set in a function are local already")
-        }
+        "declare" | "typeset" => unsupported("use local in a function, or NAME=value"),
         "let" => unsupported("write n=$((n + 1))"),
-        "eval" => unsupported("write a file and source it, or use sh -c"),
-        "trap" => unsupported("use try ... catch ... end for failures"),
-        "readonly" | "exec" | "getopts" | "ulimit" | "umask" | "builtin" | "shopt"
-        | "setopt" | "mapfile" | "readarray" | "select" | "pushd" | "popd" => unsupported(""),
-        "command" if Shell::find_executable(name).is_none() => {
-            unsupported("to look a command up, use type NAME")
+        "ulimit" | "shopt" | "setopt" | "mapfile" | "readarray" | "select" | "pushd" | "popd" => {
+            unsupported("")
         }
         _ => None,
     }

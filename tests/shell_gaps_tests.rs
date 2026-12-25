@@ -313,3 +313,81 @@ fn braces_expand_lists_and_ranges() {
         "{} {a} {a,b} {a,b} 1 2 {a, b}\n"
     );
 }
+
+// ---- missing builtins -------------------------------------------------------
+
+#[test]
+fn eval_runs_its_arguments_in_this_shell() {
+    assert_eq!(stdout("eval 'x=1'; eval 'echo' '$x'"), "1\n");
+    let (out, _, status) = run("eval 'exit 4'; echo no");
+    assert_eq!((out.as_str(), status), ("", 4));
+    assert_eq!(run("eval 'if true'").2, 2);
+}
+
+#[test]
+fn command_skips_functions_and_reports_what_a_name_is() {
+    assert_eq!(
+        stdout("fn echo() printf fn end; echo; command echo hi"),
+        "fnhi\n"
+    );
+    assert_eq!(stdout("command -v cd; command -v nothing_here; echo $?"), "cd\n1\n");
+}
+
+#[test]
+fn local_and_readonly() {
+    assert_eq!(
+        stdout("x=1; fn f() local x=2; echo $x end; f; echo $x"),
+        "2\n1\n"
+    );
+    assert_eq!(run("local x=1").2, 1);
+    for change in ["r=2", "unset r", "export r=2", "for r in a do end"] {
+        let (out, err, status) = run(&format!("readonly r=1; {change}; echo no"));
+        assert_eq!((out.as_str(), status), ("", 1), "{change}: {err}");
+        assert!(err.contains("readonly"), "{change}: {err}");
+    }
+}
+
+#[test]
+fn getopts_walks_the_options() {
+    let loop_ = "while getopts ab: o; do echo \"$o=$OPTARG\"; done; echo $OPTIND";
+    let d = dir();
+    let script = format!("fn main() {loop_} end; main -a -bfoo -b bar rest");
+    assert_eq!(run_in(&d, &script).0, "a=\nb=foo\nb=bar\n5\n");
+    let (out, err, _) = run(&format!("set -- -ax; {loop_}"));
+    assert_eq!(out, "a=\n?=\n2\n");
+    assert!(err.contains("illegal option"), "{err}");
+}
+
+#[test]
+fn exit_trap_runs_once_at_the_end() {
+    let (out, _, status) = run("trap 'echo bye $?' EXIT; echo hi; exit 3");
+    assert_eq!((out.as_str(), status), ("hi\nbye 3\n", 3));
+    assert_eq!(
+        stdout("(trap 'echo sub' EXIT; exit 2); echo $?; x=$(trap 'echo in' EXIT); echo $x"),
+        "sub\n2\nin\n"
+    );
+    assert_eq!(stdout("trap 'echo no' EXIT; trap - EXIT; echo ok"), "ok\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn signal_traps_run() {
+    assert_eq!(
+        stdout("trap 'echo got' TERM; kill -TERM $$; sleep 0.2; echo after"),
+        "got\nafter\n"
+    );
+    let (out, _, status) = run("trap 'echo clean' EXIT; kill -INT $$; sleep 0.2; echo no");
+    assert_eq!((out.as_str(), status), ("clean\n", 130));
+}
+
+#[cfg(unix)]
+#[test]
+fn exec_umask_and_time() {
+    assert_eq!(stdout("exec echo gone; echo no"), "gone\n");
+    assert_eq!(stdout("(exec echo sub); echo next"), "sub\nnext\n");
+    assert_eq!(stdout("exec >out; echo hidden; cat out >&2"), "");
+    assert_eq!(stdout("umask 027; umask; (umask 0); umask"), "0027\n0027\n");
+    let (out, err, _) = run("time echo a | cat");
+    assert_eq!(out, "a\n");
+    assert!(err.contains("real"), "{err}");
+}

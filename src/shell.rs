@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::PathBuf;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -102,6 +102,14 @@ pub struct Shell {
     pub expand_failed: bool,
     /// That was `${x:?}` or `set -u`, which also end a script.
     pub expand_fatal: bool,
+    /// Variables that `readonly` protects.
+    pub readonly: HashSet<String>,
+    /// Commands of `trap`, by event name.
+    pub traps: HashMap<String, String>,
+    pub getopts: crate::shellcmds::Getopts,
+    /// How many function calls, and how many `( )` or `$( )`, are running.
+    pub function_depth: usize,
+    pub subshell_depth: usize,
     /// Process id of the last background job (`$!`).
     pub last_background: Option<u32>,
     /// State of the generator behind `$RANDOM`.
@@ -185,6 +193,11 @@ impl Shell {
             pipefail: false,
             expand_failed: false,
             expand_fatal: false,
+            readonly: HashSet::new(),
+            traps: HashMap::new(),
+            getopts: Default::default(),
+            function_depth: 0,
+            subshell_depth: 0,
             last_background: None,
             random: Cell::new(random_seed()),
             started: Instant::now(),
@@ -310,11 +323,29 @@ impl Shell {
     }
 
     pub fn set_list(&mut self, name: &str, items: Vec<String>) {
+        if self.is_protected(name) {
+            return;
+        }
         self.set_var(name, &items.join(" "));
         self.lists.insert(name.to_string(), items);
     }
 
+    /// Is `name` readonly? Then say so and make the command fail, which ends
+    /// a script.
+    fn is_protected(&mut self, name: &str) -> bool {
+        let protected = self.readonly.contains(name);
+        if protected {
+            errln!("intentshell: {name}: readonly variable");
+            self.expand_failed = true;
+            self.expand_fatal = true;
+        }
+        protected
+    }
+
     pub fn set_var(&mut self, name: &str, value: &str) {
+        if self.is_protected(name) {
+            return;
+        }
         self.lists.remove(name);
         self.vars.insert(name.to_string(), value.to_string());
         if env::var_os(name).is_some() {
@@ -323,6 +354,9 @@ impl Shell {
     }
 
     pub fn export_var(&mut self, name: &str, value: Option<&str>) {
+        if value.is_some() && self.is_protected(name) {
+            return;
+        }
         let val = match value {
             Some(v) => {
                 self.lists.remove(name);
@@ -335,6 +369,9 @@ impl Shell {
     }
 
     pub fn unset_var(&mut self, name: &str) {
+        if self.is_protected(name) {
+            return;
+        }
         self.vars.remove(name);
         self.lists.remove(name);
         env::remove_var(name);

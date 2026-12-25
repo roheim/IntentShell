@@ -103,6 +103,25 @@ pub fn assess_command(cmd_line: &str) -> RiskAssessment {
         if idx >= tokens.len() {
             continue;
         }
+        // These run the command that follows.
+        while idx + 1 < tokens.len()
+            && matches!(tokens[idx], "command" | "builtin" | "exec" | "time")
+        {
+            idx += 1;
+        }
+        if tokens[idx] == "eval" {
+            let args = crate::explain::split_words_simple(&segment).split_off(idx + 1);
+            let line = args
+                .iter()
+                .map(|a| a.trim_matches(['\'', '"']))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let inner = assess_command(&line);
+            for r in &inner.reasons {
+                bump(&mut level, inner.level, &mut reasons, r);
+            }
+            continue;
+        }
         if tokens[idx] == "conn" {
             let args: Vec<String> = crate::explain::split_words_simple(&segment).split_off(idx + 1);
             if let Some((line, end)) = remote_command("conn", &args) {

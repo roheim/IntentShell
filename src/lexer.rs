@@ -506,7 +506,7 @@ fn starts_command(tokens: &[SpannedToken]) -> bool {
 pub(crate) fn opens_body(word: &str) -> bool {
     matches!(
         word,
-        "if" | "then" | "elif" | "else" | "while" | "until" | "do" | "try" | "catch" | "!" | "{"
+        "if" | "then" | "elif" | "else" | "while" | "until" | "do" | "try" | "catch" | "!" | "{" | "time"
     )
 }
 
