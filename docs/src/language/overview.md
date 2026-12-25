@@ -98,7 +98,8 @@ already exists in the environment.
 
 ### How the command word is resolved
 
-1. An **alias** of that name, unless it is quoted (`\ls`, `'ls'`). The text may
+1. An **alias** of that name, unless it is quoted (`'ls'`, or `\ls` except
+   on Windows, where `\` belongs to a path). The text may
    start with another alias, or with its own name (`alias ls='ls -l'`), which
    then means the command. An alias that ends in a blank makes the next word an
    alias too, as in `alias sudo='sudo '`.

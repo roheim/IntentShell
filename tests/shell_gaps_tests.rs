@@ -1128,9 +1128,16 @@ fn aliases_expand_as_in_sh() {
     );
     // Quoting the name turns it off.
     assert_eq!(
-        stdout("alias echo='echo pre'; \\echo x; 'echo' y; \\echo z | cat"),
-        "x\ny\nz\n"
+        stdout("alias echo='echo pre'; 'echo' y; \"echo\" z | cat"),
+        "y\nz\n"
     );
+    // On Windows a backslash is part of a path.
+    if !cfg!(windows) {
+        assert_eq!(
+            stdout("alias echo='echo pre'; \\echo x; \\echo z | cat"),
+            "x\nz\n"
+        );
+    }
     // Variables in front reach the command, also when it is more than words.
     assert_eq!(
         stdout(
