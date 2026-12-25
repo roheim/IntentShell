@@ -1049,7 +1049,28 @@ keeps backslashes.
 .B $a
 is all items of an array, not the first.
 .IP \(bu 3
-Function variables are always local to the call.
+Function variables are local to the call, except with
+.BR "declare \-g" .
+.IP \(bu 3
+.BR PIPESTATUS ,
+.B FUNCNAME
+and other variables that
+.BR bash (1)
+sets are empty.
+.IP \(bu 3
+.BR "function name" ,
+.BR shopt ,
+extended patterns such as
+.BR @(a|b) ,
+and all options of
+.B read
+but
+.BR \-r ,
+.BR \-p ,
+.B \-a
+and
+.B \-u
+are not supported.
 .PP
 .B "set \-o sh"
 turns on the rules of
