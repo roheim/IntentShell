@@ -803,6 +803,10 @@ fn tilde_with_a_name() {
         stdout("echo $(sh -c 'echo ~root')/x")
     );
     assert_eq!(stdout("echo ~no-such-user-here"), "~no-such-user-here\n");
+    assert_eq!(
+        stdout("x=$PWD; mkdir a; cd a; test ~- = $x && test ~+/b = $x/a/b && echo same"),
+        "same\n"
+    );
 }
 
 #[test]
