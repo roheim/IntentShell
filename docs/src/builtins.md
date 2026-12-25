@@ -108,7 +108,7 @@ These are described in [Risk levels, explain and dry run](safety.md),
 |---|---|
 | `explain [COMMAND...]` | Plain-English breakdown and risk level. With no argument, explains the previous command line. Nothing runs. |
 | `dryrun COMMAND...`, `plan COMMAND...` | Preview the file-system impact. `dryrun ? GOAL` previews what the planner chooses for the goal. |
-| `snap [save [LABEL...] \| list \| restore ID \| drop ID \| on \| off \| status]` | Snapshots and the automatic-snapshot switch. `create` is a synonym of `save`, `ls` of `list`, `rm` and `delete` of `drop`. With no subcommand, `snap` lists. |
+| `snap [save [LABEL...] \| list \| restore ID \| drop ID \| prune [--days N] [--all] [--dry-run] \| on \| off \| status]` | Snapshots and the automatic-snapshot switch. `create` is a synonym of `save`, `ls` of `list`, `rm` and `delete` of `drop`. With no subcommand, `snap` lists. |
 | `undo [ID]` | Roll back the most recent automatic transaction, or the named one. Prints `Nothing to undo.` if there is none. |
 | `tx [--json]`, `tx show ID` | List the 30 newest transactions, or show one. |
 | `ai [status \| setup [PROVIDER] \| test \| chat [-] [--with TOPICS] [PROMPT...] \| ask GOAL... \| provider [NAME] \| model [NAME] \| auto [on\|off]]` | [Use AI](ai.md): `chat` answers a question (with piped input, and with logs, services or connections after you agree), `ask` plans a command, `setup` and `test` configure a provider. `status` is the default. |

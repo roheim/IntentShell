@@ -9,6 +9,17 @@ use serde::{Deserialize, Serialize};
 use crate::history::now_unix;
 use crate::sha256::sha256_hex;
 
+/// How the error for a command that is too big to snapshot begins.
+pub const OVER_LIMIT: &str = "snapshot size limit exceeded";
+
+/// What `snap prune` removed, or would remove.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Pruned {
+    pub transactions: usize,
+    pub blobs: usize,
+    pub bytes: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileEntry {
     pub path: String,
@@ -82,6 +93,9 @@ impl SnapshotStore {
         let blob_path = dir.join(&hash);
         if !blob_path.exists() {
             fs::write(&blob_path, data)?;
+        } else if let Ok(file) = fs::File::options().append(true).open(&blob_path) {
+            // In use again: `prune` leaves recent blobs alone.
+            let _ = file.set_modified(std::time::SystemTime::now());
         }
         Ok(hash)
     }
@@ -221,7 +235,7 @@ impl SnapshotStore {
             let size = meta.len();
             if *total_bytes + size > max_bytes {
                 return Err(format!(
-                    "snapshot size limit exceeded ({} MB cap; raise with INTENTSHELL_SNAP_MAX_MB)",
+                    "{OVER_LIMIT} ({} MB cap; raise with INTENTSHELL_SNAP_MAX_MB)",
                     max_bytes / (1024 * 1024)
                 ));
             }
@@ -353,6 +367,11 @@ impl SnapshotStore {
                         let data = self
                             .load_blob(hash)
                             .map_err(|e| format!("missing blob {hash}: {e}"))?;
+                        // Writing would go through a link to another file.
+                        if fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()) {
+                            fs::remove_file(p)
+                                .map_err(|e| format!("restore {}: {e}", p.display()))?;
+                        }
                         fs::write(p, data).map_err(|e| format!("restore {}: {e}", p.display()))?;
                         if let Some(mode) = entry.mode {
                             let _ = sys::set_file_mode(p, mode);
@@ -397,6 +416,78 @@ impl SnapshotStore {
     pub fn delete_tx(&self, id: &str) -> Result<(), String> {
         let path = self.tx_dir.join(format!("{id}.json"));
         fs::remove_file(path).map_err(|_| format!("snapshot '{id}' not found"))
+    }
+
+    /// Delete records made before `before` (seconds since 1970), then the
+    /// stored contents that no record uses. Manual snapshots stay unless
+    /// `manual`. Contents written within `grace` stay too, because another
+    /// shell may not have saved its record yet.
+    pub fn prune(
+        &self,
+        before: u64,
+        manual: bool,
+        grace: std::time::Duration,
+        dry_run: bool,
+    ) -> Result<Pruned, String> {
+        let mut pruned = Pruned::default();
+        let mut used = std::collections::HashSet::new();
+        let mut old = Vec::new();
+        let records = match fs::read_dir(&self.tx_dir) {
+            Ok(records) => records,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(pruned),
+            Err(e) => return Err(format!("{}: {e}", self.tx_dir.display())),
+        };
+        for record in records {
+            let path = record.map_err(|e| e.to_string())?.path();
+            if path.extension().and_then(|s| s.to_str()) != Some("json") {
+                continue;
+            }
+            // A record that cannot be read may still need its contents.
+            let tx: Transaction = fs::read_to_string(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|data| serde_json::from_str(&data).map_err(|e| e.to_string()))
+                .map_err(|e| format!("{}: {e}; nothing was removed", path.display()))?;
+            if tx.timestamp < before && (manual || tx.kind != TxKind::Snapshot) {
+                old.push(path);
+            } else {
+                used.extend(tx.entries.into_iter().filter_map(|e| e.sha256));
+            }
+        }
+        pruned.transactions = old.len();
+        if !dry_run {
+            for path in old {
+                fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            }
+        }
+        let now = std::time::SystemTime::now();
+        for dir in fs::read_dir(&self.blobs_dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            for blob in fs::read_dir(dir.path()).into_iter().flatten().flatten() {
+                if used.contains(blob.file_name().to_string_lossy().as_ref()) {
+                    continue;
+                }
+                let Ok(meta) = blob.metadata() else {
+                    continue;
+                };
+                let age = meta
+                    .modified()
+                    .ok()
+                    .and_then(|m| now.duration_since(m).ok())
+                    .unwrap_or_default();
+                if age < grace {
+                    continue;
+                }
+                if !dry_run && fs::remove_file(blob.path()).is_err() {
+                    continue;
+                }
+                pruned.blobs += 1;
+                pruned.bytes += meta.len();
+            }
+        }
+        Ok(pruned)
     }
 
     pub fn total_store_size(&self) -> (usize, u64) {
@@ -464,7 +555,7 @@ pub fn extract_mutated_paths(
     let mut targets = Vec::new();
     for r in redirect_targets {
         if r != "/dev/null" && !r.starts_with('&') {
-            targets.push(absolutize(Path::new(r), cwd));
+            push_written(&mut targets, absolutize(Path::new(r), cwd));
         }
     }
     if args.is_empty() {
@@ -511,6 +602,13 @@ pub fn extract_mutated_paths(
                 }
             }
         }
+        "tee" => {
+            for p in positionals {
+                push_written(&mut targets, absolutize(Path::new(p), cwd));
+            }
+        }
+        "ln" => targets.extend(ln_paths(&rest, cwd)),
+        "sed" => targets.extend(sed_paths(&rest, cwd)),
         "cp" => {
             if positionals.len() >= 2 {
                 let dst = Path::new(positionals[positionals.len() - 1]);
@@ -536,5 +634,95 @@ pub fn extract_mutated_paths(
         _ => {}
     }
 
+    targets
+}
+
+/// A file that a command writes into. Writing through a symbolic link changes
+/// the file it points at, so that is recorded too. Devices are not files.
+fn push_written(targets: &mut Vec<PathBuf>, path: PathBuf) {
+    if path.starts_with("/dev") {
+        return;
+    }
+    if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+        if let Ok(real) = fs::canonicalize(&path) {
+            targets.push(real);
+        }
+    }
+    targets.push(path);
+}
+
+/// The names that `ln` creates or replaces.
+fn ln_paths(args: &[&str], cwd: &Path) -> Vec<PathBuf> {
+    let mut names = Vec::new();
+    let mut into = None;
+    let mut args = args.iter();
+    while let Some(a) = args.next() {
+        match *a {
+            "-t" => into = args.next().copied(),
+            a if a.starts_with("--target-directory=") => {
+                into = a.split_once('=').map(|(_, d)| d);
+            }
+            a if a.starts_with('-') && a.len() > 1 => {}
+            a => names.push(a),
+        }
+    }
+    let inside = |dir: &Path, sources: &[&str]| -> Vec<PathBuf> {
+        sources
+            .iter()
+            .filter_map(|s| Path::new(s).file_name().map(|n| dir.join(n)))
+            .collect()
+    };
+    if let Some(dir) = into {
+        return inside(&absolutize(Path::new(dir), cwd), &names);
+    }
+    match names.as_slice() {
+        [] => Vec::new(),
+        [only] => inside(cwd, &[only]),
+        [sources @ .., last] => {
+            let last = absolutize(Path::new(last), cwd);
+            if last.is_dir() {
+                inside(&last, sources)
+            } else {
+                vec![last]
+            }
+        }
+    }
+}
+
+/// The files that `sed -i` rewrites, with the backups it makes.
+fn sed_paths(args: &[&str], cwd: &Path) -> Vec<PathBuf> {
+    let mut suffix = None;
+    let mut script_given = false;
+    let mut words = Vec::new();
+    let mut args = args.iter();
+    while let Some(a) = args.next() {
+        if *a == "-e" || *a == "-f" {
+            script_given = true;
+            args.next();
+        } else if a.starts_with("--expression") || a.starts_with("--file") {
+            script_given = true;
+        } else if let Some(s) = a.strip_prefix("--in-place") {
+            suffix = Some(s.trim_start_matches('='));
+        } else if a.starts_with('-') && !a.starts_with("--") && a.len() > 1 {
+            // `-i`, `-i.bak` and bundles such as `-ni`.
+            if let Some(at) = a.find('i') {
+                suffix = Some(&a[at + 1..]);
+            }
+        } else if !a.is_empty() && !a.starts_with("--") {
+            // BSD sed takes the suffix as a word of its own: `-i ''`.
+            words.push(*a);
+        }
+    }
+    let Some(suffix) = suffix else {
+        return Vec::new();
+    };
+    let files = words.iter().skip(usize::from(!script_given));
+    let mut targets = Vec::new();
+    for file in files {
+        push_written(&mut targets, absolutize(Path::new(file), cwd));
+        if !suffix.is_empty() {
+            targets.push(absolutize(Path::new(&format!("{file}{suffix}")), cwd));
+        }
+    }
     targets
 }
