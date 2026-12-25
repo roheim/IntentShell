@@ -812,9 +812,16 @@ No word splitting: use quoting for glob safety, not for spaces.
 .IP \(bu 3
 No
 .BR [[ ,
+.BR : ,
 .BR declare ,
 .B ulimit
 or parameter-expansion operators other than those listed above.
+.IP \(bu 3
+.B read
+takes one name,
+.B IFS
+has no effect, and
+.BR "${@:2}" " cuts characters, not arguments."
 .IP \(bu 3
 Arrays are written as lists:
 .B a=[x y]
