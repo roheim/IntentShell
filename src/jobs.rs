@@ -237,6 +237,19 @@ pub fn reap(shell: &mut Shell) {
         .retain_mut(|m| poll(std::slice::from_mut(m), false) == State::Running);
 }
 
+/// What there is to tell about the jobs since the last time, a line for each.
+pub fn news(shell: &mut Shell) -> Vec<String> {
+    use crate::ansi::{paint, GREEN};
+    let (finished, stopped) = shell.poll_jobs();
+    let ended = finished
+        .iter()
+        .map(|j| format!("{} [{}] done  {}", paint("✓", GREEN), j.id, j.command));
+    let stopped = stopped
+        .iter()
+        .map(|j| format!("[{}]+ Stopped  {}", j.id, j.command));
+    ended.chain(stopped).collect()
+}
+
 /// `disown`: forget a job, which goes on running.
 pub fn disown(shell: &mut Shell, id: usize) {
     shell.jobs.retain(|j| j.id != id);

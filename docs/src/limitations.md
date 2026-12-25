@@ -53,8 +53,8 @@ These produce an error or "command not found", or are treated as plain text.
   [string operators](language/expansion.md#string-operators) work
 - the options of `shopt` that
   [change nothing in `ish`](builtins.md#options-of-shopt), such as `cdspell`
-- `complete`, `compgen` and `bind`
-- the `set` options `-b`, `-H`, `-o vi` and `-o emacs`
+- the parts of `readline` that `bind -l` and `bind -v` do not list, such as
+  keyboard macros that are recorded while typing
 - `enable -f`: builtins from files. [Modules](modules.md) add commands instead
 
 ## Job control and platforms

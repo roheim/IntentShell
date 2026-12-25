@@ -3,6 +3,23 @@ pub struct Script {
     pub statements: Vec<Statement>,
 }
 
+impl Script {
+    /// The arguments of a script that is a single simple command.
+    pub fn only_args(&self) -> Option<&[Word]> {
+        let [Statement {
+            kind: StmtKind::List(list),
+            ..
+        }] = self.statements.as_slice()
+        else {
+            return None;
+        };
+        match list.first.commands.as_slice() {
+            [Command::Simple(command)] if list.rest.is_empty() => command.words.get(1..),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Statement {
     pub kind: StmtKind,

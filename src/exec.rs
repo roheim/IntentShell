@@ -1478,6 +1478,12 @@ fn command_not_found(bin: &str) -> i32 {
     127
 }
 
+/// Call the function `name`, or give `None` if there is none.
+pub fn run_function(shell: &mut Shell, name: &str, args: &[String]) -> Option<i32> {
+    let fdef = shell.functions.get(name)?.clone();
+    Some(call_function(shell, name, &fdef, args, &[]))
+}
+
 fn call_function(
     shell: &mut Shell,
     name: &str,
@@ -2378,9 +2384,9 @@ impl Stage<'_> {
     /// other commands?
     fn ends_soon(&self, shell: &Shell) -> bool {
         const QUIET: &[&str] = &[
-            "alias", "declare", "dirs", "disk", "echo", "export", "files", "hash", "help",
-            "history", "info", "jobs", "printf", "procs", "pwd", "set", "snap", "sort-by", "trap",
-            "tx", "type", "typeset", "where", "which",
+            "alias", "bind", "complete", "declare", "dirs", "disk", "echo", "export", "files",
+            "hash", "help", "history", "info", "jobs", "printf", "procs", "pwd", "set", "snap",
+            "sort-by", "trap", "tx", "type", "typeset", "where", "which",
         ];
         matches!(&self.work, Work::Internal { args, .. }
             if QUIET.contains(&args[0].as_str())

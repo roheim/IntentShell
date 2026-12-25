@@ -297,7 +297,11 @@ fn run_again(shell: &mut Shell, text: &str) -> i32 {
 }
 
 /// Let the user change `text` in an editor.
-fn edit(shell: &mut Shell, text: &str, editor: Option<String>) -> Result<String, String> {
+pub(crate) fn edit(
+    shell: &mut Shell,
+    text: &str,
+    editor: Option<String>,
+) -> Result<String, String> {
     let set = |name: &str| shell.get_var(name).filter(|v| !v.trim().is_empty());
     let standard = if cfg!(windows) { "notepad" } else { "vi" };
     let editor = editor

@@ -122,6 +122,12 @@ pub struct Options {
     pub posix: bool,
     /// `set -o ignoreeof`: Ctrl+D does not end the shell.
     pub ignoreeof: bool,
+    /// `set -o vi`: the keys of `vi` at the prompt.
+    pub vi: bool,
+    /// `set -H`: `!!` and the like stand for commands of the history.
+    pub histexpand: bool,
+    /// `set -b`: tell at once when a job ends.
+    pub notify: bool,
 }
 
 impl Options {
@@ -199,6 +205,10 @@ pub struct Shell {
     pub login: bool,
     /// What goes into the history instead of the command that is running.
     pub history_text: Option<String>,
+    /// The rules of `complete`.
+    pub completions: crate::progcomp::Completions,
+    /// The keys of `bind`.
+    pub bindings: crate::keys::Bindings,
     /// The options of `shopt`.
     pub shopt: crate::shopt::Shopt,
     /// Letters of `declare -i`, `-l` and `-u` by variable name.
@@ -358,6 +368,8 @@ impl Shell {
             disabled: HashSet::new(),
             login: false,
             history_text: None,
+            completions: Default::default(),
+            bindings: Default::default(),
             shopt: Default::default(),
             attributes: HashMap::new(),
             globals: HashSet::new(),
@@ -517,13 +529,16 @@ impl Shell {
                     (self.options.keyword, 'k'),
                     (self.options.privileged, 'p'),
                     (self.options.onecmd, 't'),
+                    (self.options.notify, 'b'),
                     (!self.options.no_braces, 'B'),
+                    (self.options.histexpand, 'H'),
                 ];
                 Some(flags.iter().filter(|f| f.0).map(|f| f.1).collect())
             }
             // What `read` uses, so that `old=$IFS` can be put back.
             "IFS" if self.options.sh => Some(" \t\n".to_string()),
             "BASH_COMMAND" if self.in_trap => Some(self.trap_command.clone()),
+            "COMP_WORDBREAKS" => Some(crate::progcomp::WORD_BREAKS.to_string()),
             "LINENO" => Some(self.line.to_string()),
             "SECONDS" => Some(self.started.elapsed().as_secs().to_string()),
             "UID" => crate::sys::process_owner().map(|id| id.to_string()),
@@ -929,7 +944,17 @@ impl Shell {
     }
 
     pub fn reap_jobs(&mut self) -> Vec<Job> {
+        let (finished, stopped) = self.poll_jobs();
+        for job in stopped {
+            errln!("[{}]+ Stopped  {}", job.id, job.command);
+        }
+        finished
+    }
+
+    /// The jobs that ended, and those that stopped, since the last time.
+    pub fn poll_jobs(&mut self) -> (Vec<Job>, Vec<Job>) {
         let mut finished = Vec::new();
+        let mut stopped = Vec::new();
         for job in &mut self.jobs {
             if !job.running {
                 continue;
@@ -940,7 +965,7 @@ impl Shell {
                     crate::jobs::State::Stopped => {
                         if !job.stopped {
                             job.stopped = true;
-                            errln!("[{}]+ Stopped  {}", job.id, job.command);
+                            stopped.push(job.clone());
                         }
                         continue;
                     }
@@ -957,7 +982,7 @@ impl Shell {
         let extra = self.job_statuses.len().saturating_sub(100);
         self.job_statuses.drain(..extra);
         self.jobs.retain(|j| j.running);
-        finished
+        (finished, stopped)
     }
 
     pub fn find_executable(cmd: &str) -> Option<PathBuf> {

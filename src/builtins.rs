@@ -53,6 +53,10 @@ const BUILTINS: &[&str] = &[
     "wait",
     "read",
     "caller",
+    "complete",
+    "compgen",
+    "compopt",
+    "bind",
     "enable",
     "fc",
     "logout",
@@ -121,6 +125,10 @@ pub fn run_builtin(shell: &mut Shell, name: &str, args: &[String]) -> i32 {
             0
         }
         "type" | "which" => cmd_type(shell, args),
+        "complete" => crate::progcomp::complete(shell, args),
+        "compgen" => crate::progcomp::compgen(shell, args),
+        "compopt" => crate::progcomp::compopt(shell, args),
+        "bind" => crate::keys::bind(shell, args),
         "caller" => crate::scriptcmds::caller(shell, args),
         "enable" => crate::scriptcmds::enable(shell, args),
         "fc" => crate::scriptcmds::fc(shell, args),
@@ -608,6 +616,8 @@ fn cmd_set(shell: &mut Shell, args: &[String]) -> i32 {
                 'p' => "privileged",
                 't' => "onecmd",
                 'B' => "braceexpand",
+                'H' => "histexpand",
+                'b' => "notify",
                 'o' if args.get(i).is_none() => {
                     print_options(shell, on);
                     continue;
@@ -641,6 +651,11 @@ fn cmd_set(shell: &mut Shell, args: &[String]) -> i32 {
                 "privileged" => shell.options.privileged = on,
                 "braceexpand" => shell.options.no_braces = !on,
                 "history" => shell.options.no_history = !on,
+                "vi" => shell.options.vi = on,
+                // The keys of the prompt are those of one or the other.
+                "emacs" => shell.options.vi &= !on,
+                "histexpand" => shell.options.histexpand = on,
+                "notify" => shell.options.notify = on,
                 "ignoreeof" => shell.options.ignoreeof = on,
                 "onecmd" => {
                     shell.options.onecmd = on;
@@ -704,10 +719,12 @@ fn options(shell: &Shell) -> Vec<(&'static str, bool)> {
     vec![
         ("allexport", o.allexport),
         ("braceexpand", !o.no_braces),
+        ("emacs", !o.vi),
         ("errexit", shell.errexit),
         ("errtrace", o.errtrace),
         ("functrace", o.functrace),
         ("hashall", !o.no_hash),
+        ("histexpand", o.histexpand),
         ("history", !o.no_history),
         ("ignoreeof", o.ignoreeof),
         ("keyword", o.keyword),
@@ -715,6 +732,7 @@ fn options(shell: &Shell) -> Vec<(&'static str, bool)> {
         ("noclobber", o.noclobber),
         ("noexec", o.noexec),
         ("noglob", shell.noglob),
+        ("notify", o.notify),
         ("nounset", shell.nounset),
         ("onecmd", o.onecmd),
         ("physical", o.physical),
@@ -723,8 +741,15 @@ fn options(shell: &Shell) -> Vec<(&'static str, bool)> {
         ("privileged", o.privileged),
         ("sh", o.sh),
         ("verbose", o.verbose),
+        ("vi", o.vi),
         ("xtrace", shell.xtrace),
     ]
+}
+
+/// The names of the options.
+pub(crate) fn option_names(shell: &Shell) -> Vec<String> {
+    let all = options(shell).into_iter();
+    all.map(|(name, _)| name.to_string()).collect()
 }
 
 /// Is the option `name` on? `None` if there is no such option.

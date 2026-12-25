@@ -1085,7 +1085,7 @@ impl<'a> Walker<'a> {
                 return;
             }
             if let Some(flags) = t.strip_prefix(['-', '+']) {
-                if let Some(bad) = flags.chars().find(|c| !"aBCefhkmnptuvxoEPT".contains(*c)) {
+                if let Some(bad) = flags.chars().find(|c| !"abBCefhHkmnptuvxoEPT".contains(*c)) {
                     self.warn(
                         at,
                         format!("'set' has no option -{bad}"),
@@ -1802,6 +1802,8 @@ impl<'a> Walker<'a> {
                     | "BASH_LINENO"
             );
             if special
+                || n.starts_with("COMP_")
+                || n.starts_with("READLINE_")
                 || set.contains(n)
                 || self.guarded.contains(n)
                 || given(n)

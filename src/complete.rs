@@ -7,6 +7,18 @@ use crate::builtins::all_builtins;
 use crate::expand::expand_tilde;
 use crate::shell::{is_executable, Shell};
 
+/// `completion-ignore-case`: is `prefix` how `name` starts?
+fn fits(name: &str, prefix: &str, any_case: bool) -> bool {
+    if !any_case {
+        return name.starts_with(prefix);
+    }
+    let mut name = name.chars().flat_map(char::to_lowercase);
+    prefix
+        .chars()
+        .flat_map(char::to_lowercase)
+        .all(|c| name.next() == Some(c))
+}
+
 pub struct CompletionResult {
     pub replacement: String,
     pub candidates: Vec<String>,
@@ -33,10 +45,10 @@ pub fn complete(shell: &Shell, line: &str, cursor: usize) -> CompletionResult {
             if !sub.is_empty() {
                 sub
             } else {
-                complete_path(prefix)
+                complete_path(shell, prefix)
             }
         } else {
-            complete_path(prefix)
+            complete_path(shell, prefix)
         };
 
     if candidates.is_empty() {
@@ -46,11 +58,12 @@ pub fn complete(shell: &Shell, line: &str, cursor: usize) -> CompletionResult {
         };
     }
 
-    let chosen = if candidates.len() == 1 {
-        candidates[0].clone()
-    } else {
-        common_prefix(&candidates)
-    };
+    let mut chosen = common_prefix(&candidates);
+    // With `completion-ignore-case` the names may have less in common than what
+    // was typed.
+    if chosen.len() < prefix.len() {
+        chosen = prefix.to_string();
+    }
 
     let mut replacement = String::new();
     replacement.push_str(&line[..word_start]);
@@ -67,20 +80,31 @@ pub fn complete(shell: &Shell, line: &str, cursor: usize) -> CompletionResult {
 }
 
 fn complete_command(shell: &Shell, prefix: &str) -> Vec<String> {
+    let mut set = commands(shell, prefix);
+    // Also include local directories/files if few matches
+    if set.len() < 3 {
+        set.extend(complete_path(shell, prefix));
+    }
+    set.into_iter().take(60).collect()
+}
+
+/// Everything that can be run and starts with `prefix`.
+pub fn commands(shell: &Shell, prefix: &str) -> BTreeSet<String> {
+    let any_case = shell.bindings.ignore_case;
     let mut set = BTreeSet::new();
 
     for b in all_builtins() {
-        if b.starts_with(prefix) {
+        if fits(b, prefix, any_case) {
             set.insert((*b).to_string());
         }
     }
     for a in shell.aliases.keys() {
-        if a.starts_with(prefix) {
+        if fits(a, prefix, any_case) {
             set.insert(a.clone());
         }
     }
     for f in shell.functions.keys() {
-        if f.starts_with(prefix) {
+        if fits(f, prefix, any_case) {
             set.insert(f.clone());
         }
     }
@@ -89,7 +113,7 @@ fn complete_command(shell: &Shell, prefix: &str) -> Vec<String> {
             if let Ok(entries) = fs::read_dir(dir) {
                 for e in entries.flatten() {
                     let name = e.file_name().to_string_lossy().to_string();
-                    if name.starts_with(prefix) && is_executable(&e.path()) {
+                    if fits(&name, prefix, any_case) && is_executable(&e.path()) {
                         set.insert(name);
                     }
                 }
@@ -97,14 +121,7 @@ fn complete_command(shell: &Shell, prefix: &str) -> Vec<String> {
         }
     }
 
-    // Also include local directories/files if few matches
-    if set.len() < 3 {
-        for p in complete_path(prefix) {
-            set.insert(p);
-        }
-    }
-
-    set.into_iter().take(60).collect()
+    set
 }
 
 fn complete_subcommand(cmd: &str, prefix: &str) -> Vec<String> {
@@ -165,7 +182,16 @@ fn complete_subcommand(cmd: &str, prefix: &str) -> Vec<String> {
         .collect()
 }
 
-fn complete_path(prefix: &str) -> Vec<String> {
+fn complete_path(shell: &Shell, prefix: &str) -> Vec<String> {
+    files(prefix, shell.bindings.ignore_case)
+        .into_iter()
+        .map(|(name, is_dir)| if is_dir { name + "/" } else { name })
+        .take(60)
+        .collect()
+}
+
+/// The files whose paths start with `prefix`, and which are directories.
+pub fn files(prefix: &str, any_case: bool) -> Vec<(String, bool)> {
     let expanded = expand_tilde(prefix);
     let (dir_prefix, display_dir, name_prefix) = if let Some(pos) = expanded.rfind('/') {
         let d = &expanded[..=pos];
@@ -192,22 +218,18 @@ fn complete_path(prefix: &str) -> Vec<String> {
             if name.starts_with('.') && !show_hidden {
                 continue;
             }
-            if !name.starts_with(&name_prefix) {
+            if !fits(&name, &name_prefix, any_case) {
                 continue;
             }
             let is_dir = e.path().is_dir();
-            let mut full = format!("{display_dir}{name}");
-            if is_dir {
-                full.push('/');
-            }
-            results.push(full);
+            results.push((format!("{display_dir}{name}"), is_dir));
         }
     }
     results.sort();
-    results.into_iter().take(60).collect()
+    results
 }
 
-fn common_prefix(items: &[String]) -> String {
+pub fn common_prefix(items: &[String]) -> String {
     if items.is_empty() {
         return String::new();
     }

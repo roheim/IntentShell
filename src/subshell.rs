@@ -62,6 +62,8 @@ struct Saved {
     disabled: HashSet<String>,
     attributes: HashMap<String, String>,
     globals: HashSet<String>,
+    completions: crate::progcomp::Completions,
+    bindings: crate::keys::Bindings,
     dir_stack: Vec<PathBuf>,
     changed_limits: Vec<(char, u64)>,
 }
@@ -100,6 +102,8 @@ impl Saved {
             more_options: shell.options,
             shopt: shell.shopt,
             disabled: shell.disabled.clone(),
+            completions: shell.completions.clone(),
+            bindings: shell.bindings.clone(),
             attributes: shell.attributes.clone(),
             globals: shell.globals.clone(),
             dir_stack: shell.dir_stack.clone(),
@@ -148,6 +152,8 @@ impl Saved {
         shell.options = self.more_options;
         shell.shopt = self.shopt;
         shell.disabled = self.disabled;
+        shell.completions = self.completions;
+        shell.bindings = self.bindings;
         shell.attributes = self.attributes;
         shell.globals = self.globals;
         shell.dir_stack = self.dir_stack;

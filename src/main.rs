@@ -139,9 +139,8 @@ fn main() {
     // Leaving with stopped jobs takes asking twice.
     let mut warned = false;
     loop {
-        let finished = shell.reap_jobs();
-        for job in finished {
-            println!("{} [{}] done  {}", paint("✓", GREEN), job.id, job.command);
+        for news in intentshell::jobs::news(&mut shell) {
+            println!("{news}");
         }
 
         let prompt = if buffer.is_empty() {
@@ -151,8 +150,17 @@ fn main() {
             paint("··· ❯ ", DIM)
         };
 
-        match read_line_interactive(&shell, &prompt, !buffer.is_empty()) {
-            ReadResult::Line(line) => {
+        match read_line_interactive(&mut shell, &prompt, !buffer.is_empty()) {
+            ReadResult::Line(mut line) => {
+                if shell.options.histexpand {
+                    match expand_history(&mut shell, &line) {
+                        Some(expanded) => line = expanded,
+                        None => {
+                            buffer.clear();
+                            continue;
+                        }
+                    }
+                }
                 if !buffer.is_empty() {
                     buffer.push('\n');
                 }
@@ -226,6 +234,29 @@ fn main() {
                 log_session_end(&shell, shell.last_status);
                 break;
             }
+        }
+    }
+}
+
+/// `set -H`: the line with `!!` and the like replaced, which is shown. `None` if
+/// there is nothing to run.
+fn expand_history(shell: &mut Shell, line: &str) -> Option<String> {
+    let commands: Vec<&str> = shell.history.commands().collect();
+    match intentshell::histexp::expand(line, &commands) {
+        Ok(None) => Some(line.to_string()),
+        Ok(Some(expanded)) => {
+            println!("{}", expanded.text);
+            if expanded.only_print {
+                let cwd = shell.cwd().to_string_lossy().to_string();
+                shell.history.push(&expanded.text, &cwd, 0);
+                return None;
+            }
+            Some(expanded.text)
+        }
+        Err(message) => {
+            eprintln!("intentshell: {message}");
+            shell.last_status = 1;
+            None
         }
     }
 }

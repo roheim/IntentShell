@@ -43,6 +43,8 @@ pub fn state(shell: &mut Shell) -> String {
     for name in &shell.disabled {
         out.push_str(&format!("enable -n {name}\n"));
     }
+    out.push_str(&shell.completions.commands());
+    out.push_str(&shell.bindings.commands());
     // Last, so that they do not act on what is above.
     let o = &shell.options;
     for (option, on) in [
@@ -59,6 +61,9 @@ pub fn state(shell: &mut Shell) -> String {
         ("errexit", shell.errexit),
         ("sh", o.sh),
         ("xtrace", shell.xtrace),
+        ("vi", o.vi),
+        ("histexpand", o.histexpand),
+        ("notify", o.notify),
     ] {
         if on {
             out.push_str(&format!("set -o {option}\n"));

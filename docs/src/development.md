@@ -65,7 +65,7 @@ history, the snapshot store, hooks and info providers.
 | `sysinfo.rs`, `sysperf.rs`, `sysextra.rs` | `info` data: basic facts, space and performance, and the extra providers |
 | `modules/<name>/` | bundled modules, each a native module binary (`main.rs`, built as `ish-module-NAME`; `nginx`, `apache` and `mongodb` also keep their `module.ish` and helpers, embedded in the binary; `postgres` and `mysql` share `modules/dbcommon/lib.rs`) |
 | `rc.rs` | startup files and enabled modules |
-| `editor.rs`, `highlight.rs`, `complete.rs`, `history.rs`, `theme.rs`, `ansi.rs` | REPL UI |
+| `editor.rs`, `vikeys.rs`, `keys.rs` (`bind`), `progcomp.rs` (`complete`), `histexp.rs` (`!!`), `highlight.rs`, `complete.rs`, `history.rs`, `theme.rs`, `ansi.rs` | REPL UI |
 | `ioctx.rs` | where builtins write: `outln!`, `errln!`, scoped redirects and capture |
 | `copy.rs` | hands the state of the shell to a new `ish`, for background jobs on Windows |
 | `sys/` | the platform layer (`unix.rs`, `windows.rs`) |

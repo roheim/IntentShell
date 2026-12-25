@@ -86,7 +86,8 @@ For a shorter overview with links to every guide, see [FEATURES.md](FEATURES.md)
   - Live syntax highlighting with risk coloring and intent detection
   - Inline ghost autosuggestions from history (`Right` / `Ctrl+F` to accept)
   - Fuzzy reverse history search (`Ctrl+R`)
-  - Context-aware `Tab` completion (builtins, `$PATH`, files, `git`, `cargo`, `docker`, `snap`, `ai`, `tx`)
+  - Context-aware `Tab` completion (builtins, `$PATH`, files, `git`, `cargo`, `docker`, `snap`, `ai`, `tx`), and your own rules with `complete` / `compgen`, as in `bash`
+  - Keys that you can change with `bind`, the keys of `vi` (`set -o vi`), and `!!` / `!$` / `^old^new` (`set -H`)
   - Prefix-aware history navigation (`Up`/`Down`), multi-line continuation, and persistent history (`~/.intentshell/history`)
 
 - **Real Scripting Core**

@@ -173,6 +173,30 @@ Do not end the shell at Ctrl+D, do not write commands into the history, and
 turn on
 .BR "set \-o sh" .
 .TP
+.BR "set \-o vi" ", " "set \-o emacs" ", " "set \-H" ", " "set \-b"
+The keys of the prompt, history expansion, and telling at once when a job ends;
+see
+.BR ish\-repl (7).
+.TP
+.BR complete " [\fIoptions\fR] \fIname\fR ..."
+Say what Tab offers for the arguments of a command.
+.B \-p
+lists the rules and
+.B \-r
+removes them.
+See
+.BR ish\-repl (7).
+.TP
+.BR compgen " [\fIoptions\fR] [\fIword\fR]"
+Print what such a rule gives for a word.
+.TP
+.BR compopt " [" \-o | +o " \fIoption\fR] [\fIname\fR ...]"
+Change the options of rules, or of the completion that is being made.
+.TP
+.BR bind " [\fIoptions\fR] [\fIkeys\fB:\fIaction\fR ...]"
+Show or change what the keys do at the prompt; see
+.BR ish\-repl (7).
+.TP
 .BR caller " [" \fIn\fR ]
 Print the line and file the running function was called from, and with a
 number also the function, for the call that many further out.

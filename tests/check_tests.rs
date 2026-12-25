@@ -159,6 +159,8 @@ fn correct_scripts_pass() {
         "read -rsn1 -t 2 -p 'key: ' key; read -ra p; read -d '' -u 3 all; echo $key $p $all",
         "function f { echo a; }; f; function g() { echo b; }; g; for x in a b; { echo $x; }",
         "coproc P { cat; }; echo a >&\"${P[1]}\"; read x <&${P[0]}; echo $x $P_PID; exec {P[1]}>&-",
+        "f() { COMPREPLY=($(compgen -W \"a b\" -- \"${COMP_WORDS[COMP_CWORD]}\")); }; complete -F f x; compopt -o nospace x",
+        "set -bH -o vi; bind -x '\"\\C-t\": echo $READLINE_LINE'; bind 'set editing-mode vi'; set +H",
         "f() { caller 0; echo ${FUNCNAME[1]} $BASH_SOURCE; }; f; enable -n echo; set -kB +h; fc -l",
         "shopt -s nullglob extglob; shopt -qo errexit; x=ab; rm -f !(a|b) @(c|d).o",
         "x=ab; case $x in\n!(a|b)) echo ${x##+(a)} ${x@A} ${x@a} ${x@E};;\nesac; [[ $x == @(a|b) ]]",

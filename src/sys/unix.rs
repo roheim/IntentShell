@@ -84,11 +84,14 @@ impl RawModeGuard {
             }
             let mut raw = orig;
             raw.c_lflag &= !(libc::ICANON | libc::ECHO | libc::ISIG | libc::IEXTEN);
-            raw.c_iflag &= !(libc::IXON | libc::ICRNL | libc::BRKINT | libc::INPCK | libc::ISTRIP);
+            // ICRNL stays, or a pasted line would not end for a command that
+            // reads it.
+            raw.c_iflag &= !(libc::IXON | libc::BRKINT | libc::INPCK | libc::ISTRIP);
             raw.c_oflag &= !(libc::OPOST);
             raw.c_cc[libc::VMIN] = 1;
             raw.c_cc[libc::VTIME] = 0;
-            if libc::tcsetattr(fd, libc::TCSAFLUSH, &raw) != 0 {
+            // Not TCSAFLUSH: the next lines of a paste are waiting there.
+            if libc::tcsetattr(fd, libc::TCSADRAIN, &raw) != 0 {
                 return Err(io::Error::last_os_error());
             }
             Ok(Self { fd, orig })
@@ -99,7 +102,7 @@ impl RawModeGuard {
 impl Drop for RawModeGuard {
     fn drop(&mut self) {
         unsafe {
-            let _ = libc::tcsetattr(self.fd, libc::TCSAFLUSH, &self.orig);
+            let _ = libc::tcsetattr(self.fd, libc::TCSADRAIN, &self.orig);
         }
     }
 }

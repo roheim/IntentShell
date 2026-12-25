@@ -33,6 +33,8 @@ syntax highlighting colors as a builtin.
 | `set -o sh` | Follow `sh` where `ish` differs on purpose: split variables into words, take patterns from them and share the variables of functions. See [Running sh scripts](language/sh-mode.md). |
 | `set -a`, `set -C`, `set -n`, `set -E`, `set -T`, `set -o` | `-a` (`allexport`) exports every variable that is set. `-C` (`noclobber`) makes `>` an error when the file exists; `>\|` still writes. `-n` (`noexec`) reads the rest of a script without running it. `-E` (`errtrace`) and `-T` (`functrace`) make functions, `( )` and `$( )` run the `ERR` and `DEBUG` traps too. `set -o` lists the options and `set +o` prints them as commands. |
 | `set -k`, `set +B`, `set -t` | `-k` (`keyword`) puts every `NAME=value` in a command into its environment, not only those in front. `+B` (`braceexpand`) leaves `{a,b}` as it is. `-t` (`onecmd`) ends the shell after the line that runs. |
+| `set -o vi`, `set -o emacs` | The keys of [`vi`](repl.md#the-keys-of-vi) at the prompt, or the ones from the start. |
+| `set -H`, `set -b` | `-H` (`histexpand`): `!!` and the like stand for [commands of the history](repl.md#history-expansion). `-b` (`notify`): tell at once when a background job ends, also while you type. Both are off at the start and only matter at the prompt. |
 | `set -o ignoreeof`, `set +o history`, `set -o posix` | `Ctrl+D` does not end the shell; commands do not go into the history; the same as `set -o sh`, but `set +o posix` leaves the rules of `sh` on. |
 | `set -h`, `set -p`, `set -o nolog`, `set -o interactive-comments` | Accepted for scripts that set them. They change nothing, because `ish` does not remember where programs are and takes no functions from its environment. |
 | `set -v`, `set -P`, `set -m` | `-v` (`verbose`) prints the lines of a script to standard error as they are read. `-P` (`physical`) makes `cd` and `pwd` use real paths. `-m` (`monitor`) turns job control on in a script that runs in a terminal, so that each program is a job that `Ctrl+Z` stops; it is on at the prompt, and not available on Windows. |
@@ -51,6 +53,10 @@ syntax highlighting colors as a builtin.
 | `readonly [NAME[=value] ...]` | Protect variables. A later change is an error that ends the script. With no arguments, list them. |
 | `ulimit [-S\|-H] [-a\|-RESOURCE] [LIMIT]` | Show or set a resource limit: `-c`, `-d`, `-f` (the default), `-l`, `-m`, `-s` and `-v` in kbytes, `-n` open files, `-t` seconds, `-u` processes. `LIMIT` is a number, `unlimited`, `hard` or `soft`. Without `-S` or `-H` both limits are set; inside `( )` only the soft one, which is put back afterwards. Not on Windows. |
 | `umask [-S] [-p] [MODE]` | Show or set the mask for the permissions of new files: octal, as in `umask 022`, or what to allow, as in `umask u=rwx,g=rx,o=`. `-S` shows it that way and `-p` as a command. Not on Windows. |
+| `complete [OPTIONS] NAME ...`, `complete -p`, `complete -r` | Say what `Tab` offers for the arguments of a command, list the rules or remove them. See [Your own completions](repl.md#your-own-completions). |
+| `compgen [OPTIONS] [WORD]` | Print what a rule with these options gives for `WORD`. Status 1 when that is nothing. |
+| `compopt [-o\|+o OPTION] [NAME ...]` | Change the options of the rules for `NAME`, or of the completion that is being made. |
+| `bind [OPTIONS] [KEYS:ACTION ...]` | Show or change what the keys do at the prompt. See [Changing the keys](repl.md#changing-the-keys). |
 | `caller [N]` | Print the line and file that the running function was called from; with a number also the function, for the call `N` further out. Status 1 when there is none. |
 | `enable [-n] [-a] [NAME ...]` | Turn builtins off with `-n`, so that the program of that name runs, and on again without. With no names, list those that are on, off (`-n`) or all (`-a`). |
 | `logout [N]` | Leave a login shell. In others it is an error. |

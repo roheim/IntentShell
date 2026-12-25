@@ -40,7 +40,9 @@ Interrupting with
 .B Ctrl+C
 discards the pending lines.
 .PP
-Background jobs that have finished are announced before the next prompt.
+Background jobs that have finished are announced before the next prompt, or at
+once after
+.BR "set \-b" .
 .PP
 .B ish
 ignores
@@ -96,6 +98,27 @@ Delete from the cursor to the end of the line.
 .B Ctrl+U
 Delete from the cursor to the start of the line.
 .TP
+.BR Alt+D ", " Alt+Backspace
+Delete the next or the previous word.
+.TP
+.B Ctrl+Y
+Put back what was deleted last.
+.TP
+.B Ctrl+_
+Undo.
+.TP
+.BR Ctrl+T ", " Alt+T
+Swap two characters, or two words.
+.TP
+.BR Alt+U ", " Alt+L ", " Alt+C
+Upper case, lower case or a capital for the word.
+.TP
+.B Alt+.
+Put in the last word of the command before; again for older ones.
+.TP
+.B Ctrl+V
+Put in the next key as it is.
+.TP
 .B Ctrl+L
 Clear the screen.
 .TP
@@ -105,12 +128,68 @@ Complete.
 .BR Up ", " Down
 Walk through history entries that start with what you have typed so far.
 .TP
+.BR Ctrl+P ", " Ctrl+N
+The history entry before, and the one after.
+.TP
 .B Ctrl+R
 Open the history search.
 .TP
 .BR Ctrl+X ", " Alt+E
 Explain the current line without running it (see
 .BR ish\-safety (7)).
+.SS Changing the keys
+.B bind
+takes the notation and the names of readline:
+.PP
+.RS
+.nf
+bind \(aq"\eC\-o": kill\-whole\-line\(aq
+bind \(aq"\eC\-g": "git status\eC\-m"\(aq
+bind \-x \(aq"\eC\-t": READLINE_LINE="$READLINE_LINE | less"\(aq
+bind \(aqset completion\-ignore\-case on\(aq
+bind \-f ~/.inputrc
+.fi
+.RE
+.PP
+The first gives a key an action, the second types text, the third runs a
+command, which can change the line in
+.B $READLINE_LINE
+and the cursor in
+.BR $READLINE_POINT .
+.B "bind \-l"
+lists the actions,
+.B \-p
+the keys and
+.B \-v
+the settings;
+.BI \-r " keys"
+takes a key away and
+.BI \-m " keymap"
+chooses between
+.BR emacs ,
+.B vi\-insert
+and
+.BR vi\-command .
+.I ~/.inputrc
+is not read without
+.BR \-f .
+.SS The keys of vi
+.B "set \-o vi"
+gives the prompt the two modes of
+.BR vi :
+.B Esc
+goes from typing to the commands, which are the moves
+.BR "h l w b e W B E 0 ^ $ | % f F t T ; ," ,
+the changes
+.BR "d c y D C Y x X s S p P r R ~ u U ." ,
+the history with
+.BR "j k G / ? n N" ,
+and
+.B v
+to edit the line in
+.BR $EDITOR .
+.B "set \-o emacs"
+goes back.
 .SH HISTORY
 Each command that you run is added to
 .I $INTENTSHELL_HOME/history
@@ -164,6 +243,31 @@ again), and
 or
 .B Ctrl+G
 to cancel.
+.SS History expansion
+After
+.B "set \-H"
+parts of a line that begin with
+.B !\&
+stand for earlier commands:
+.B !!\&
+is the last one,
+.B !\-2
+the one before it,
+.B !git
+the last that starts with this text,
+.B !$
+the last argument of the last command,
+.B !:1\-2
+two of its arguments, and
+.B ^old^new
+the last command with a replacement.
+The modifiers
+.B ":h :t :r :e :s/a/b/ :gs/a/b/ :q"
+and
+.B :p
+work as in
+.BR bash (1).
+The line that comes out is shown and then runs.
 .SH COMPLETION
 .B Tab
 completes the word before the cursor.
@@ -196,6 +300,45 @@ or a directory name.
 Directories end in
 .BR / .
 Hidden files appear only when the word starts with a dot.
+.SS Your own completions
+.B complete
+sets a rule for the arguments of a command, as in
+.BR bash (1):
+.PP
+.RS
+.nf
+complete \-W \(aqstart stop status\(aq service\-tool
+complete \-F _deploy deploy
+.fi
+.RE
+.PP
+.B \-W
+gives words,
+.B \-F
+a function that sets
+.BR COMPREPLY ,
+.B \-C
+a command,
+.B \-G
+a pattern for files and
+.B \-A
+names of a kind, such as
+.BR file ,
+.BR user " or " variable .
+.B \-X
+leaves out what matches,
+.BR \-P " and " \-S
+add text, and
+.B "\-o nospace"
+adds no space.
+A function finds the line in
+.BR COMP_WORDS ,
+.BR COMP_CWORD ,
+.B COMP_LINE
+and
+.BR COMP_POINT .
+.B compgen
+prints what a rule gives.
 .SH SYNTAX HIGHLIGHTING
 The line is colored as you type, which doubles as a check before pressing
 .BR Enter :
