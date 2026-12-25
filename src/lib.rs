@@ -26,7 +26,6 @@ pub mod http;
 pub mod info;
 pub mod intent;
 pub mod jobs;
-pub mod jobs;
 pub mod kernel;
 pub mod lexer;
 pub mod logging;
